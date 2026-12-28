@@ -1,0 +1,11 @@
+{
+  "name": "tapfar-video",
+  "private": true,
+  "scripts": {"render": "sh render.sh"},
+  "dependencies": {
+    "@remotion/cli": "^4",
+    "react": "^19",
+    "react-dom": "^19",
+    "remotion": "^4"
+  }
+}

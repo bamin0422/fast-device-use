@@ -1,0 +1,33 @@
+# local state and outputs
+.venv/
+.state/
+.ego-profile/
+.browser-profile*/
+.scratch/
+.omc/
+.ruff_cache/
+runs/
+e2e/out/
+__pycache__/
+*.pyc
+.env
+.env.*
+*.log
+.DS_Store
+
+# build outputs
+dist/
+native/bin/
+app/src-tauri/target/
+app/src-tauri/gen/
+node_modules/
+video/out/
+
+# original materials (mail attachments, private references) and installers
+docs/original/
+*.dmg
+*.app
+*.zip
+*.pkg
+*.apk
+*.ipa

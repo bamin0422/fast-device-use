@@ -1,0 +1,41 @@
+"""macOS Vision 으로 스크린샷 속 글자와 위치를 읽는다(기기 안 처리, 권한 불필요)."""
+from __future__ import annotations
+
+import Quartz
+import Vision
+from Foundation import NSURL
+
+
+def read_text(png_path: str, languages=("ko-KR", "en-US"), fast: bool = False) -> list[dict]:
+    """[{text, conf, box:[x0,y0,x1,y1] (이미지 픽셀, 왼쪽 위 원점)}]"""
+    url = NSURL.fileURLWithPath_(png_path)
+    src = Quartz.CGImageSourceCreateWithURL(url, None)
+    if src is None:
+        return []
+    img = Quartz.CGImageSourceCreateImageAtIndex(src, 0, None)
+    w, h = Quartz.CGImageGetWidth(img), Quartz.CGImageGetHeight(img)
+    req = Vision.VNRecognizeTextRequest.alloc().init()
+    req.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelFast if fast
+                             else Vision.VNRequestTextRecognitionLevelAccurate)
+    req.setRecognitionLanguages_(list(languages))
+    req.setUsesLanguageCorrection_(not fast)
+    handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(img, None)
+    ok, _err = handler.performRequests_error_([req], None)
+    out = []
+    for obs in (req.results() or []):
+        cand = obs.topCandidates_(1)
+        if not cand:
+            continue
+        bb = obs.boundingBox()  # 정규화, 왼쪽 아래 원점
+        x0 = bb.origin.x * w
+        y0 = (1 - bb.origin.y - bb.size.height) * h
+        out.append({"text": str(cand[0].string()), "conf": round(float(cand[0].confidence()), 2),
+                    "box": [round(x0), round(y0), round(x0 + bb.size.width * w), round(y0 + bb.size.height * h)]})
+    return out
+
+
+def find_text(items: list[dict], needle: str) -> dict | None:
+    """대소문자·공백 무시 부분 일치. 가장 짧은(가장 정확한) 줄을 고른다."""
+    n = needle.replace(" ", "").lower()
+    hits = [it for it in items if n in it["text"].replace(" ", "").lower()]
+    return min(hits, key=lambda it: len(it["text"])) if hits else None

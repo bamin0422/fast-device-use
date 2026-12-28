@@ -1,0 +1,30 @@
+# 시연: 로그인 없이 되는 공개 웹 검색. 별도 프로필 브라우저에서만 동작한다.
+name: DuckDuckGo 검색 후 결과 확인
+setup:
+  launch_browser:
+    url: "https://duckduckgo.com/?kl=kr-kr"
+    frame: [60, 40, 1300, 880]   # 내장 화면(녹화 대상) 안쪽
+    settle_s: 2.5
+cursor_glide_ms: 220
+steps:
+  - name: 검색 페이지가 떴는지 확인
+    do:
+      - wait_title: {contains: "DuckDuckGo", timeout: 10}
+    expect:
+      title_contains: "DuckDuckGo"
+  - name: 검색창 누르기
+    do:
+      - click: {text: "개인 정보 노출 없이 검색"}
+  - name: 검색어 입력 후 Enter (입력 직전 창 제목 재확인)
+    do:
+      - type: {text: "Claude computer use", expect_title: "DuckDuckGo"}
+      - key: return
+      - wait_title: {contains: "Claude computer use", timeout: 10}
+  - name: 결과 확인
+    do:
+      - wait_for: {text: "Anthropic", timeout: 10}
+    expect:
+      title_contains: "Claude computer use"
+      text: ["Anthropic"]
+teardown:
+  quit_launched: true

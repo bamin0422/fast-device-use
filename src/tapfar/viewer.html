@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tapfar</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: flex; font: 14px -apple-system, "Apple SD Gothic Neo", sans-serif;
+         background: #f2f4f6; color: #191f28; }
+  aside { width: 260px; flex: none; background: #fff; border-right: 1px solid #e5e8eb; display: flex; flex-direction: column; }
+  h1 { font-size: 20px; margin: 16px; color: #1b64da; }
+  #list { list-style: none; margin: 0; padding: 0 8px; overflow: auto; flex: 1; }
+  #list button { width: 100%; text-align: left; border: 0; background: none; padding: 10px; border-radius: 10px; cursor: pointer; }
+  #list button[aria-current="true"] { background: #e8f3ff; color: #1b64da; }
+  #list small { display: block; color: #8b95a1; }
+  #refresh { margin: 8px; padding: 10px; border: 0; border-radius: 10px; background: #f2f4f6; cursor: pointer; }
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; min-height: 0; }
+  #screen { max-width: 100%; max-height: 100%; border-radius: 12px; box-shadow: 0 8px 32px #0001; cursor: pointer; display: none; }
+  form { display: flex; gap: 8px; padding: 12px 16px; background: #fff; border-top: 1px solid #e5e8eb; }
+  input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid #d1d6db; border-radius: 10px; }
+  form button { border: 0; border-radius: 10px; padding: 10px 14px; background: #f2f4f6; cursor: pointer; }
+  form button[type="submit"] { background: #3182f6; color: #fff; }
+  #msg { color: #6b7684; padding: 0 16px; min-height: 20px; background: #fff; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>tapfar</h1>
+  <ul id="list"></ul>
+  <button id="refresh" type="button">기기 새로고침</button>
+</aside>
+<main>
+  <div id="stage"><img id="screen" alt="선택한 기기 화면"></div>
+  <div id="msg" role="status">왼쪽에서 기기를 고르십시오.</div>
+  <form id="form">
+    <input id="text" placeholder="기기에 입력할 글자" autocomplete="off" aria-label="기기에 입력할 글자">
+    <button type="submit">입력</button>
+    <button type="button" data-key="return">Enter</button>
+    <button type="button" data-scroll="up" aria-label="위로 스크롤">▲</button>
+    <button type="button" data-scroll="down" aria-label="아래로 스크롤">▼</button>
+  </form>
+</main>
+<script>
+const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+const headers = { "X-Tapfar-Token": token };
+const $ = (id) => document.getElementById(id);
+let device = null;
+
+async function load() {
+  const res = await fetch("/api/devices", { headers });
+  if (!res.ok) { $("msg").textContent = "접속 토큰이 없거나 틀렸습니다."; return; }
+  const items = (await res.json()).map((d) => {
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = d.name;
+    const s = document.createElement("small");
+    s.textContent = `${d.kind} · ${d.width}×${d.height}`;
+    b.append(s);
+    b.onclick = () => select(d, b);
+    li.append(b);
+    return li;
+  });
+  $("list").replaceChildren(...items);
+}
+
+function select(d, button) {
+  device = d;
+  document.querySelectorAll("#list button").forEach((x) => x.removeAttribute("aria-current"));
+  button.setAttribute("aria-current", "true");
+  $("screen").style.display = "block";
+  $("screen").src = `/api/stream?device=${encodeURIComponent(d.id)}&token=${encodeURIComponent(token)}`;
+  $("msg").textContent = "";
+}
+
+async function send(body) {
+  if (!device) return;
+  const res = await fetch("/api/input", { method: "POST", headers, body: JSON.stringify({ device: device.id, ...body }) });
+  $("msg").style.color = res.ok ? "" : "#e42939";
+  $("msg").textContent = res.ok ? "" : (await res.json()).error;
+}
+
+$("screen").onclick = (e) => {
+  const r = e.target.getBoundingClientRect();
+  send({ type: "tap", x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
+};
+$("form").onsubmit = (e) => {
+  e.preventDefault();
+  if ($("text").value) send({ type: "text", text: $("text").value });
+  $("text").value = "";
+};
+document.querySelectorAll("[data-key]").forEach((b) => (b.onclick = () => send({ type: "key", key: b.dataset.key })));
+document.querySelectorAll("[data-scroll]").forEach((b) => (b.onclick = () => send({ type: "scroll", direction: b.dataset.scroll })));
+$("refresh").onclick = load;
+load();
+</script>
+</body>
+</html>

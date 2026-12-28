@@ -1,0 +1,150 @@
+"""tapfar MCP 서버 (stdio).
+
+도구: status, list_targets, observe, act, run_scenario, stop, resume, speak, listen, voice
+판단은 이 서버를 부르는 에이전트(Claude Code 등)가 한다. API 자격 증명이 있으면 agent_task 로 모델 직접 판단도 쓸 수 있다.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from mcp.server.fastmcp import FastMCP, Image
+
+from tapfar import actions, driver, safety, scenario, voice
+from tapfar.observe import OBSERVER
+
+mcp = FastMCP("tapfar", instructions=(
+    "Mac 창, Android 기기, iPhone 미러링 창을 대신 조작합니다. 순서: list_targets → observe → act(여러 동작을 한 번에) → observe. "
+    "observe 는 바뀐 영역만 잘라서 보내고, 바뀐 것이 없으면 이미지를 보내지 않습니다. "
+    "act 는 접근성 이름(element)이나 화면 글자(text)로 대상을 찾을 수 있으니, 확실하면 좌표 대신 그것을 쓰십시오. "
+    "로그인·비밀번호 입력은 하지 않습니다. 메신저·메일 입력은 confirm_target(방 이름)이 필요합니다. "
+    "중지 요청(Esc 길게, 음성 '정지', stop)이 있으면 모든 동작이 거부되며 resume 전까지 유지됩니다."))
+
+
+def _target(app, pid, window_id, title_contains) -> dict:
+    t = {}
+    if app:
+        t["app"] = app
+    if pid:
+        t["pid"] = pid
+    if window_id:
+        t["window_id"] = window_id
+    if title_contains:
+        t["title_contains"] = title_contains
+    return t
+
+
+@mcp.tool()
+def status() -> str:
+    """준비 상태: 권한(읽기만), Android 기기, 중지 여부, 표시창, 음성, API 자격 증명 유무(값은 보이지 않음)."""
+    from tapfar import claude_loop
+    info: dict = {"ready": driver.available(), "android": [d["serial"] for d in driver.android.list_devices()], "stopped": safety.stop_reason(),
+                  "overlay": safety.overlay_running(), "voice_listening": voice.voice_running(),
+                  "api_credentials_present": claude_loop.has_credentials(),
+                  "mode": "agent_task 가능" if claude_loop.has_credentials() else "MCP 전용(판단은 호출한 에이전트)"}
+    try:
+        p = driver.permissions()
+        info["permissions"] = {"accessibility": p.get("accessibility"), "screen_recording": p.get("screen_recording")}
+        if not (p.get("accessibility") and p.get("screen_recording")):
+            info["ask_user"] = "손쉬운 사용·화면 기록 권한이 꺼져 있습니다. 사용자에게 이 서버를 띄운 앱(터미널 등)의 권한을 켜 달라고 요청하십시오(도구가 대신 누르지 않음)."
+    except Exception as e:  # noqa: BLE001
+        info["permissions_error"] = str(e)[:200]
+    return json.dumps(info, ensure_ascii=False)
+
+
+@mcp.tool()
+def list_targets(app: str | None = None) -> str:
+    """지금 화면에 보이는 창 목록(앞에서부터)."""
+    wins = [w for w in driver.list_windows(app=app) if w["layer"] == 0 and w["bounds"]["width"] > 300]
+    wins.sort(key=lambda w: w["z_index"])
+    return json.dumps([{k: w.get(k) for k in ("app_name", "title", "pid", "window_id", "bounds")} for w in wins],
+                      ensure_ascii=False)
+
+
+@mcp.tool()
+def observe(app: str | None = None, pid: int | None = None, window_id: int | None = None,
+            title_contains: str | None = None, full: bool = False, include_ax: bool = True):
+    """대상 창을 관찰한다. 이전 관찰 이후 바뀐 영역만 잘라 이미지로 주고, 접근성 트리 요약을 붙인다.
+    바뀐 것이 없으면 이미지 없이 changed=false 만 준다. full=true 면 전체 창 이미지를 준다.
+    좌표는 전체 창 이미지 픽셀이다(잘린 이미지라면 image_offset 을 더한다)."""
+    win = actions.resolve_window(_target(app, pid, window_id, title_contains))
+    res = OBSERVER.observe(win, include_ax=include_ax, full=full)
+    out: list = [json.dumps({k: v for k, v in res.items() if k not in ("image", "full_image")}, ensure_ascii=False)]
+    if res.get("image"):
+        out.append(Image(path=res["image"]))
+    return out
+
+
+@mcp.tool()
+def act(steps: list[dict], app: str | None = None, pid: int | None = None, window_id: int | None = None,
+        title_contains: str | None = None) -> str:
+    """동작 여러 개를 중간 관찰 없이 차례로 실행한다(첫 실패에서 멈춤). 실제 커서가 대상까지 움직인다.
+    동작 형식: {"click": {"x":..,"y":..}} | {"click": {"element": "이름", "role": "AXButton"}} |
+    {"click": {"text": "화면 글자"}} | {"type": {"text": "...", "expect_title": "...", "confirm_target": "방 이름"}} |
+    {"key": "return"} | {"key": {"key": "l", "modifiers": ["cmd"]}} | {"scroll": {"direction": "down", "amount": 3}} |
+    {"wait": 0.5} | {"wait_for": {"text": "...", "timeout": 8}}"""
+    return json.dumps(actions.run_actions(_target(app, pid, window_id, title_contains), steps), ensure_ascii=False)
+
+
+@mcp.tool()
+def run_scenario(path: str, record: bool = True) -> str:
+    """YAML 시나리오를 실행해 단계별 합격·불합격, 영상(mp4), 조작 기록, 보고서를 남긴다."""
+    p = Path(path)
+    if not p.is_absolute():
+        p = safety.ROOT / p
+    r = scenario.run(str(p), record=record)
+    return json.dumps({k: r.get(k) for k in ("status", "passed", "failed", "avg_step_ms", "total_ms", "run_dir",
+                                             "video", "reason", "stop_reason")} |
+                      {"steps": [{k: s[k] for k in ("index", "name", "passed", "fails", "ms")} for s in r["steps"]]},
+                      ensure_ascii=False)
+
+
+@mcp.tool()
+def stop(reason: str = "사용자 요청") -> str:
+    """즉시 중지. 이후 모든 조작이 거부된다(resume 으로 해제)."""
+    safety.request_stop(reason)
+    return json.dumps({"stopped": True, "reason": reason}, ensure_ascii=False)
+
+
+@mcp.tool()
+def resume() -> str:
+    """중지·일시정지를 해제한다. 사용자가 재개를 원할 때만 부른다."""
+    safety.clear_stop()
+    return json.dumps({"stopped": False})
+
+
+@mcp.tool()
+def speak(text: str) -> str:
+    """macOS say 로 말한다. 사용자가 말을 시작하면 끊긴다."""
+    return json.dumps(voice.speak(text), ensure_ascii=False)
+
+
+@mcp.tool()
+def listen(since: int = 0) -> str:
+    """음성 앞단이 받아 적은 사용자 발화(중지·재개 명령 제외). next 를 다음 since 로 넘긴다."""
+    return json.dumps(voice.read_inbox(since), ensure_ascii=False)
+
+
+@mcp.tool()
+def voice_control(on: bool) -> str:
+    """음성 앞단(Mac 안에서 듣기·인식) 켜기/끄기. 말하면 진행 중 조작이 잠시 멈춘다(끼어들기)."""
+    return json.dumps(voice.start_daemon() if on else voice.stop_daemon(), ensure_ascii=False)
+
+
+@mcp.tool()
+def agent_task(goal: str, app: str | None = None, pid: int | None = None, effort: str = "low") -> str:
+    """(API 자격 증명이 있을 때만) 모델이 직접 화면을 보며 목표를 수행한다. 없으면 거부한다."""
+    from tapfar import claude_loop
+    if not claude_loop.has_credentials():
+        return json.dumps({"error": "API 자격 증명이 없습니다. 이 서버는 MCP 전용으로 동작하며, 판단은 호출한 에이전트가 합니다."},
+                          ensure_ascii=False)
+    return json.dumps(claude_loop.run_task(goal, _target(app, pid, None, None), effort=effort),
+                      ensure_ascii=False, default=str)
+
+
+def main() -> None:
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()

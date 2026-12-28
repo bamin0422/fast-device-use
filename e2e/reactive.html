@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>반응 시험</title>
+<style>
+  body { font-family: -apple-system, "Apple SD Gothic Neo", sans-serif; margin: 0; background: #f5f6f8; color: #1c1c1c; }
+  header { padding: 20px 32px; background: #fff; border-bottom: 1px solid #eaecef; display: flex; gap: 24px; align-items: center; }
+  h1 { font-size: 22px; margin: 0; }
+  #status { font-size: 16px; color: #636465; }
+  #start { font-size: 18px; padding: 10px 22px; border-radius: 10px; border: 1px solid #1d6e7b; background: #ebf8fa; color: #1d6e7b; }
+  main { position: relative; height: 640px; }
+  #toast { position: absolute; right: 40px; top: 30px; padding: 18px 26px; border-radius: 12px; background: #1c1c1c; color: #fff;
+           font-size: 24px; display: none; }
+  #prompt { font-size: 24px; margin: 30px 32px 10px; min-height: 34px; }
+  #q { font-size: 22px; margin: 0 32px; padding: 10px 14px; width: 360px; border: 1px solid #7f8082; border-radius: 8px; }
+  #list { margin: 4px 32px; padding: 0; list-style: none; width: 390px; background: #fff; border: 1px solid #eaecef; }
+  #list li { font-size: 22px; padding: 10px 14px; border-bottom: 1px solid #eaecef; cursor: pointer; }
+  #go { position: absolute; font-size: 22px; padding: 16px 26px; border-radius: 12px; border: 0; background: #c22525; color: #fff; display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="h">반응 시험</h1>
+  <button id="start">시험 시작</button>
+  <span id="status">대기</span>
+</header>
+<main>
+  <div id="toast"></div>
+  <div id="ac" style="display:none">
+    <div id="prompt"></div>
+    <input id="q" placeholder="지역 검색" autocomplete="off">
+    <ul id="list"></ul>
+  </div>
+  <button id="go"></button>
+</main>
+<script>
+const params = new URLSearchParams(location.search);
+const MODE = params.get("mode") || "toast";
+const N = +(params.get("n") || 10);
+const RUN = params.get("run") || "r";
+const VISIBLE_MS = +(params.get("visible") || 1500);
+document.getElementById("h").textContent = { toast: "토스트 시험", autocomplete: "자동완성 시험", timer: "제한 시간 버튼 시험" }[MODE];
+document.title = `반응 시험 ${MODE}`;
+const $ = (id) => document.getElementById(id);
+function log(ev, data = {}) {
+  fetch("/log", { method: "POST", body: JSON.stringify({ run: RUN, mode: MODE, ev, t: Date.now(), ...data }) });
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const rnd = (a, b) => a + Math.random() * (b - a);
+const code = () => Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]).join("");
+const REGIONS = ["서울특별시 강남구", "서울특별시 마포구", "서울특별시 종로구", "서울특별시 송파구", "서울특별시 용산구", "서울특별시 성동구"];
+let trial = 0;
+window.trialDone = false;
+
+async function runToast() {          // (1) 1.5초 뒤 사라지는 토스트 문구
+  for (trial = 1; trial <= N; trial++) {
+    $("status").textContent = `${trial}/${N}`;
+    await sleep(rnd(1500, 3000));
+    const c = code();
+    $("toast").textContent = `알림 코드 ${c}`;
+    $("toast").style.display = "block";
+    log("show", { trial, code: c });
+    await sleep(VISIBLE_MS);
+    $("toast").style.display = "none";
+    log("hide", { trial });
+  }
+}
+
+async function runTimer() {          // (3) 1.5초 안에만 누를 수 있는 버튼(위치도 매번 바뀜)
+  const go = $("go");
+  // 놓친 원인 진단: 클릭이 페이지에 닿았는지(어느 요소에, 어느 좌표로) 남긴다
+  document.addEventListener("pointerdown", (e) => log("pdown", { trial, x: Math.round(e.clientX), y: Math.round(e.clientY), on: e.target.id || e.target.tagName }), true);
+  go.onclick = () => {
+    if (go.style.display === "block") { log("hit", { trial: +go.dataset.trial }); go.style.display = "none"; }
+  };
+  for (trial = 1; trial <= N; trial++) {
+    $("status").textContent = `${trial}/${N}`;
+    await sleep(rnd(1500, 3000));
+    go.textContent = `지금 누르세요 ${trial}`;
+    go.dataset.trial = trial;
+    go.style.left = `${Math.round(rnd(40, 700))}px`;
+    // 버튼 전체가 보이는 영역 안에 놓이게 한다(1024×768 Space 화면에서 창 아래로 잘려 클릭이 닿지 않던 결함 수정)
+    const maxTop = Math.min(520, innerHeight - document.querySelector("main").getBoundingClientRect().top - 80);
+    go.style.top = `${Math.round(rnd(40, Math.max(60, maxTop)))}px`;
+    go.style.display = "block";
+    const r = go.getBoundingClientRect();  // 놓친 원인을 가리려고 버튼 위치(뷰포트)와 창 높이를 함께 남긴다
+    log("show", { trial, bx: Math.round(r.x), by: Math.round(r.y), bh: Math.round(r.height), vh: innerHeight, sy: screenY });
+    await sleep(VISIBLE_MS);
+    if (go.style.display === "block") { go.style.display = "none"; log("expire", { trial }); }
+  }
+}
+
+async function runAutocomplete() {   // (2) 입력할 때마다 120ms 뒤 바뀌는 자동완성(순서 매번 섞임)
+  $("ac").style.display = "block";
+  const q = $("q"), list = $("list");
+  let target = "", timer = null;
+  q.addEventListener("input", () => {
+    clearTimeout(timer);
+    list.innerHTML = "";
+    timer = setTimeout(() => {
+      const v = q.value.trim();
+      if (!v) return;
+      const items = REGIONS.filter((r) => r.includes(v) || "seoul".startsWith(v.toLowerCase())).sort(() => Math.random() - 0.5);  // 영문 seoul 로도 전체 목록
+      list.innerHTML = items.map((r) => `<li>${r}</li>`).join("");
+      if (items.includes(target)) log("list_ready", { trial, target });
+    }, 120);
+  });
+  list.addEventListener("click", (e) => {
+    if (e.target.tagName !== "LI") return;
+    const ok = e.target.textContent === target;
+    log(ok ? "hit" : "wrong", { trial, picked: e.target.textContent });
+    if (ok) { list.innerHTML = ""; q.value = ""; window.trialDone = true; }
+  });
+  for (trial = 1; trial <= N; trial++) {
+    $("status").textContent = `${trial}/${N}`;
+    q.value = ""; list.innerHTML = "";
+    await sleep(rnd(800, 1500));
+    target = REGIONS[Math.floor(Math.random() * REGIONS.length)];
+    $("prompt").textContent = `고를 항목: ${target}`;
+    window.trialDone = false;
+    log("show", { trial, target });
+    const t0 = Date.now();
+    while (!window.trialDone && Date.now() - t0 < 6000) await sleep(30);
+    if (!window.trialDone) log("expire", { trial });
+    $("prompt").textContent = "";
+    await sleep(300);
+  }
+}
+
+$("start").onclick = async () => {
+  $("start").disabled = true;
+  log("start", { n: N });
+  await ({ toast: runToast, timer: runTimer, autocomplete: runAutocomplete }[MODE])();
+  $("status").textContent = "끝";
+  log("done");
+};
+</script>
+</body>
+</html>

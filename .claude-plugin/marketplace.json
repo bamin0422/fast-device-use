@@ -1,0 +1,17 @@
+{
+  "name": "tapfar-local",
+  "owner": {
+    "name": "tapfar"
+  },
+  "metadata": {
+    "description": "tapfar 로컬 플러그인 마켓플레이스"
+  },
+  "plugins": [
+    {
+      "name": "tapfar",
+      "source": "./",
+      "description": "폰·태블릿·컴퓨터를 빠르게 대신 조작하는 MCP 서버",
+      "version": "0.1.0"
+    }
+  ]
+}

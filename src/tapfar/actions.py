@@ -1,0 +1,269 @@
+"""조작 실행기.
+
+동작 하나는 dict 하나다. 여러 개를 한 번에 넘기면 중간 관찰 없이 차례로 실행한다(판단 생략·묶어 실행).
+
+  {"click": {"x": 520, "y": 96}}                     # 마지막 observe 이미지 픽셀
+  {"click": {"element": "검색", "role": "AXTextField"}} # 접근성 트리로 찾기(화면 안 보냄)
+  {"click": {"text": "로그인 없이"}}                    # 화면 글자(OCR)로 찾기
+  {"type": {"text": "검색어", "expect_title": "DuckDuckGo"}}
+  {"type": {"text": "안녕하세요", "confirm_target": "개발팀 방"}}  # 메신저류는 필수
+  {"key": "return"}  /  {"key": {"key": "l", "modifiers": ["cmd"]}}
+  {"scroll": {"direction": "down", "amount": 3}}
+  {"wait": 0.5}
+  {"wait_for": {"text": "결과", "timeout": 8}}
+  {"wait_title": {"contains": "검색어", "timeout": 8}}
+"""
+from __future__ import annotations
+
+import json
+import time
+
+from tapfar import driver, fx, ocr, safety
+from tapfar.observe import OBSERVER, capture, window_to_screen
+
+LOG = safety.STATE / "actions.jsonl"
+
+
+class ActionError(RuntimeError):
+    pass
+
+
+# ---- 대상 창 ------------------------------------------------------------------
+
+def resolve_window(target: dict | None) -> dict:
+    target = target or {}
+    if target.get("pid") and target.get("window_id"):
+        for w in driver.list_windows(pid=target["pid"], on_screen_only=False):
+            if w["window_id"] == target["window_id"]:
+                return w
+        raise ActionError(f"창을 찾지 못했습니다: {target}")
+    wins = driver.list_windows(app=target.get("app")) if target.get("app") else driver.list_windows()
+    wins = [w for w in wins if w.get("z_index") is not None and w["bounds"]["width"] > 300
+            and w.get("layer", 0) == 0]
+    if target.get("pid"):
+        wins = [w for w in wins if w["pid"] == target["pid"]]
+    if target.get("title_contains"):
+        wins = [w for w in wins if target["title_contains"] in (w.get("title") or "")]
+    if not wins:
+        raise ActionError(f"화면에 보이는 대상 창이 없습니다: {target}")
+    return min(wins, key=lambda w: w["z_index"])
+
+
+def current_title(win: dict) -> str:
+    for w in driver.list_windows(pid=win["pid"], on_screen_only=False):
+        if w["window_id"] == win["window_id"]:
+            return w.get("title") or ""
+    return ""
+
+
+# ---- 요소 찾기 ----------------------------------------------------------------
+
+def _label(el: dict) -> str:
+    return " ".join(str(el.get(k) or "") for k in ("label", "title", "value", "description", "placeholder"))
+
+
+def find_element(win: dict, name: str, role: str | None = None) -> dict | None:
+    _, els, _ = driver.window_elements(win["pid"], win["window_id"], query=name, max_elements=300)
+    n = name.replace(" ", "").lower()
+    cands = []
+    for el in els:
+        if role and el.get("role") != role:
+            continue
+        if el.get("role") in ("AXMenuBar", "AXMenuBarItem", "AXMenuItem", "AXMenu", "AXWindow", "AXWebArea"):
+            continue
+        fr = el.get("frame") or {}
+        if fr.get("w", 0) <= 0 or fr.get("h", 0) <= 0:
+            continue
+        lab = _label(el).replace(" ", "").lower()
+        if n in lab:
+            cands.append((len(lab), el))
+    return min(cands, key=lambda c: c[0])[1] if cands else None
+
+
+def find_text_on_screen(win: dict, text: str) -> tuple[float, float] | None:
+    f = capture(win)
+    hit = ocr.find_text(ocr.read_text(f.path), text)
+    if not hit:
+        return None
+    x0, y0, x1, y1 = hit["box"]
+    return window_to_screen(f.win, f.scale, (x0 + x1) / 2, (y0 + y1) / 2)
+
+
+def text_visible(win: dict, text: str) -> str | None:
+    """접근성 트리 → OCR 순으로 글자가 보이는지 확인한다. 찾은 경로를 돌려준다."""
+    try:
+        _, els, _ = driver.window_elements(win["pid"], win["window_id"], query=text, max_elements=200)
+        n = text.replace(" ", "").lower()
+        if any(n in _label(e).replace(" ", "").lower() for e in els
+               if e.get("role") not in ("AXMenuItem", "AXMenuBarItem")):
+            return "ax"
+    except driver.DriverError:
+        pass
+    return "ocr" if find_text_on_screen(win, text) else None
+
+
+# ---- 실행 ----------------------------------------------------------------------
+
+def _log(entry: dict) -> None:
+    with LOG.open("a", encoding="utf-8") as fp:
+        fp.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def _guard_typing(win: dict, spec: dict, baseline_title: str) -> None:
+    text = spec.get("text", "")
+    if spec.get("secret") or safety.looks_secret(text):
+        raise ActionError("비밀번호·토큰으로 보이는 입력은 하지 않습니다. 로그인은 사람이 직접 해야 합니다.")
+    title = current_title(win)
+    # 사고 교훈: 클릭 직후 창 내용이 다른 공간으로 바뀐 채 입력된 적이 있다 → 매번 제목을 다시 본다.
+    if spec.get("expect_title") and spec["expect_title"] not in title:
+        raise ActionError(f"입력 대상 창 제목이 예상과 다릅니다. 지금: '{title}', 예상: '{spec['expect_title']}'")
+    if baseline_title and title and title != baseline_title and not spec.get("allow_title_change"):
+        raise ActionError(f"입력 직전에 창 제목이 바뀌었습니다('{baseline_title}' → '{title}'). 입력하지 않았습니다.")
+    if safety.is_sensitive(win.get("app_name"), title):
+        want = spec.get("confirm_target")
+        if not want:
+            raise ActionError(f"'{win.get('app_name')}' 은 잘못 보내면 사고가 나는 앱입니다. "
+                              f"지금 창 제목은 '{title}' 입니다. 받는 방 이름을 confirm_target 으로 넘겨 확인해야 입력합니다.")
+        if want not in title and not find_element(win, want):
+            raise ActionError(f"확인한 방 이름 '{want}' 이 지금 화면(창 제목 '{title}')에서 보이지 않아 입력하지 않았습니다.")
+
+
+FX_GLIDE_MS = int(__import__("os").environ.get("TAPFAR_FX_GLIDE_MS", "220"))
+_LAST_FOCUS: list = [None]
+
+
+def _el_rect(el: dict | None) -> tuple | None:
+    if not el or "frame" not in el:
+        return None
+    fr = el["frame"]
+    return (fr["x"], fr["y"], fr["x"] + fr["w"], fr["y"] + fr["h"])
+
+
+def _win_rect(win: dict) -> tuple:
+    b = win.get("bounds") or {}
+    x, y = b.get("x", 0), b.get("y", 0)
+    return (x, y, x + b.get("width", 0), y + b.get("height", 0))
+
+
+def _step_text(info: dict, spec: dict) -> str:
+    if info.get("via") == "ax":
+        return "클릭: " + (info.get("element", {}).get("label") or spec.get("element", ""))[:24]
+    if "text" in spec:
+        return "클릭: " + str(spec["text"])[:24]
+    return "클릭"
+
+
+def run_one(win: dict, step: dict, baseline_title: str) -> dict:
+    safety.checkpoint()
+    kind = next(iter(step))
+    spec = step[kind]
+    t0 = time.perf_counter()
+    info: dict = {"kind": kind}
+    if kind == "click":
+        spec = spec if isinstance(spec, dict) else {"text": str(spec)}
+        if "element" in spec:
+            el = find_element(win, spec["element"], spec.get("role"))
+            if not el:
+                if spec.get("fallback_ocr", True):
+                    pt = find_text_on_screen(win, spec["element"])
+                    if not pt:
+                        raise ActionError(f"요소 '{spec['element']}' 을 찾지 못했습니다(접근성 트리·OCR 모두).")
+                    info["via"] = "ocr"
+                else:
+                    raise ActionError(f"요소 '{spec['element']}' 을 찾지 못했습니다.")
+            else:
+                fr = el["frame"]
+                pt = (fr["x"] + fr["w"] / 2, fr["y"] + fr["h"] / 2)
+                info["via"] = "ax"
+                info["element"] = {"role": el.get("role"), "label": _label(el).strip()[:60]}
+        elif "text" in spec:
+            pt = find_text_on_screen(win, spec["text"])
+            if not pt:
+                raise ActionError(f"화면에서 '{spec['text']}' 글자를 찾지 못했습니다.")
+            info["via"] = "ocr"
+        else:
+            f = OBSERVER.reported or OBSERVER.latest
+            if not f or f.win["window_id"] != win["window_id"]:
+                f = capture(win)
+            pt = window_to_screen(f.win, f.scale, spec["x"], spec["y"])
+            info["via"] = "xy"
+        info["screen_point"] = [round(pt[0]), round(pt[1])]
+        _LAST_FOCUS[0] = _el_rect(el) if info.get("via") == "ax" else (pt[0] - 90, pt[1] - 16, pt[0] + 90, pt[1] + 16)
+        if fx.enabled() and not win.get("serial"):
+            fx.step(_step_text(info, spec))
+            fx.move(*pt, ms=FX_GLIDE_MS)
+            time.sleep(FX_GLIDE_MS / 1000)  # 커서가 닿은 다음에 누른다(눈에 보이는 순서)
+            fx.click(*pt)
+        driver.click_screen_point(win, *pt, count=spec.get("count", 1))
+    elif kind == "type":
+        spec = spec if isinstance(spec, dict) else {"text": str(spec)}
+        _guard_typing(win, spec, baseline_title)
+        if fx.enabled():
+            fx.step("입력: " + safety.redact(spec["text"])[:24])
+            fx.focus(*(_LAST_FOCUS[0] or _win_rect(win)))
+        driver.type_text(win, spec["text"])
+        info["text"] = safety.redact(spec["text"])
+    elif kind == "key":
+        spec = spec if isinstance(spec, dict) else {"key": str(spec)}
+        if spec["key"].lower() in ("return", "enter") or spec.get("modifiers"):
+            _guard_typing(win, {**spec, "text": ""}, baseline_title)
+        driver.press_key(win, spec["key"], spec.get("modifiers"))
+        info["key"] = "+".join([*(spec.get("modifiers") or []), spec["key"]])
+    elif kind == "scroll":
+        driver.scroll(win, spec.get("direction", "down"), int(spec.get("amount", 3)))
+    elif kind == "wait":
+        time.sleep(float(spec))
+    elif kind == "wait_title":
+        spec = spec if isinstance(spec, dict) else {"contains": str(spec)}
+        deadline = time.monotonic() + float(spec.get("timeout", 8))
+        while time.monotonic() < deadline:
+            safety.checkpoint()
+            if spec["contains"] in current_title(win):
+                break
+            time.sleep(0.1)
+        else:
+            raise ActionError(f"창 제목에 '{spec['contains']}' 이 {spec.get('timeout', 8)}초 안에 나오지 않았습니다.")
+    elif kind == "wait_for":
+        spec = spec if isinstance(spec, dict) else {"text": str(spec)}
+        deadline = time.monotonic() + float(spec.get("timeout", 8))
+        found = None
+        while time.monotonic() < deadline:
+            safety.checkpoint()
+            found = text_visible(win, spec["text"])
+            if found:
+                break
+            time.sleep(0.25)
+        if not found:
+            raise ActionError(f"'{spec['text']}' 이 {spec.get('timeout', 8)}초 안에 나타나지 않았습니다.")
+        info["via"] = found
+    else:
+        raise ActionError(f"모르는 동작입니다: {kind}")
+    info["ms"] = round((time.perf_counter() - t0) * 1000)
+    _log({"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "window": win.get("title"), **info})
+    return info
+
+
+def run_actions(target: dict | None, steps: list[dict], *, prefetch: bool = True) -> dict:
+    """여러 동작을 한 번에 실행한다. 첫 실패에서 멈추고 결과를 돌려준다."""
+    safety.overlay_start()
+    done, t0, win = [], time.perf_counter(), {}
+    try:
+        win = resolve_window(target)
+        baseline = current_title(win)
+        for i, step in enumerate(steps):
+            info = run_one(win, step, baseline)
+            done.append(info)
+            if info["kind"] == "click":  # 클릭은 창 내용을 바꿀 수 있으므로 다음 입력의 기준 제목을 갱신
+                time.sleep(0.05)
+                baseline = current_title(win) or baseline
+        ok, err = True, None
+    except (ActionError, driver.DriverError, safety.Stopped, RuntimeError) as e:
+        ok, err = False, f"{type(e).__name__}: {e}"
+    if fx.enabled():
+        fx.unfocus()
+    _LAST_FOCUS[0] = None
+    if prefetch and win:
+        OBSERVER.prefetch(win)
+    return {"ok": ok, "error": err, "done": done, "failed_index": None if ok else len(done),
+            "window": {k: win.get(k) for k in ("pid", "window_id", "app_name", "title")},
+            "ms": round((time.perf_counter() - t0) * 1000)}

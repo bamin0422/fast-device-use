@@ -1,0 +1,134 @@
+"""엔진을 이 컴퓨터 안(127.0.0.1)에서만 여는 HTTP 서버와 조작 화면.
+
+화면을 보고 입력까지 하는 서버이므로 실행마다 새로 만든 토큰이 있어야 하고, Host 헤더가
+127.0.0.1/localhost 가 아니면 거절한다(DNS 리바인딩 방지).
+
+  GET  /                        조작 화면
+  GET  /api/devices             기기 목록            (X-Tapfar-Token 헤더)
+  GET  /api/stream?device=&token=   바뀐 화면만 multipart/x-mixed-replace 로 보냄
+  POST /api/input               {"device","type":"tap|text|key|scroll", ...}   (X-Tapfar-Token 헤더)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import secrets
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from tapfar import engine
+
+PAGE = Path(__file__).with_name("viewer.html")
+MAX_BODY = 4096
+
+
+class Handler(BaseHTTPRequestHandler):
+    token = ""
+
+    def _send(self, code: int, body: bytes, ctype: str = "application/json") -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, code: int, obj) -> None:
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode())
+
+    def _allowed(self, token: str) -> bool:
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        return host in ("127.0.0.1", "localhost") and secrets.compare_digest(token, self.token)
+
+    def do_GET(self) -> None:
+        url = urlparse(self.path)
+        query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path == "/":
+            return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+        token = self.headers.get("X-Tapfar-Token") or query.get("token", "")
+        if not self._allowed(token):
+            return self._json(403, {"error": "forbidden"})
+        if url.path == "/api/devices":
+            return self._json(200, engine.devices_json())
+        if url.path == "/api/stream":
+            return self._stream(query.get("device", ""))
+        return self._json(404, {"error": "not found"})
+
+    def _stream(self, device: str) -> None:
+        try:
+            frames = engine.frames(device)
+        except LookupError as e:
+            return self._json(404, {"error": str(e)})
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            for jpeg in frames:
+                head = f"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(jpeg)}\r\n\r\n"
+                self.wfile.write(head.encode() + jpeg + b"\r\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            frames.close()
+
+    def do_POST(self) -> None:
+        if urlparse(self.path).path != "/api/input":
+            return self._json(404, {"error": "not found"})
+        if not self._allowed(self.headers.get("X-Tapfar-Token") or ""):
+            return self._json(403, {"error": "forbidden"})
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+            if not 0 < size <= MAX_BODY:
+                raise ValueError("body size")
+            req = json.loads(self.rfile.read(size))
+            handle_input(req)
+        except (KeyError, ValueError, TypeError, LookupError, RuntimeError) as e:
+            return self._json(400, {"error": str(e)})
+        return self._json(200, {"ok": True})
+
+    def log_message(self, *args) -> None:
+        pass  # 주소에 토큰이 있으므로 요청 로그를 남기지 않는다
+
+
+def handle_input(req: dict) -> None:
+    device, kind = str(req["device"]), req["type"]
+    if kind == "tap":
+        engine.tap(device, float(req["x"]), float(req["y"]))
+    elif kind == "text":
+        engine.type_text(device, str(req["text"]))
+    elif kind == "key":
+        engine.key(device, str(req["key"]))
+    elif kind == "scroll":
+        engine.scroll(device, str(req["direction"]), int(req.get("amount", 3)))
+    else:
+        raise ValueError(f"모르는 입력: {kind}")
+
+
+def serve(port: int = 0, token: str | None = None) -> tuple[ThreadingHTTPServer, str]:
+    Handler.token = token or secrets.token_urlsafe(24)
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.daemon_threads = True
+    return server, f"http://127.0.0.1:{server.server_address[1]}/#token={Handler.token}"
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="tapfar", description="원격 기기 빠른 조작 엔진")
+    ap.add_argument("command", choices=["serve", "devices"], nargs="?", default="serve")
+    ap.add_argument("--port", type=int, default=0)
+    args = ap.parse_args()
+    if args.command == "devices":
+        print(json.dumps(engine.devices_json(), ensure_ascii=False, indent=1))
+        return
+    server, url = serve(args.port)
+    print(url, flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,271 @@
+// tapfar 조작 효과 오버레이(설치본용): AI 커서 이동, 클릭 물결, 입력란 테두리, 단계 말풍선.
+// e2e/scu_fx.swift 를 여러 화면용으로 고친 것이다. 화면마다 투명 창을 하나씩 띄우고,
+// 좌표가 들어 있는 화면에만 커서를 그린다.
+// 빌드: swiftc -O -swift-version 5 scu_fx.swift -o ../scu_fx
+// stdin 한 줄 JSON (좌표는 전역 화면 포인트, 주 화면 왼쪽 위 원점 = CG·AX 좌표계)
+//   {"k":"move","x":..,"y":..,"ms":220}  {"k":"click","x":..,"y":..}
+//   {"k":"focus","x0":..,"y0":..,"x1":..,"y1":..}  {"k":"unfocus"}  {"k":"step","text":".."}  {"k":"quit"}
+// 마지막 명령 뒤 4초가 지나면 커서·테두리·말풍선을 숨긴다. stdin 이 닫히면 끝난다.
+import AppKit
+import QuartzCore
+
+let MINT = NSColor(srgbRed: 0x08 / 255.0, green: 0xa7 / 255.0, blue: 0xbf / 255.0, alpha: 1).cgColor
+let INK = NSColor(srgbRed: 0x1c / 255.0, green: 0x1c / 255.0, blue: 0x1c / 255.0, alpha: 0.92).cgColor
+let FONT = NSFont.systemFont(ofSize: 13, weight: .medium)
+let VIOLET = NSColor(srgbRed: 0x8b / 255.0, green: 0x5c / 255.0, blue: 0xf6 / 255.0, alpha: 1).cgColor
+let BLUE = NSColor(srgbRed: 0x3b / 255.0, green: 0x82 / 255.0, blue: 0xf6 / 255.0, alpha: 1).cgColor
+
+// 끝(0,0)이 클릭 지점인 화살표. 꼭짓점마다 반경을 주어 둥글린다(전체 약 19x28pt).
+func roundedArrow() -> CGPath {
+    let pts: [(CGFloat, CGFloat, CGFloat)] = [
+        (1, 1, 3.5), (1, 24, 3), (7, 19, 2), (11.2, 27.5, 3), (15.6, 25.4, 3), (11.6, 17.2, 2), (19, 17, 3.5)]
+    let p = CGMutablePath()
+    let n = pts.count
+    let mid = { (a: (CGFloat, CGFloat, CGFloat), b: (CGFloat, CGFloat, CGFloat)) in
+        CGPoint(x: (a.0 + b.0) / 2, y: (a.1 + b.1) / 2) }
+    p.move(to: mid(pts[n - 1], pts[0]))
+    for i in 0..<n {
+        let c = pts[i], nx = pts[(i + 1) % n]
+        p.addArc(tangent1End: CGPoint(x: c.0, y: c.1), tangent2End: mid(c, nx), radius: c.2)
+    }
+    p.closeSubpath()
+    return p
+}
+
+final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+final class Pane {
+    let window: NSWindow
+    let origin: CGPoint   // 이 화면의 왼쪽 위, 전역 CG 좌표
+    let size: CGSize
+    let root = CALayer()
+    let cursor = CALayer()
+    let focus = CAShapeLayer()
+    let bubble = CALayer()
+    let bubbleText = CATextLayer()
+    var pos = CGPoint(x: -100, y: -100)
+
+    init(screen: NSScreen, mainHeight: CGFloat) {
+        let f = screen.frame
+        origin = CGPoint(x: f.origin.x, y: mainHeight - f.origin.y - f.height)
+        size = f.size
+        window = NSWindow(contentRect: f, styleMask: .borderless, backing: .buffered, defer: false)
+        window.setFrame(f, display: false)
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.ignoresMouseEvents = true
+        window.level = .screenSaver
+        window.hasShadow = false
+        window.sharingType = .readOnly
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        // 뒤집힌 뷰의 바탕 레이어에 root 를 얹는다. 레이어 호스팅(view.layer = root)으로 두면
+        // AppKit 이 isGeometryFlipped 를 되돌려 y 축이 거꾸로 그려진다(0.1.0 시험에서 확인).
+        let view = FlippedView(frame: NSRect(origin: .zero, size: f.size))
+        view.wantsLayer = true
+        window.contentView = view
+        root.frame = view.bounds
+        view.layer!.addSublayer(root)
+
+        // AI 커서: 모서리를 모두 둥글린 통통한 화살표, 보라→파랑 대각선 그라데이션, 흰색 2px 외곽선
+        let path = roundedArrow()
+        let fill = CAGradientLayer()
+        fill.colors = [VIOLET, BLUE]
+        fill.startPoint = CGPoint(x: 0, y: 0)
+        fill.endPoint = CGPoint(x: 1, y: 1)
+        fill.frame = CGRect(x: 0, y: 0, width: 22, height: 30)
+        let fillMask = CAShapeLayer()
+        fillMask.path = path
+        fill.mask = fillMask
+        let outline = CAShapeLayer()
+        outline.path = path
+        outline.fillColor = nil
+        outline.strokeColor = NSColor.white.cgColor
+        outline.lineWidth = 2
+        outline.lineJoin = .round
+        cursor.addSublayer(fill)
+        cursor.addSublayer(outline)
+        cursor.shadowPath = path
+        cursor.shadowColor = NSColor.black.cgColor
+        cursor.shadowOpacity = 0.22; cursor.shadowRadius = 3; cursor.shadowOffset = CGSize(width: 0, height: 1)
+        cursor.position = pos
+        cursor.opacity = 0
+        root.addSublayer(cursor)
+
+        focus.fillColor = nil
+        focus.strokeColor = MINT
+        focus.lineWidth = 3
+        focus.opacity = 0
+        root.addSublayer(focus)
+
+        bubble.backgroundColor = INK
+        bubble.cornerRadius = 8
+        bubble.opacity = 0
+        bubbleText.fontSize = 13
+        bubbleText.font = FONT
+        bubbleText.foregroundColor = NSColor.white.cgColor
+        bubbleText.contentsScale = screen.backingScaleFactor
+        bubbleText.alignmentMode = .left
+        bubble.addSublayer(bubbleText)
+        root.addSublayer(bubble)
+        window.orderFrontRegardless()
+    }
+
+    func contains(_ g: CGPoint) -> Bool {
+        g.x >= origin.x && g.x < origin.x + size.width && g.y >= origin.y && g.y < origin.y + size.height
+    }
+    func local(_ g: CGPoint) -> CGPoint { CGPoint(x: g.x - origin.x, y: g.y - origin.y) }
+
+    func placeBubble() {
+        let s = (bubbleText.string as? NSString)?.size(withAttributes: [.font: FONT]) ?? .zero
+        let w = s.width + 20, h: CGFloat = 26
+        var x = pos.x + 20, y = pos.y + 28
+        if x + w > size.width - 4 { x = pos.x - w - 8 }
+        if y + h > size.height - 4 { y = pos.y - h - 8 }
+        bubble.frame = CGRect(x: x, y: y, width: w, height: h)
+        bubbleText.frame = CGRect(x: 10, y: 5, width: w - 20, height: 18)
+    }
+
+    func move(to q: CGPoint, ms: Double, appear: Bool) {
+        if appear {  // 다른 화면에서 넘어오면 애니메이션 없이 그 자리에 나타난다
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            cursor.position = q; pos = q; placeBubble()
+            CATransaction.commit()
+        }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(ms / 1000)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+        cursor.position = q
+        cursor.opacity = 1
+        pos = q
+        placeBubble()
+        CATransaction.commit()
+    }
+
+    func ripple(at q: CGPoint) {
+        let r = CAShapeLayer()
+        r.path = CGPath(ellipseIn: CGRect(x: -22, y: -22, width: 44, height: 44), transform: nil)
+        r.fillColor = BLUE.copy(alpha: 0.16)
+        r.strokeColor = VIOLET
+        r.lineWidth = 2.5
+        r.position = q
+        root.insertSublayer(r, below: cursor)
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 0.25; scale.toValue = 1.6
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1; fade.toValue = 0
+        let g = CAAnimationGroup()
+        g.animations = [scale, fade]
+        g.duration = 0.6
+        g.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        g.isRemovedOnCompletion = false
+        g.fillMode = .forwards
+        r.add(g, forKey: "ripple")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { r.removeFromSuperlayer() }
+    }
+
+    func setFocus(_ rect: CGRect?) {
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.15)
+        if let rect = rect {
+            focus.path = CGPath(roundedRect: rect.insetBy(dx: -4, dy: -4), cornerWidth: 8, cornerHeight: 8, transform: nil)
+            focus.opacity = 1
+        } else {
+            focus.opacity = 0
+        }
+        CATransaction.commit()
+    }
+
+    func step(_ text: String) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        bubbleText.string = text
+        placeBubble()
+        CATransaction.commit()
+        bubble.opacity = text.isEmpty ? 0 : 1
+    }
+
+    func hideAll() {
+        CATransaction.begin(); CATransaction.setAnimationDuration(0.3)
+        cursor.opacity = 0; focus.opacity = 0; bubble.opacity = 0
+        CATransaction.commit()
+    }
+}
+
+final class FX {
+    var panes: [Pane] = []
+    var current: Pane?
+    var stepText = ""
+    var lastAt = Date()
+
+    init() { rebuild() }
+
+    func rebuild() {
+        panes.forEach { $0.window.orderOut(nil) }
+        let mainH = NSScreen.screens.first?.frame.height ?? 0
+        panes = NSScreen.screens.map { Pane(screen: $0, mainHeight: mainH) }
+        current = nil
+    }
+
+    func pane(for g: CGPoint) -> Pane? { panes.first { $0.contains(g) } ?? panes.first }
+
+    func handle(_ m: [String: Any]) {
+        func d(_ k: String) -> CGFloat { CGFloat((m[k] as? NSNumber)?.doubleValue ?? 0) }
+        lastAt = Date()
+        switch m["k"] as? String ?? "" {
+        case "move", "click":
+            let g = CGPoint(x: d("x"), y: d("y"))
+            guard let p = pane(for: g) else { return }
+            let switched = p !== current
+            if switched {
+                current?.hideAll()
+                current = p
+                p.step(stepText)
+            }
+            let q = p.local(g)
+            if (m["k"] as? String) == "click" {
+                if switched || p.cursor.opacity == 0 { p.move(to: q, ms: 0, appear: true) }
+                p.ripple(at: q)
+            } else {
+                p.move(to: q, ms: (m["ms"] as? Double) ?? 220, appear: switched || p.cursor.opacity == 0)
+            }
+        case "focus":
+            let g0 = CGPoint(x: d("x0"), y: d("y0"))
+            guard let p = pane(for: CGPoint(x: (d("x0") + d("x1")) / 2, y: (d("y0") + d("y1")) / 2)) else { return }
+            let l = p.local(g0)
+            p.setFocus(CGRect(x: l.x, y: l.y, width: d("x1") - d("x0"), height: d("y1") - d("y0")))
+        case "unfocus":
+            panes.forEach { $0.setFocus(nil) }
+        case "step":
+            stepText = m["text"] as? String ?? ""
+            current?.step(stepText)
+        case "quit":
+            exit(0)
+        default:
+            break
+        }
+    }
+
+    func idleCheck() {
+        if Date().timeIntervalSince(lastAt) > 4 {
+            panes.forEach { $0.hideAll() }
+            current = nil
+            lastAt = .distantFuture
+        }
+    }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let fx = FX()
+NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in fx.rebuild() }
+Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in fx.idleCheck() }
+DispatchQueue.global().async {
+    while let line = readLine() {
+        guard let data = line.data(using: .utf8),
+              let m = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+        DispatchQueue.main.async { fx.handle(m) }
+    }
+    DispatchQueue.main.async { exit(0) }
+}
+app.run()
