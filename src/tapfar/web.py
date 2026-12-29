@@ -66,9 +66,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         try:
+            # WebKit 은 다음 파트의 헤더가 와야 앞 프레임을 그린다. 화면이 바뀔 때만 보내므로 다음 헤더를 프레임 뒤에 바로 붙인다.
+            # 다음 프레임 길이는 아직 모르므로 Content-Length 는 쓰지 않는다.
+            part = b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"
+            self.wfile.write(part)
             for jpeg in frames:
-                head = f"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(jpeg)}\r\n\r\n"
-                self.wfile.write(head.encode() + jpeg + b"\r\n")
+                self.wfile.write(jpeg + b"\r\n" + part)
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass

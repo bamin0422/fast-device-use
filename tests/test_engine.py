@@ -75,6 +75,13 @@ class WebTests(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code
 
+    def test_next_part_header_follows_each_stream_frame(self):
+        # WebKit 은 다음 파트의 헤더가 와야 앞 프레임을 그린다. 뒤에 붙이지 않으면 마지막 화면이 안 보인다.
+        url = f"http://127.0.0.1:{self.server.server_address[1]}/api/stream?device=x&token=t0ken"
+        with mock.patch.object(engine, "frames", return_value=(j for j in [b"jpeg"])):
+            body = urllib.request.urlopen(url, timeout=5).read()
+        self.assertTrue(body.endswith(b"jpeg\r\n--frame\r\nContent-Type: image/jpeg\r\n\r\n"), body)
+
     def test_token_and_host_are_required(self):
         with mock.patch.object(engine, "devices_json", return_value=[]):
             self.assertEqual(self.status("/api/devices"), 200)
