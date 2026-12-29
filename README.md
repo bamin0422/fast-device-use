@@ -47,7 +47,7 @@ Video originals (mp4) are in `docs/media/<language>/`; the Remotion source is in
 | List and capture windows | Verified | CI | CI |
 | Send only changed screens | Verified (stream) | CI (polling) | CI (polling) |
 | Click and type (incl. Korean) | Verified | CI | CI |
-| Special keys | Verified | Unverified | CI ((Enter)) |
+| Special keys | Verified | Unverified | CI (Enter) |
 | Scroll | Unverified | Unverified | Unverified |
 | Desktop app | Verified | CI (build only) | CI (build only) |
 | Installer | — | CI (msi) | CI (deb, AppImage) |

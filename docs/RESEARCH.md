@@ -2,7 +2,7 @@
 
 조사일은 2026-12-28입니다. 웹 페이지, Hugging Face API, IETF Datatracker, 로컬 macOS SDK 헤더를 직접 읽었습니다. 모델은 내려받지 않았고 실행해 보지도 않았습니다.
 
-이 Mac의 조건은 Apple M1, 메모리 16GB, 여유 디스크 약 10~11GB입니다. 1.5GB를 남겨야 하므로 모델과 실행 환경에 쓸 수 있는 공간은 약 8.5~9.5GB입니다. `mlx_vlm`은 현재 설치되어 있지 않습니다.
+이 Mac의 조건은 Apple M1, 메모리 16GB, 여유 디스크 약 10\~11GB입니다. 1.5GB를 남겨야 하므로 모델과 실행 환경에 쓸 수 있는 공간은 약 8.5\~9.5GB입니다. `mlx_vlm`은 현재 설치되어 있지 않습니다.
 
 표를 읽는 법은 다음과 같습니다.
 
@@ -28,7 +28,7 @@
 | [Phi-Ground-Any](https://huggingface.co/microsoft/Phi-Ground-Any) | 2026-05-07 | 8.49GB | MIT | × 여유 부족 | 수치 미확인 |
 | [ShowUI-π](https://huggingface.co/showlab/ShowUI-pi) (드래그 전용) | 2026-04-19 | 0.90GB | **표기 없음** | △ 예제가 CUDA 기준 | 수치 미확인 |
 | [GUI-Owl-1.5-2B](https://huggingface.co/mPLUG/GUI-Owl-1.5-2B-Instruct) (Qwen-VL 계열) | 2026-02-14 | 4.27GB | MIT | △ 변환 필요 | OSWorld-Verified 43.5 |
-| [OmniParser v2 Core ML W8](https://huggingface.co/1of2/omniparser-v2-coreml-w8) / [경량판](https://huggingface.co/1of2/omniparser-v2-coreml) (커뮤니티 변환) | 2026-10 | 1.14 / 0.66GB | MIT (`icon_detect_v3` 검출기) | ○ | M4 Max에서 검출 24.1ms, 아이콘 설명은 개당 71~150ms. 원본 [OmniParser v2](https://huggingface.co/microsoft/omniparser-v2.0)는 1.41GB, ScreenSpot-Pro 39.6, A100에서 0.6초 |
+| [OmniParser v2 Core ML W8](https://huggingface.co/1of2/omniparser-v2-coreml-w8) / [경량판](https://huggingface.co/1of2/omniparser-v2-coreml) (커뮤니티 변환) | 2026-10 | 1.14 / 0.66GB | MIT (`icon_detect_v3` 검출기) | ○ | M4 Max에서 검출 24.1ms, 아이콘 설명은 개당 71\~150ms. 원본 [OmniParser v2](https://huggingface.co/microsoft/omniparser-v2.0)는 1.41GB, ScreenSpot-Pro 39.6, A100에서 0.6초 |
 | [UI-TARS-1.5-7B](https://huggingface.co/ByteDance-Seed/UI-TARS-1.5-7B) | 2025-04 | 33.18GB | Apache-2.0 | × 원본 기준. [2B 4bit 커뮤니티판](https://huggingface.co/wi-fi2/ui_tars_2b_mlx_4bit) 2.21GB는 라이선스 표기 없음 | ScreenSpot-Pro 61.6 |
 | [ShowUI-2B](https://huggingface.co/showlab/ShowUI-2B) | 2024-11 | 4.43GB. [MLX 4bit](https://huggingface.co/mlx-community/ShowUI-2B-bf16-4bit) 2.22GB | MIT | ○ (MLX 4bit) | ScreenSpot 76.1 ([GoClick 카드](https://huggingface.co/HongxinLi/GoClick-Base)의 비교표) |
 
@@ -52,7 +52,7 @@
 | [WebTransport (W3C)](https://www.w3.org/TR/webtransport/), [HTTP/3 매핑 (IETF)](https://datatracker.ietf.org/doc/draft-ietf-webtrans-http3/) | W3C 후보 권고 2026-07-30. IETF `-17` (2026-11-02), WG Last Call | HTTP/3 위의 양방향 스트림과 데이터그램. [webstatus API](https://api.webstatus.dev/v1/features/webtransport) 기준 2026-03-24부터 주요 브라우저 지원 | 원격 릴레이를 만들 때 검토 |
 | [MoQ Transport](https://datatracker.ietf.org/doc/draft-ietf-moq-transport/) | `-23` (2026-11-02), WG 초안이며 RFC 아님. IESG 제출 목표 2026-12 | QUIC 위의 발행·구독 미디어 전송 | 지금은 대상 아님 |
 | [MoQ MSF](https://datatracker.ietf.org/doc/draft-ietf-moq-msf/), [LOC](https://datatracker.ietf.org/doc/draft-ietf-moq-loc/) | `-02` (2026-11-15), `-05` (2026-11-02) | MoQ용 스트리밍 형식과 컨테이너. [WG 마일스톤](https://datatracker.ietf.org/wg/moq/about/)은 2027-03 | 지금은 대상 아님 |
-| [OpenAI Skydive](https://openai.com/index/meet-skydive/) | 2026-12-14 발표 | 데스크톱 전체를 실시간 영상으로 모델에 보냄. 자사 발표로 반응 17~26배, OSWorld 2.1 작업 시간 11분에서 2분 | 업계가 스트림 방식으로 가는 근거. 내부 전송 규격은 확인하지 못함 |
+| [OpenAI Skydive](https://openai.com/index/meet-skydive/) | 2026-12-14 발표 | 데스크톱 전체를 실시간 영상으로 모델에 보냄. 자사 발표로 반응 17\~26배, OSWorld 2.1 작업 시간 11분에서 2분 | 업계가 스트림 방식으로 가는 근거. 내부 전송 규격은 확인하지 못함 |
 | [Clicking the Past](https://arxiv.org/abs/2612.33907) | 2026-12-21 | 이전 화면을 함께 넣으면 옮겨진 버튼의 옛 위치를 누르는 문제. 무엇을 누를지는 기록으로, 어디를 누를지는 현재 화면만으로 정하면 완화 | **옛 이미지를 쌓아 보내지 말 것** |
 | [GUI-Geass](https://arxiv.org/abs/2612.08556) | 2026-12-05 | 저해상도 전체 화면과 고해상도 관심 영역을 함께 전달. 토큰 40%, 비용 39% 감소, 성공률 1.1점 하락 | 조각만 보내지 말고 작은 전체 화면도 함께 보낼 것 |
 | [NightWatch](https://arxiv.org/abs/2611.28947) | 2026-11-21 | 0.8B 감시 모델이 화면 흐름을 지켜봄. 추론 외 시간 33% 감소 | 언제 모델을 부를지가 중요 |
