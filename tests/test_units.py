@@ -149,14 +149,14 @@ class RememberedPosition(Patched):
 
 class ObserveAndServer(Patched):
     def test_second_observation_without_change_has_no_image(self):
-        first = observe.OBSERVER.observe(WIN, include_ax=False, max_age_s=0)
-        second = observe.OBSERVER.observe(WIN, include_ax=False, max_age_s=0)
+        first = observe.OBSERVER.observe(WIN, include_ax=False, max_age_s=-1)  # Windows 시계는 눈금이 커서 0초는 캐시로 보인다
+        second = observe.OBSERVER.observe(WIN, include_ax=False, max_age_s=-1)
         self.assertTrue(first["changed"])
         self.assertFalse(second["changed"])
         self.assertNotIn("image", second)
 
     def test_changed_region_is_cropped(self):
-        observe.OBSERVER.observe(WIN, include_ax=False, max_age_s=0)
+        observe.OBSERVER.observe(WIN, include_ax=False, max_age_s=-1)
 
         def changed(pid, window_id, out, max_dim=None):
             im = Image.new("RGB", (400, 300), "white")
@@ -165,7 +165,7 @@ class ObserveAndServer(Patched):
             return {"window_title": "doc"}
 
         driver.window_screenshot.side_effect = changed
-        res = observe.OBSERVER.observe(WIN, include_ax=False, max_age_s=0)
+        res = observe.OBSERVER.observe(WIN, include_ax=False, max_age_s=-1)
         self.assertEqual(res["image_offset"], [76, 76])
         self.assertLess(Image.open(res["image"]).width, 400)
 
