@@ -1,6 +1,6 @@
 # fast-device-use 설계 (확정, 2026-12-28)
 
-fast-device-use는 **다른 폰·태블릿·컴퓨터를 빠르게 대신 조작하는 도구**입니다. 사람은 데스크톱 앱이나 브라우저에서 기기 화면을 보며 누르고, AI 에이전트는 MCP로 같은 기능을 씁니다. 빠른 이유는 화면이 바뀔 때만 바뀐 것을 주고받기 때문입니다.
+fast-device-use는 **다른 폰·태블릿·컴퓨터를 빠르게 대신 조작하는 도구**입니다. 사람은 브라우저에서 기기 화면을 보며 누르고, AI 에이전트는 MCP로 같은 기능을 씁니다. 빠른 이유는 화면이 바뀔 때만 바뀐 것을 주고받기 때문입니다.
 
 YAML 시나리오 화면 검수는 부가 기능입니다.
 
@@ -9,7 +9,6 @@ YAML 시나리오 화면 검수는 부가 기능입니다.
 ```mermaid
 flowchart LR
   subgraph 쓰는쪽
-    APP[Tauri 데스크톱 앱]
     WEB[브라우저]
     AI[AI 에이전트<br/>Claude Code 등]
     CODE[다른 프로그램]
@@ -26,7 +25,6 @@ flowchart LR
     IOS[iPhone 미러링 창]
     AND[Android 기기<br/>adb]
   end
-  APP --> HTTP
   WEB --> HTTP
   AI --> MCP
   CODE --> API
@@ -45,9 +43,8 @@ flowchart LR
 | 드라이버 | `src/fast_device_use/driver_mac.py`, `driver_pc.py`(`_win32.py`, `_x11.py`), `android.py` | 창 목록, 캡처, 접근성 트리(macOS), 클릭·입력. `driver.py`가 플랫폼에 맞는 것을 고릅니다. |
 | 엔진 API | `src/fast_device_use/engine.py` | `devices`, `frames`, `tap`, `type_text`, `key`, `scroll` |
 | 서버 | `src/fast_device_use/web.py`, `server.py` | 사람용 로컬 HTTP, 에이전트용 MCP |
-| 앱 | `app/` | Tauri 2. 엔진을 자식 프로세스로 띄우고 엔진이 주는 화면을 창에 엽니다. |
 
-앱은 조작 화면을 따로 갖지 않습니다. 엔진이 주는 한 페이지(`viewer.html`)를 앱과 브라우저가 함께 씁니다.
+사람용 조작 화면은 엔진이 HTTP로 주는 한 페이지(`viewer.html`)입니다.
 
 ## 2. 지원 범위
 
@@ -93,12 +90,11 @@ HTTP 입력(`/api/input`)은 화면을 보는 사람이 직접 누르는 경로�
 | 화면 상태 모델이 정상 화면을 알림으로 오판 | 제거했습니다. |
 | 모델 직접 호출(`agent_task`) 미검증 | 그대로 미검증입니다(API 키 없음). |
 | 음성은 합성 음성으로만 시험 | 그대로입니다. |
-| 서명 없는 설치 파일 | 배포 파일을 저장소에 넣지 않습니다. 앱은 소스에서 빌드합니다. |
+| 서명 없는 설치 파일 | 배포 파일을 저장소에 넣지 않습니다. 소스에서 설치합니다. |
 
 ## 6. 남은 일
 
 1. Android 실기 확인과 `screenrecord` H.264 스트림 적용.
 2. iPhone 미러링 창 조작 확인. Windows·Linux 실제 장비 확인. 성능 개선 순서는 [PERFORMANCE.md](PERFORMANCE.md)를 봅니다.
-3. 앱에 엔진 넣기(지금은 저장소의 `.venv`가 필요합니다), 서명·공증.
-4. 눈+기억(성공한 조작을 모델 없이 재생)을 제품 코드로 만들기.
-5. 다른 기기에서 접속하는 원격 릴레이. 만들 때는 인증과 암호화를 먼저 설계합니다(WebTransport, MoQ는 `RESEARCH.md` 참고).
+3. 눈+기억(성공한 조작을 모델 없이 재생)을 제품 코드로 만들기.
+4. 다른 기기에서 접속하는 원격 릴레이. 만들 때는 인증과 암호화를 먼저 설계합니다(WebTransport, MoQ는 `RESEARCH.md` 참고).

@@ -64,15 +64,13 @@ export const Architecture = ({lang}) => {
   const box = ([label, note]) => ({label, note});
   return (
     <Scene lang={lang} title={t.title} sub={t.sub}>
-      <Wire from={[300, 220]} to={[500, 340]} at={30} />
-      <Wire from={[300, 370]} to={[500, 370]} at={30} />
-      <Wire from={[300, 520]} to={[500, 400]} at={30} />
+      <Wire from={[300, 295]} to={[500, 355]} at={30} />
+      <Wire from={[300, 445]} to={[500, 385]} at={30} />
       <Wire from={[780, 340]} to={[980, 220]} at={60} />
       <Wire from={[780, 370]} to={[980, 370]} at={60} />
       <Wire from={[780, 400]} to={[980, 520]} at={60} />
-      <Box x={60} y={170} at={0} {...box(t.app)} />
-      <Box x={60} y={320} at={6} {...box(t.browser)} />
-      <Box x={60} y={470} at={12} {...box(t.agent)} />
+      <Box x={60} y={245} at={0} {...box(t.browser)} />
+      <Box x={60} y={395} at={6} {...box(t.agent)} />
       <Box x={500} y={250} w={280} h={240} at={20} hot {...box(t.engine)} />
       <Box x={980} y={170} at={45} {...box(t.win)} />
       <Box x={980} y={320} at={51} {...box(t.android)} />

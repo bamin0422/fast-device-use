@@ -3,11 +3,7 @@
   "font": "-apple-system, \"Helvetica Neue\", sans-serif",
   "arch": {
    "title": "How fast-device-use is built",
-   "sub": "The app, the browser and AI agents share one engine",
-   "app": [
-    "Tauri desktop app",
-    "starts the engine, opens its page"
-   ],
+   "sub": "The browser and AI agents share one engine",
    "browser": [
     "Browser",
     "local HTTP + token"
@@ -32,7 +28,7 @@
     "iPhone Mirroring",
     "not tested"
    ],
-   "foot": "The app and the browser show the same page served by the engine"
+   "foot": "The browser and MCP agents use the same capture and input code"
   },
   "change": {
    "title": "Only changed screens are sent",
@@ -86,11 +82,7 @@
   "font": "-apple-system, \"Apple SD Gothic Neo\", sans-serif",
   "arch": {
    "title": "fast-device-use 구조",
-   "sub": "앱·브라우저·AI 에이전트가 같은 엔진을 씁니다",
-   "app": [
-    "Tauri 데스크톱 앱",
-    "엔진을 띄워 화면을 연다"
-   ],
+   "sub": "브라우저와 AI 에이전트가 같은 엔진을 씁니다",
    "browser": [
     "브라우저",
     "로컬 HTTP + 토큰"
@@ -115,7 +107,7 @@
     "iPhone 미러링",
     "실기 미확인"
    ],
-   "foot": "앱과 브라우저는 엔진이 주는 같은 화면을 씁니다"
+   "foot": "브라우저와 MCP 에이전트는 같은 캡처·입력 코드를 씁니다"
   },
   "change": {
    "title": "바뀐 화면만 보냅니다",
@@ -169,11 +161,7 @@
   "font": "-apple-system, \"Hiragino Sans\", \"Hiragino Kaku Gothic ProN\", sans-serif",
   "arch": {
    "title": "fast-device-use の構成",
-   "sub": "アプリ、ブラウザ、AI エージェントが同じエンジンを使います",
-   "app": [
-    "Tauri アプリ",
-    "エンジンを起動して表示"
-   ],
+   "sub": "ブラウザと AI エージェントが同じエンジンを使います",
    "browser": [
     "ブラウザ",
     "ローカル HTTP + トークン"
@@ -198,7 +186,7 @@
     "iPhone ミラー",
     "実機未確認"
    ],
-   "foot": "アプリとブラウザは、エンジンが配信する同じ画面を使います"
+   "foot": "ブラウザと MCP エージェントは同じ取得・入力コードを使います"
   },
   "change": {
    "title": "変わった画面だけを送ります",
@@ -252,11 +240,7 @@
   "font": "-apple-system, \"PingFang SC\", \"Hiragino Sans GB\", sans-serif",
   "arch": {
    "title": "fast-device-use 的结构",
-   "sub": "桌面应用、浏览器和 AI 代理共用同一个引擎",
-   "app": [
-    "Tauri 桌面应用",
-    "启动引擎并打开页面"
-   ],
+   "sub": "浏览器和 AI 代理共用同一个引擎",
    "browser": [
     "浏览器",
     "本地 HTTP + 令牌"
@@ -281,7 +265,7 @@
     "iPhone 镜像",
     "未验证"
    ],
-   "foot": "应用和浏览器显示的是引擎提供的同一个页面"
+   "foot": "浏览器和 MCP 代理使用同一套采集与输入代码"
   },
   "change": {
    "title": "只发送发生变化的画面",

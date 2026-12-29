@@ -42,7 +42,7 @@ class Device:
 
 def _wins(devices: bool = True) -> list[dict]:
     return [w for w in driver.list_windows(devices=devices)
-            if w["layer"] == 0 and not w["app_name"].lower().replace(" ", "-").startswith("fast-device-use") and w["bounds"]["width"] >= 200 and w["bounds"]["height"] >= 200]
+            if w["layer"] == 0 and w["bounds"]["width"] >= 200 and w["bounds"]["height"] >= 200]
 
 
 def _device(w: dict) -> Device:

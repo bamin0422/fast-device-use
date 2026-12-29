@@ -4,7 +4,7 @@
 
 # fast-device-use
 
-**fast-device-use quickly operates other phones, tablets and computers for you.** Watch a device screen in a desktop app or a browser and tap on it; AI agents use the same engine over MCP. It is fast because only changed screens travel.
+**fast-device-use quickly operates other phones, tablets and computers for you.** Watch a device screen in a browser and tap on it; AI agents use the same engine over MCP. It is fast because only changed screens travel.
 
 What has been verified differs by platform. Read [Platform support](#platform-support) first.
 
@@ -49,8 +49,6 @@ Video originals (mp4) are in `docs/media/<language>/`; the Remotion source is in
 | Click and type (incl. Korean) | Verified | CI | CI |
 | Special keys | Verified | Unverified | CI (Enter) |
 | Scroll | Unverified | Unverified | Unverified |
-| Desktop app | Verified | CI (build only) | CI (build only) |
-| Installer | — | CI (msi) | CI (deb, AppImage) |
 | MCP server | Verified | CI (loads only) | CI (loads only) |
 | Find targets by accessibility or OCR | Verified | — | — |
 | Indicator and Esc stop, voice | Unverified | — | — |
@@ -89,15 +87,6 @@ An **X11 session** with an EWMH window manager (GNOME, KDE, Xfce, Openbox …). 
 uv sync
 uv run fast-device-use devices          # windows and devices you can operate
 uv run fast-device-use serve            # open the printed URL in a browser
-```
-
-### Desktop app (Tauri 2)
-
-Installers (`msi`, `deb`, `AppImage`) are artifacts of the [cross-platform workflow](https://github.com/bamin0422/fast-device-use/actions/workflows/cross-platform.yml). They are unsigned, contain only the window shell, and need the engine: run `uv tool install .` so that `fast-device-use` is on `PATH`, or set `FAST_DEVICE_USE_BIN`. On macOS build it yourself:
-
-```bash
-cd app
-npx -y @tauri-apps/cli@2 build
 ```
 
 ## Engine API

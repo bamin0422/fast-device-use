@@ -1,9 +1,7 @@
-"""assets/icon-art.png(투명 배경 3D 그림) → README 용 assets/icon.png 와 macOS 앱 아이콘(icon.icns).
+"""assets/icon-art.png(투명 배경 3D 그림) → README 용 assets/icon.png.
 
   uv run python scripts/make_icon.py
 """
-import subprocess
-import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -30,15 +28,6 @@ def compose() -> Image.Image:
 def main() -> None:
     icon = compose()
     icon.save(ROOT / "assets" / "icon.png", optimize=True)
-    tauri = ROOT / "app" / "src-tauri" / "icons"
-    icon.resize((512, 512), Image.LANCZOS).save(tauri / "icon.png", optimize=True)
-    with tempfile.TemporaryDirectory() as tmp:
-        iconset = Path(tmp) / "icon.iconset"
-        iconset.mkdir()
-        for s in (16, 32, 128, 256, 512):
-            icon.resize((s, s), Image.LANCZOS).save(iconset / f"icon_{s}x{s}.png")
-            icon.resize((s * 2, s * 2), Image.LANCZOS).save(iconset / f"icon_{s}x{s}@2x.png")
-        subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(tauri / "icon.icns")], check=True)
 
 
 if __name__ == "__main__":

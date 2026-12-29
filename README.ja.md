@@ -4,7 +4,7 @@
 
 # fast-device-use
 
-**fast-device-use は、ほかのスマートフォン、タブレット、パソコンを素早く代わりに操作するツールです。** デスクトップアプリやブラウザで端末の画面を見ながらタップでき、AI エージェントは MCP で同じエンジンを使います。画面が変わったときに変わった分だけをやり取りするので高速です。
+**fast-device-use は、ほかのスマートフォン、タブレット、パソコンを素早く代わりに操作するツールです。** ブラウザで端末の画面を見ながらタップでき、AI エージェントは MCP で同じエンジンを使います。画面が変わったときに変わった分だけをやり取りするので高速です。
 
 確認できている範囲はプラットフォームごとに違います。まず[対応状況](#対応状況)をご覧ください。
 
@@ -49,8 +49,6 @@
 | クリックと文字入力（韓国語を含む） | 確認済み | CI | CI |
 | 特殊キー | 確認済み | 未確認 | CI (Enter) |
 | スクロール | 未確認 | 未確認 | 未確認 |
-| デスクトップアプリ | 確認済み | CI (ビルドのみ) | CI (ビルドのみ) |
-| インストーラー | — | CI (msi) | CI (deb, AppImage) |
 | MCP サーバー | 確認済み | CI (読み込みのみ) | CI (読み込みのみ) |
 | アクセシビリティ・OCR で対象検索 | 確認済み | — | — |
 | 操作表示・Esc 停止・音声 | 未確認 | — | — |
@@ -89,15 +87,6 @@ EWMH 対応のウィンドウマネージャー（GNOME、KDE、Xfce、Openbox �
 uv sync
 uv run fast-device-use devices          # 操作できるウィンドウと端末の一覧
 uv run fast-device-use serve            # 表示された URL をブラウザで開く
-```
-
-### デスクトップアプリ（Tauri 2）
-
-インストーラー（`msi`、`deb`、`AppImage`）は [cross-platform ワークフロー](https://github.com/bamin0422/fast-device-use/actions/workflows/cross-platform.yml) の成果物です。署名はなく、ウィンドウ部分のみを含むためエンジンが別途必要です。`uv tool install .` で `fast-device-use` を `PATH` に置くか、`FAST_DEVICE_USE_BIN` を指定してください。macOS では自分でビルドします。
-
-```bash
-cd app
-npx -y @tauri-apps/cli@2 build
 ```
 
 ## エンジン API

@@ -4,7 +4,7 @@
 
 # fast-device-use
 
-**fast-device-use는 다른 폰, 태블릿, 컴퓨터를 빠르게 대신 눌러 주는 원격 조작 도구입니다.** 데스크톱 앱이나 브라우저에서 기기 화면을 보며 조작하고, AI 에이전트는 MCP로 같은 엔진을 씁니다. 화면이 바뀔 때만 바뀐 것을 주고받아서 빠릅니다.
+**fast-device-use는 다른 폰, 태블릿, 컴퓨터를 빠르게 대신 눌러 주는 원격 조작 도구입니다.** 브라우저에서 기기 화면을 보며 조작하고, AI 에이전트는 MCP로 같은 엔진을 씁니다. 화면이 바뀔 때만 바뀐 것을 주고받아서 빠릅니다.
 
 플랫폼마다 확인한 수준이 다릅니다. 먼저 [지원 범위](#지원-범위)를 보십시오.
 
@@ -49,8 +49,6 @@
 | 클릭·글자 입력(한글 포함) | 확인됨 | CI | CI |
 | 특수 키 | 확인됨 | 미확인 | CI (Enter) |
 | 스크롤 | 미확인 | 미확인 | 미확인 |
-| 데스크톱 앱 | 확인됨 | CI (빌드만) | CI (빌드만) |
-| 설치 파일 | — | CI (msi) | CI (deb, AppImage) |
 | MCP 서버 | 확인됨 | CI (불러오기만) | CI (불러오기만) |
 | 접근성·OCR로 대상 찾기 | 확인됨 | — | — |
 | 조작 표시창·Esc 중지·음성 | 미확인 | — | — |
@@ -89,15 +87,6 @@ EWMH를 지원하는 창 관리자(GNOME, KDE, Xfce, Openbox 등)를 쓰는 **X1
 uv sync
 uv run fast-device-use devices          # 조작할 수 있는 창과 기기 목록
 uv run fast-device-use serve            # 출력된 주소를 브라우저로 열기
-```
-
-### 데스크톱 앱 (Tauri 2)
-
-설치 파일(`msi`, `deb`, `AppImage`)은 [cross-platform 워크플로](https://github.com/bamin0422/fast-device-use/actions/workflows/cross-platform.yml)의 산출물로 받습니다. 서명하지 않았고 창 껍데기만 들어 있어 엔진이 따로 필요합니다. `uv tool install .`로 `fast-device-use`를 `PATH`에 두거나 `FAST_DEVICE_USE_BIN`을 지정하십시오. macOS에서는 직접 빌드합니다.
-
-```bash
-cd app
-npx -y @tauri-apps/cli@2 build
 ```
 
 ## 엔진 API

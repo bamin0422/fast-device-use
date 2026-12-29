@@ -18,12 +18,10 @@ __pycache__/
 # build outputs
 dist/
 native/bin/
-app/src-tauri/target/
-app/src-tauri/gen/
 node_modules/
 video/out/
 
-# original materials (mail attachments, private references) and installers
+# original materials (mail attachments, private references) and packages
 docs/original/
 *.dmg
 *.app

@@ -4,7 +4,7 @@
 
 # fast-device-use
 
-**fast-device-use 是一个快速代你操作其他手机、平板和电脑的工具。** 在桌面应用或浏览器中看着设备画面直接点击，AI 代理通过 MCP 使用同一个引擎。只在画面变化时传输变化的部分，所以很快。
+**fast-device-use 是一个快速代你操作其他手机、平板和电脑的工具。** 在浏览器中看着设备画面直接点击，AI 代理通过 MCP 使用同一个引擎。只在画面变化时传输变化的部分，所以很快。
 
 各平台的验证程度不同，请先阅读[支持范围](#支持范围)。
 
@@ -49,8 +49,6 @@
 | 点击与文字输入（含韩文） | 已验证 | CI | CI |
 | 特殊按键 | 已验证 | 未验证 | CI (Enter) |
 | 滚动 | 未验证 | 未验证 | 未验证 |
-| 桌面应用 | 已验证 | CI (仅构建) | CI (仅构建) |
-| 安装包 | — | CI (msi) | CI (deb, AppImage) |
 | MCP 服务器 | 已验证 | CI (仅加载) | CI (仅加载) |
 | 用无障碍或 OCR 查找目标 | 已验证 | — | — |
 | 操作指示、Esc 停止、语音 | 未验证 | — | — |
@@ -89,15 +87,6 @@ uv run fast-device-use serve            # 在浏览器中打开输出的地址
 uv sync
 uv run fast-device-use devices          # 可操作的窗口和设备列表
 uv run fast-device-use serve            # 在浏览器中打开输出的地址
-```
-
-### 桌面应用（Tauri 2）
-
-安装包（`msi`、`deb`、`AppImage`）是 [cross-platform 工作流](https://github.com/bamin0422/fast-device-use/actions/workflows/cross-platform.yml) 的产物。安装包未签名，只包含窗口外壳，还需要引擎：运行 `uv tool install .` 让 `fast-device-use` 位于 `PATH` 中，或设置 `FAST_DEVICE_USE_BIN`。macOS 需要自行构建。
-
-```bash
-cd app
-npx -y @tauri-apps/cli@2 build
 ```
 
 ## 引擎 API
