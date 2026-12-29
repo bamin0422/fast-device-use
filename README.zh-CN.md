@@ -26,6 +26,8 @@
 
 2026-12-29，在高负载的 macOS 上，一次点击的往返时间从 791 ms 降到 172 ms。瓶颈、测量方法和剩余改进项见 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)（韩文，附英文摘要）。
 
+第二轮改进后，窗口截图从 512ms 降到 102ms，在画面上查找英文单词从 850ms 降到 162ms（交替测量 5 组的中位数）。
+
 ![快了多少](docs/media/zh-CN/before-after.gif)
 
 ## 为什么快

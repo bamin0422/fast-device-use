@@ -9,7 +9,7 @@ from unittest import mock
 
 import numpy as np
 
-from fast_device_use import android, engine, web
+from fast_device_use import actions, android, engine, web
 
 UI_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <hierarchy rotation="0">
@@ -35,6 +35,24 @@ class AndroidTests(unittest.TestCase):
     def test_non_ascii_text_is_refused(self):
         with self.assertRaises(RuntimeError):
             android.input_text_args("안녕")
+
+
+class FindTextTests(unittest.TestCase):
+    def _modes(self, needle, fast_items, accurate_items):
+        frame = mock.Mock(path="x.png", win={"bounds": {"x": 0, "y": 0}}, scale=1.0)
+        read = mock.Mock(side_effect=lambda path, fast=False: fast_items if fast else accurate_items)
+        with mock.patch.object(actions, "capture", return_value=frame), mock.patch.object(actions.ocr, "read_text", read):
+            point = actions.find_text_on_screen({}, needle)
+        return point, [c.kwargs.get("fast", False) for c in read.call_args_list]
+
+    def test_ascii_target_stops_at_fast_pass(self):
+        hit = [{"text": "OK", "box": [0, 0, 10, 10]}]
+        self.assertEqual(self._modes("ok", hit, []), ((5.0, 5.0), [True]))
+
+    def test_ascii_miss_and_korean_use_accurate_pass(self):
+        hit = [{"text": "OK 확인", "box": [0, 0, 10, 10]}]
+        self.assertEqual(self._modes("ok", [], hit)[1], [True, False])
+        self.assertEqual(self._modes("확인", [], hit)[1], [False])
 
 
 class EngineTests(unittest.TestCase):

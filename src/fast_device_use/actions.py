@@ -82,7 +82,9 @@ def find_element(win: dict, name: str, role: str | None = None) -> dict | None:
 
 def find_text_on_screen(win: dict, text: str) -> tuple[float, float] | None:
     f = capture(win)
-    hit = ocr.find_text(ocr.read_text(f.path), text)
+    # 빠른 인식은 25배쯤 빠르지만 한글을 읽지 못한다. 영문·숫자 대상만 먼저 빠르게 보고, 없으면 정확 인식으로 다시 읽는다.
+    hit = text.isascii() and ocr.find_text(ocr.read_text(f.path, fast=True), text)
+    hit = hit or ocr.find_text(ocr.read_text(f.path), text)
     if not hit:
         return None
     x0, y0, x1, y1 = hit["box"]

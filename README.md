@@ -28,6 +28,8 @@ On 2026-12-29 the tap round trip on macOS went from 791 ms to 172 ms on a busy m
 
 ![How fast](docs/media/en/before-after.gif)
 
+In a second round, window capture went from 512 ms to 102 ms and finding an English word on screen from 850 ms to 162 ms (median of 5 alternating pairs).
+
 ## Why it is fast
 
 | Only changed screens | Fewer model calls |

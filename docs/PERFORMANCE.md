@@ -2,7 +2,7 @@
 
 [English](../README.md) | [한국어](../README.ko.md) | [日本語](../README.ja.md) | [简体中文](../README.zh-CN.md)
 
-*English summary: skipping the `adb devices` call on the input path cut a tap round trip on macOS from about 791 ms to 172 ms (median of three alternating A/B rounds). The largest remaining costs are the `screencapture` process used by the agent observation path and OCR-based target lookup.*
+*English summary: skipping the `adb devices` call on the input path cut a tap round trip on macOS from about 791 ms to 172 ms (median of three alternating A/B rounds). A second round then moved window capture in process (512 ms to 102 ms) and added a fast OCR pass for ASCII targets (850 ms to 162 ms).*
 
 측정일은 2026-12-29, 장비는 Apple M1입니다. 모델 응답 시간은 모두 뺐습니다. 재현은 `uv run python scripts/latency_bench.py`(실제 포인터가 움직입니다)입니다.
 
@@ -43,6 +43,26 @@
 
 새 코드가 나쁘지 않아 되돌리지 않았습니다. 첫 비교의 놓침은 높은 부하에서만 나타났고, 그때의 정확한 원인은 확인하지 못했습니다.
 
+### 2차 개선: 창 캡처와 영문 글자 찾기
+
+| 개선 | 내용 |
+|---|---|
+| 창을 프로세스 안에서 캡처 | `screencapture`를 새로 띄우지 않고 `CGWindowListCreateImage`로 찍습니다. 화소는 같습니다. 폐기 예정 API라 실패하면 `screencapture`로 넘어갑니다. |
+| 영문·숫자 대상은 빠른 OCR 먼저 | 못 찾으면 정확 모드로 다시 읽습니다. 빠른 모드는 한글을 읽지 못해 한글 대상은 전과 같습니다. |
+
+`uv run python scripts/ab_bench.py`로 전후를 번갈아 5쌍 쟀습니다. 값은 중앙값이고, 측정 중 1분 부하 평균은 7\~20이었습니다.
+
+| 항목 (macOS) | 전 | 후 |
+|---|---|---|
+| 창 캡처 (`observe.capture`) | 512ms | 102ms |
+| 영문 글자로 대상 찾기 (캡처 포함) | 850ms | 162ms |
+| 폴링 경로의 변화 감지 | 572ms | 250ms |
+| 폴링 경로의 놓침 (40번 중) | 7번 | 0번 |
+| 탭 왕복 (코드 변경 없음) | 97ms | 85ms |
+| 이미지 토큰 (시험 창 1장) | 1,333 | 1,333 |
+
+모델 호출 수는 조작 흐름을 바꾸지 않아 그대로입니다. 스트림 수신과 자동완성 반응 시험(`e2e/reactive_run.py`)은 바뀐 코드를 거치지 않아 다시 재지 않았습니다.
+
 ## 3. 개선안 표
 
 적용한 것을 먼저 두고, 나머지는 효과가 큰 순서(같으면 쉬운 순서)입니다. "예상 효과"에서 측정하지 않은 것은 추정이라고 적었습니다.
@@ -51,8 +71,8 @@
 |---|---|---|---|---|---|
 | 조작 경로의 `adb devices` 호출 | 한 번에 150\~255ms, `pid_at` 246ms | 조작·가림 확인에서는 Android를 찾지 않기 | 탭 왕복 791 → 172ms (아래 항목과 합친 측정값) | 하 | 적용 |
 | 앱 활성화 | `activate` 235ms | 창 목록 조회에서 adb 제거 | 25ms (측정값) | 하 | 적용 |
-| `observe`의 `screencapture` | 370\~600ms. 출력 형식을 바꿔도 잡음 안 | 상주 ScreenCaptureKit 프로세스에 "지금 한 장" 요청 | 관찰당 수백 ms (추정, 스트림 감지 31ms가 근거) | 중 | 미적용 |
-| OCR로 대상 찾기 | 클릭 3.8초 (1회 측정) | 직전 위치 주변부터 읽고 빠른 모드 우선 | 1\~3초 단축 (추정) | 중 | 미적용 |
+| `observe`의 `screencapture` | 370\~600ms. 출력 형식을 바꿔도 잡음 안 | 프로세스 안에서 `CGWindowListCreateImage`로 캡처 | 512 → 102ms (측정값) | 하 | 적용 |
+| OCR로 대상 찾기 | 클릭 3.8초 (1회 측정) | 영문·숫자 대상은 빠른 모드 우선(적용), 직전 위치 주변부터 읽기 | 영문 850 → 162ms (측정값) | 중 | 일부 적용 |
 | 조작마다 모델 호출 | 원 보고서: 단계당 3,174 → 954ms, 호출 5 → 0회 (이 저장소에서 재현하지 않음) | 눈+기억: 성공한 조작을 모델 없이 재생 | 반복 작업의 모델 호출 0회 (원 보고서 기준) | 상 | 미구현 |
 | 화면 중계 3방식 비교 | 원 보고서: (가) 3,174ms, (나) 2,604ms, (다) 954ms | 시험 서버와 릴레이를 이 저장소에 옮겨 재측정 | 수치 검증 | 상 | 미구현 |
 | 부하가 높을 때 자동완성 놓침 | 부하 6\~50에서 10회 중 2\~8건, 부하 4\~13에서 60회 중 0\~2건 | 두 프레임이 같아진 뒤 클릭 | 부하 상태의 놓침 감소 (추정) | 하 | 미적용 |

@@ -1,4 +1,4 @@
-"""macOS 네이티브 눈·손: 창 목록(CGWindowList), 창 캡처(screencapture), 접근성 트리(AX), 입력(CGEvent).
+"""macOS 네이티브 눈·손: 창 목록(CGWindowList), 창 캡처(CGWindowList), 접근성 트리(AX), 입력(CGEvent).
 
 외부 드라이버 없이 동작한다. 터미널(또는 이 서버를 띄운 앱)에 '화면 기록'과 '손쉬운 사용' 권한이 필요하다.
 좌표는 모두 화면 포인트(주 화면 왼쪽 위 원점)다.
@@ -84,15 +84,37 @@ def window_screenshot(pid: int, window_id: int, out: str, max_dim: int | None = 
         android.screenshot(serial, out)
         _shrink(out, max_dim)
         return {"window_title": serial}
-    r = subprocess.run(["screencapture", "-x", "-o", "-t", "png", "-l", str(window_id), out],
-                       capture_output=True, text=True, timeout=15)
-    if r.returncode != 0:
-        raise DriverError(f"창 캡처 실패(window {window_id}): {r.stderr.strip()}")
-    _shrink(out, max_dim)
+    img = _capture_window(window_id)
+    if img is not None:
+        if max_dim and max(img.size) > max_dim:
+            img.thumbnail((max_dim, max_dim), Image.LANCZOS)
+        img.save(out, compress_level=1)
+    else:
+        r = subprocess.run(["screencapture", "-x", "-o", "-t", "png", "-l", str(window_id), out],
+                           capture_output=True, text=True, timeout=15)
+        if r.returncode != 0:
+            raise DriverError(f"창 캡처 실패(window {window_id}): {r.stderr.strip()}")
+        _shrink(out, max_dim)
     TIMING.calls += 1
     TIMING.ms += (time.perf_counter() - t0) * 1000
     wins = [w for w in list_windows(pid=pid, on_screen_only=False, devices=False) if w["window_id"] == window_id]
     return {"window_title": wins[0]["title"] if wins else ""}
+
+
+def _capture_window(window_id: int) -> Image.Image | None:
+    """창 하나를 프로세스 안에서 찍는다. screencapture 를 새로 띄우는 것보다 10배쯤 빠르고 화소는 같다.
+
+    ponytail: CGWindowListCreateImage 는 폐기 예정 API 다(macOS 26 까지 동작 확인).
+    사라지면 None 이 되어 screencapture 로 넘어가고, 그때는 ScreenCaptureKit 로 옮긴다.
+    """
+    create = getattr(Quartz, "CGWindowListCreateImage", None)
+    cg = create and create(Quartz.CGRectNull, Quartz.kCGWindowListOptionIncludingWindow, window_id,
+                           Quartz.kCGWindowImageBoundsIgnoreFraming)
+    if cg is None or Quartz.CGImageGetWidth(cg) < 2 or Quartz.CGImageGetBitsPerPixel(cg) != 32:
+        return None
+    size = (Quartz.CGImageGetWidth(cg), Quartz.CGImageGetHeight(cg))
+    data = bytes(Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(cg)))
+    return Image.frombuffer("RGB", size, data, "raw", "BGRX", Quartz.CGImageGetBytesPerRow(cg), 1)
 
 
 def _shrink(path: str, max_dim: int | None) -> None:
