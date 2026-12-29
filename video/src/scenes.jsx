@@ -124,7 +124,7 @@ export const ModelCalls = ({lang}) => {
     <Scene lang={lang} title={t.title} sub={t.sub}>
       <Text x={60} y={222} size={28} color={INK}>{t.one}</Text>
       {row(195, data.calls.before, 10, false)}
-      <Text x={60} y={392} size={28} color={INK}>fast-device-use</Text>
+      <Text x={60} y={396} size={22} color={INK}>fast-device-use</Text>
       {row(365, data.calls.after, 80, true)}
       <Text x={250} y={500} at={120} size={30} color={INK}>
         {fill(t.tokens, data.calls.tokens_before.toLocaleString('en-US'), data.calls.tokens_after.toLocaleString('en-US'))}
