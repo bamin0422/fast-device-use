@@ -15,7 +15,7 @@ import json
 import subprocess
 import sys
 import tempfile
-import time
+import threading
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -85,9 +85,11 @@ def read_frame(pipe) -> tuple[dict, bytes] | None:
     return (head, body) if len(body) == head["len"] else None
 
 
-def _stream_frames(window_id: int, max_width: int) -> Iterator[bytes]:
+def _stream_frames(window_id: int, max_width: int, stop: threading.Event | None = None) -> Iterator[bytes]:
     p = subprocess.Popen([str(STREAM_BIN), str(window_id), str(max_width)],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if stop:  # 화면이 멈춰 있으면 읽기에서 막혀 있으므로, 중지 때 도우미를 끝낸다
+        threading.Thread(target=lambda: (stop.wait(), p.kill()), daemon=True).start()
     try:
         while (frame := read_frame(p.stdout)) is not None:
             yield frame[1]
@@ -96,11 +98,12 @@ def _stream_frames(window_id: int, max_width: int) -> Iterator[bytes]:
         p.wait()
 
 
-def _poll_frames(w: dict, max_width: int, interval: float) -> Iterator[bytes]:
+def _poll_frames(w: dict, max_width: int, interval: float, stop: threading.Event | None = None) -> Iterator[bytes]:
+    stop = stop or threading.Event()
     prev = None
     with tempfile.TemporaryDirectory() as tmp:
         shot = str(Path(tmp) / "f.png")
-        while True:
+        while not stop.is_set():
             driver.window_screenshot(w["pid"], w["window_id"], shot, max_dim=max_width)
             img = Image.open(shot).convert("RGB")
             gray = np.asarray(img.convert("L").reduce(4), dtype=np.int16)
@@ -109,15 +112,16 @@ def _poll_frames(w: dict, max_width: int, interval: float) -> Iterator[bytes]:
                 buf = io.BytesIO()
                 img.save(buf, "JPEG", quality=60)
                 yield buf.getvalue()
-            time.sleep(interval)
+            stop.wait(interval)
 
 
-def frames(device_id: str, *, max_width: int = 1280, interval: float = 0.1) -> Iterator[bytes]:
+def frames(device_id: str, *, max_width: int = 1280, interval: float = 0.1,
+           stop: threading.Event | None = None) -> Iterator[bytes]:
     """화면이 바뀔 때만 JPEG 을 내놓는다. Mac 창은 ScreenCaptureKit 스트림, Android 는 adb 폴링이다."""
     w = _window(device_id)
     if not w.get("serial") and STREAM_BIN.exists():
-        return _stream_frames(w["window_id"], max_width)
-    return _poll_frames(w, max_width, interval)
+        return _stream_frames(w["window_id"], max_width, stop)
+    return _poll_frames(w, max_width, interval, stop)
 
 
 def _point(w: dict, rx: float, ry: float) -> tuple[float, float]:
@@ -133,9 +137,9 @@ def tap(device_id: str, rx: float, ry: float) -> None:
     driver.click_screen_point(w, *_point(w, rx, ry), glide_ms=0)
 
 
-def type_text(device_id: str, text: str) -> None:
+def type_text(device_id: str, text: str) -> bool | None:
     safety.checkpoint()
-    driver.type_text(_window(device_id), text)
+    return driver.type_text(_window(device_id), text)
 
 
 def key(device_id: str, name: str) -> None:

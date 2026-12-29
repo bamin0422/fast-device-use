@@ -32,22 +32,38 @@ class ActionError(RuntimeError):
 
 # ---- 대상 창 ------------------------------------------------------------------
 
+TARGET_KEYS = {"app", "pid", "window_id", "title_contains"}
+
+
 def resolve_window(target: dict | None) -> dict:
-    target = target or {}
-    if target.get("pid") and target.get("window_id"):
-        for w in driver.list_windows(pid=target["pid"], on_screen_only=False):
-            if w["window_id"] == target["window_id"]:
-                return w
-        raise ActionError(f"창을 찾지 못했습니다: {target}")
-    wins = driver.list_windows(app=target.get("app")) if target.get("app") else driver.list_windows()
-    wins = [w for w in wins if w.get("z_index") is not None and w["bounds"]["width"] > 300
-            and w.get("layer", 0) == 0]
-    if target.get("pid"):
-        wins = [w for w in wins if w["pid"] == target["pid"]]
-    if target.get("title_contains"):
-        wins = [w for w in wins if target["title_contains"] in (w.get("title") or "")]
+    """대상 창 하나를 고른다. 지정한 것과 다른 창으로 넘어가지 않고, 모호하면 실패한다.
+
+    Android 기기의 pid 는 0, window_id 는 음수다. 값의 참·거짓이 아니라 지정했는지로 판단한다.
+    """
+    target = {k: v for k, v in (target or {}).items() if v is not None and v != ""}
+    if set(target) - TARGET_KEYS:
+        raise ActionError(f"모르는 대상 지정입니다: {sorted(set(target) - TARGET_KEYS)}")
+
+    def matches(w: dict) -> bool:
+        return (("window_id" not in target or w["window_id"] == target["window_id"])
+                and ("pid" not in target or w["pid"] == target["pid"])
+                and ("app" not in target or target["app"].lower() in w["app_name"].lower())
+                and ("title_contains" not in target or target["title_contains"] in (w.get("title") or "")))
+
+    if "window_id" in target:  # 콕 집은 창: 없으면 다른 창으로 대신하지 않는다
+        wins = [w for w in driver.list_windows(on_screen_only=False, devices=target["window_id"] < 0) if matches(w)]
+        if len(wins) != 1:
+            raise ActionError(f"창을 찾지 못했습니다: {target}")
+        return wins[0]
+    wins = driver.list_windows(app=target["app"]) if "app" in target else driver.list_windows()
+    wins = [w for w in wins if matches(w) and w.get("z_index") is not None and w.get("layer", 0) == 0
+            and (w.get("serial") or w["bounds"]["width"] > 300)]
     if not wins:
         raise ActionError(f"화면에 보이는 대상 창이 없습니다: {target}")
+    phones = [w for w in wins if w.get("serial")]
+    if phones and (not target or len(wins) > 1):
+        raise ActionError("Android 기기가 연결되어 있어 대상이 모호합니다. list_targets 의 window_id(또는 app)를 지정하십시오: "
+                          + ", ".join(f"{w['serial']}={w['window_id']}" for w in phones))
     return min(wins, key=lambda w: w["z_index"])
 
 
@@ -230,7 +246,8 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
         if fx.enabled():
             fx.step("입력: " + safety.redact(spec["text"])[:24])
             fx.focus(*(_LAST_FOCUS[0] or _win_rect(win)))
-        driver.type_text(win, spec["text"])
+        if driver.type_text(win, spec["text"]) is False:
+            info["verified"] = False  # 입력란을 읽을 수 없어(비밀번호란·게임 화면 등) 결과를 확인하지 못했다
         info["text"] = safety.redact(spec["text"])
     elif kind == "key":
         spec = spec if isinstance(spec, dict) else {"key": str(spec)}

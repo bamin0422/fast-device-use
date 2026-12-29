@@ -8,7 +8,9 @@
 """
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import tempfile
 import threading
 import time
@@ -24,8 +26,38 @@ MAX_DIM = int(os.environ.get("FAST_DEVICE_USE_MAX_DIM", "1280"))
 CHANGE_MIN = float(os.environ.get("FAST_DEVICE_USE_CHANGE_MIN", "0.004"))  # 0.4%
 PIX_DELTA = 18
 PAD = 24
-TMP = Path(tempfile.gettempdir()) / "fast-device-use-frames"
-TMP.mkdir(exist_ok=True)
+BASE = Path(tempfile.gettempdir()) / "fast-device-use-frames"
+TMP = BASE / str(os.getpid())  # 프로세스마다 따로: 다른 프로세스의 프레임을 지우지 않는다
+KEEP = 20          # 화면 캡처는 민감할 수 있으므로 최근 것만 남긴다
+STALE_S = 3600     # 강제 종료된 프로세스가 남긴 것
+
+
+def prune(keep: int = KEEP) -> None:
+    files = []
+    for p in TMP.glob("*.png"):
+        try:
+            files.append((p.stat().st_mtime_ns, p.name, p))
+        except OSError:
+            pass
+    for *_, p in sorted(files)[:-keep or None]:
+        p.unlink(missing_ok=True)
+
+
+def sweep_stale() -> None:
+    for p in BASE.glob("*"):
+        try:
+            if p != TMP and time.time() - p.stat().st_mtime > STALE_S:
+                shutil.rmtree(p) if p.is_dir() else p.unlink()
+        except OSError:
+            pass
+
+
+def cleanup() -> None:
+    shutil.rmtree(TMP, ignore_errors=True)
+
+
+sweep_stale()
+atexit.register(cleanup)
 
 
 @dataclass
@@ -45,6 +77,8 @@ def window_to_screen(win: dict, scale: float, x: float, y: float) -> tuple[float
 
 def capture(win: dict, max_dim: int = MAX_DIM) -> Frame:
     t0 = time.perf_counter()
+    TMP.mkdir(parents=True, exist_ok=True)
+    prune(KEEP - 1)
     out = str(TMP / f"w{win['window_id']}_{int(time.time() * 1000)}.png")
     meta = driver.window_screenshot(win["pid"], win["window_id"], out, max_dim=max_dim)
     img = Image.open(out).convert("L")
@@ -125,7 +159,7 @@ class Observer:
             self._prefetch.join(timeout=3)
         with self._lock:
             f = self.latest
-        if f and f.win["window_id"] == win["window_id"] and time.time() - f.t <= max_age_s:
+        if f and f.win["window_id"] == win["window_id"] and time.time() - f.t <= max_age_s and os.path.exists(f.path):
             return f
         f = capture(win)
         with self._lock:

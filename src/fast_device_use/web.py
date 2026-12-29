@@ -14,7 +14,10 @@ from __future__ import annotations
 import argparse
 import json
 import secrets
+import select
+import socket
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -25,9 +28,23 @@ PAGE = Path(__file__).with_name("viewer.html")
 MAX_BODY = 4096
 
 
+def _watch_disconnect(conn: socket.socket, gone: threading.Event) -> None:
+    """화면이 안 바뀌면 보낼 것이 없어 끊긴 줄 모른다. 소켓을 따로 지켜본다."""
+    while not gone.is_set():
+        try:
+            if select.select([conn], [], [], 0.2)[0]:
+                if not conn.recv(1, socket.MSG_PEEK):
+                    break
+                gone.wait(0.2)  # 읽지 않은 바이트가 있으면 select 가 바로 돌아온다
+        except (OSError, ValueError):
+            break
+    gone.set()
+
+
 class Handler(BaseHTTPRequestHandler):
     token = ""
     sent: dict[str, int] = {}  # 기기별로 보낸 프레임 수. 화면의 갱신 속도 표시에 쓴다.
+    errors: dict[str, str] = {}  # 기기별 마지막 스트림 오류. 화면의 연결 상태에 쓴다.
 
     def _send(self, code: int, body: bytes, ctype: str = "application/json") -> None:
         self.send_response(code)
@@ -55,16 +72,22 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/devices":
             return self._json(200, engine.devices_json())
         if url.path == "/api/stats":
-            return self._json(200, {"frames": self.sent.get(query.get("device", ""), 0)})
+            device = query.get("device", "")
+            return self._json(200, {"frames": self.sent.get(device, 0), "error": self.errors.get(device)})
         if url.path == "/api/stream":
             return self._stream(query.get("device", ""))
         return self._json(404, {"error": "not found"})
 
     def _stream(self, device: str) -> None:
+        gone = threading.Event()  # 클라이언트가 끊겼거나 스트림이 끝남
+        self.errors.pop(device, None)
         try:
-            frames = engine.frames(device)
+            frames = engine.frames(device, stop=gone)
         except LookupError as e:
             return self._json(404, {"error": str(e)})
+        except RuntimeError as e:
+            self.errors[device] = str(e)
+            return self._json(502, {"error": str(e)})
         self.send_response(200)
         self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
         self.send_header("Cache-Control", "no-store")
@@ -74,13 +97,20 @@ class Handler(BaseHTTPRequestHandler):
             # 다음 프레임 길이는 아직 모르므로 Content-Length 는 쓰지 않는다.
             part = b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"
             self.wfile.write(part)
+            threading.Thread(target=_watch_disconnect, args=(self.connection, gone), daemon=True).start()
             for jpeg in frames:
                 self.wfile.write(jpeg + b"\r\n" + part)
                 self.wfile.flush()
                 self.sent[device] = self.sent.get(device, 0) + 1
-        except (BrokenPipeError, ConnectionResetError):
+            if not gone.is_set():
+                self.errors[device] = "화면 스트림이 끝났습니다."
+        except ConnectionError:
             pass
+        except (RuntimeError, OSError, LookupError) as e:  # adb 응답 없음, 창이 닫힘 등
+            if not gone.is_set():
+                self.errors[device] = str(e)
         finally:
+            gone.set()
             frames.close()
 
     def do_POST(self) -> None:

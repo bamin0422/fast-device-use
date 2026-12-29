@@ -1,6 +1,7 @@
 """안전 장치: 중지·일시정지 플래그, 민감 앱 대상 확인, 비밀값 가리기, 표시창 관리."""
 from __future__ import annotations
 
+import atexit
 import os
 import re
 import subprocess
@@ -107,12 +108,36 @@ def overlay_running() -> bool:
         return False
 
 
+_CHILDREN: list[subprocess.Popen] = []  # 이 프로세스가 띄운 도우미(표시창, 음성)
+
+
+def track(proc: subprocess.Popen) -> None:
+    _CHILDREN.append(proc)
+
+
+def stop_children() -> None:
+    """이 프로세스가 띄운 도우미만 끝낸다(다른 프로세스의 것은 건드리지 않는다)."""
+    while _CHILDREN:
+        proc = _CHILDREN.pop()
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+atexit.register(stop_children)
+
+
 def overlay_start() -> None:
     if sys.platform != "darwin" or overlay_running():  # 표시창과 Esc 감시는 macOS 만 있다
         return
     proc = subprocess.Popen(self_command("overlay"),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            start_new_session=True, env={**os.environ, "FAST_DEVICE_USE_STATE": str(STATE)})
+                            start_new_session=True, env={**os.environ, "FAST_DEVICE_USE_STATE": str(STATE),
+                                 "FAST_DEVICE_USE_PARENT": str(os.getpid())})  # 부모가 죽으면 스스로 끝난다
+    track(proc)
     OVERLAY_PID.write_text(str(proc.pid))
 
 

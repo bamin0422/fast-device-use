@@ -6,12 +6,16 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
+import sys
 import time
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP, Image
 
-from fast_device_use import actions, driver, safety, scenario, voice
+from fast_device_use import actions, driver, fx, safety, scenario, voice
+from fast_device_use import observe as observe_module
 from fast_device_use.observe import OBSERVER
 
 SETTLE_S = 0.15
@@ -24,16 +28,8 @@ mcp = FastMCP("fast-device-use", instructions=(
 
 
 def _target(app, pid, window_id, title_contains) -> dict:
-    t = {}
-    if app:
-        t["app"] = app
-    if pid:
-        t["pid"] = pid
-    if window_id:
-        t["window_id"] = window_id
-    if title_contains:
-        t["title_contains"] = title_contains
-    return t
+    given = {"app": app, "pid": pid, "window_id": window_id, "title_contains": title_contains}
+    return {k: v for k, v in given.items() if v is not None and v != ""}  # pid 0 은 Android 다
 
 
 def _observation(res: dict) -> list:
@@ -96,7 +92,7 @@ def act(steps: list[dict], app: str | None = None, pid: int | None = None, windo
         return out
     time.sleep(SETTLE_S)  # 조작이 화면에 그려질 시간
     try:
-        win = actions.resolve_window({k: result["window"][k] for k in ("pid", "window_id")} if result["window"].get("pid") else target)
+        win = actions.resolve_window({k: result["window"][k] for k in ("pid", "window_id")})
         return [out, *_observation(OBSERVER.observe(win, include_ax=False, max_age_s=0))]
     except (actions.ActionError, driver.DriverError) as e:  # 조작으로 창이 닫힌 경우: 조작 결과는 그대로 전한다
         return [out, f"관찰 실패: {e}"]
@@ -158,8 +154,26 @@ def agent_task(goal: str, app: str | None = None, pid: int | None = None, effort
                       ensure_ascii=False, default=str)
 
 
+def _cleanup() -> None:
+    safety.stop_children()
+    fx.stop()
+    observe_module.cleanup()
+
+
 def main() -> None:
-    mcp.run()
+    def on_term(*_):
+        _cleanup()
+        os._exit(0)  # 표준 입력을 읽는 스레드가 남아 있어 보통 종료는 멈춘다
+
+    signal.signal(signal.SIGTERM, on_term)
+    try:
+        mcp.run()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        _cleanup()
+        # MCP 가 표준 출력의 버퍼를 닫고 끝난다. 종료 때 다시 flush 하면 ValueError 가 나므로 바꿔 둔다.
+        sys.stdout = sys.__stdout__ = open(os.devnull, "w")
 
 
 if __name__ == "__main__":

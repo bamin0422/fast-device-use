@@ -157,7 +157,7 @@ def _require_front(win: dict) -> None:
         raise DriverError("대상 창이 맨 앞이 아니어서 입력하지 않았습니다.")
 
 
-def type_text(win: dict, text: str) -> None:
+def type_text(win: dict, text: str) -> bool | None:
     if win.get("serial"):
         return android.type_text(win["serial"], text)
     _require_front(win)

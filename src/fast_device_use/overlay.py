@@ -8,6 +8,7 @@ Esc 상태와 중지·일시정지 파일은 1/60초마다 읽는다. SIGTERM �
 from __future__ import annotations
 
 import math
+import os
 import signal
 import time
 
@@ -33,6 +34,18 @@ STATES = {
 }
 
 _quit = False
+
+
+def orphaned() -> bool:
+    """띄운 프로세스가 사라졌는가(강제 종료되면 정리 코드가 돌지 않는다)."""
+    parent = os.environ.get("FAST_DEVICE_USE_PARENT")
+    if not parent:
+        return False
+    try:
+        os.kill(int(parent), 0)
+        return False
+    except (ProcessLookupError, ValueError):
+        return True
 
 
 def _on_term(*_):
@@ -235,7 +248,7 @@ class Banner(AppKit.NSObject):
     def tick_(self, _):
         if self.closing:
             return
-        if _quit:
+        if _quit or orphaned():
             self.hide_and_quit()
             return
         down = Quartz.CGEventSourceKeyState(Quartz.kCGEventSourceStateCombinedSessionState, ESC_KEYCODE)

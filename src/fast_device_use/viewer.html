@@ -261,8 +261,10 @@ setInterval(async () => {
   if (!device) return;
   const id = device.id;
   const res = await fetch(`/api/stats?device=${encodeURIComponent(id)}`, { headers }).catch(() => null);
-  if (!res || !res.ok || device?.id !== id) return;
-  const { frames } = await res.json();
+  if (device?.id !== id || state === "error") return;
+  if (!res || !res.ok) { $("msg").textContent = "엔진이 응답하지 않습니다."; return setState("error"); }
+  const { frames, error } = await res.json();
+  if (error) { $("msg").textContent = error; return setState("error"); }
   if (lastFrames !== null) $("fps").textContent = `${frames - lastFrames}/초`;
   lastFrames = frames;
 }, 1000);

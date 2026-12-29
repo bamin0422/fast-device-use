@@ -4,7 +4,7 @@
 
 ## 단위 시험
 
-`uv run coverage run -m unittest discover -s tests` 결과 70개가 모두 통과했습니다. 줄 커버리지는 전체 65%, 화면이 있어야만 도는 세 모듈(`overlay.py`, `_win32.py`, `_x11.py`)을 빼면 80%입니다.
+`uv run coverage run -m unittest discover -s tests` 결과 86개가 모두 통과했습니다(v0.1.1). 줄 커버리지는 전체 67%, 화면이 있어야만 도는 세 모듈(`overlay.py`, `_win32.py`, `_x11.py`)을 빼면 80%입니다.
 
 ## 시나리오
 
@@ -21,6 +21,20 @@
 | 실제 창 누르기·입력 `scripts/smoke.py` | Windows·Linux CI (Linux는 Xvfb, GTK 한글 입력 포함) | 통과 |
 | 실행 파일 빌드, 설치 스크립트, `devices`, `serve`, MCP 초기화 | CI: macOS arm64·x64, Linux x64, Windows x64 | 통과 |
 | README 개발자용 절차를 새로 받은 클론에서 실행 (`uv sync`, `devices`, `serve`, 빌드, 단위 시험) | macOS 로컬 | 통과 |
+
+## v0.1.1에서 고친 문제의 확인
+
+각 문제의 재현 시험은 `tests/test_regressions.py`에 있습니다. 아래는 Android 에뮬레이터와 실행 파일로 따로 확인한 결과입니다.
+
+| 시나리오 | 결과 |
+|---|---|
+| MCP `act`에 `window_id=-1`을 주면 Android가 대상이 되고, 없는 id나 대상 없는 호출은 실패 | 통과 |
+| 한글 자판에서 `test`를 입력하면 `ok:false`와 안내 | 통과 (`ㅅㄷㄴㅅ`로 들어간 것을 감지) |
+| `adb screencap`이 멈추면 스트림이 끝나고 `/api/stats`에 오류 | 통과 |
+| 스트림 클라이언트가 끊긴 뒤 `screencap` 호출 없음 | 통과 |
+| MCP 종료 뒤 overlay 프로세스와 캡처 폴더가 남지 않고 트레이스백 없음 | 통과 |
+
+Android 글자 입력은 입력 전후에 화면 구조를 읽어 확인하므로 몇 초가 더 걸립니다. 비밀번호란처럼 읽을 수 없는 곳은 `verified:false`로 표시합니다.
 
 ## 아직 확인하지 않은 것
 

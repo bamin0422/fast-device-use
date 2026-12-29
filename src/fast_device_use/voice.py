@@ -190,8 +190,8 @@ def start_daemon() -> dict:
     if voice_running():
         return {"running": True}
     log = open(safety.STATE / "voice.log", "a", encoding="utf-8")
-    subprocess.Popen([*safety.self_command("voice"), "listen"], stdout=log, stderr=log,
-                     start_new_session=True)
+    safety.track(subprocess.Popen([*safety.self_command("voice"), "listen"], stdout=log, stderr=log,
+                                  start_new_session=True))
     time.sleep(0.5)
     return {"running": voice_running(), "log": str(safety.STATE / "voice.log")}
 

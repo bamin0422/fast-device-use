@@ -1,6 +1,6 @@
 [project]
 name = "fast-device-use"
-version = "0.1.0"
+version = "0.1.1"
 description = "Operate other phones, tablets and computers fast: engine, CLI, HTTP and MCP server"
 license = "MIT"
 requires-python = ">=3.12"
@@ -20,7 +20,7 @@ dependencies = [
 api = ["anthropic>=0.70"]
 
 [project.scripts]
-fast-device-use = "fast_device_use.web:main"
+fast-device-use = "fast_device_use.__main__:main"
 fast-device-use-mcp = "fast_device_use.server:main"
 fast-device-use-run = "fast_device_use.cli:main"
 fast-device-use-voice = "fast_device_use.voice:main"
