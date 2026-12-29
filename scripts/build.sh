@@ -9,5 +9,5 @@ app=native/bin/FastDeviceUseSTT.app/Contents
 mkdir -p "$app/MacOS"
 cp native/Info.plist "$app/Info.plist"
 swiftc -O -swift-version 5 native/stt.swift -o "$app/MacOS/fast-device-use-stt"
-codesign -s - -f native/bin/FastDeviceUseSTT.app
+codesign -s - -f native/bin/FastDeviceUseSTT.app || echo "경고: 음성 인식 앱 서명에 실패했습니다(음성 입력만 영향)"
 echo "빌드 완료: native/bin"
