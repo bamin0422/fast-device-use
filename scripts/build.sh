@@ -9,5 +9,5 @@ app=native/bin/FastDeviceUseSTT.app/Contents
 mkdir -p "$app/MacOS"
 cp native/Info.plist "$app/Info.plist"
 swiftc -O -swift-version 5 native/stt.swift -o "$app/MacOS/fast-device-use-stt"
-codesign -s - -f native/bin/FastDeviceUseSTT.app >/dev/null 2>&1
+codesign -s - -f native/bin/FastDeviceUseSTT.app
 echo "빌드 완료: native/bin"
