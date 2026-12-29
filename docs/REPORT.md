@@ -26,10 +26,14 @@
 
 ## 데스크톱 앱 캡처와 중계 화면 수정
 
-앱을 띄워 데모 페이지를 조작하면서 캡처했습니다. 설정 화면과 탭 위치 표시는 앱에 없어 찍지 못했습니다.
+2026-12-29에 조작 화면을 새로 디자인하면서 이전 캡처와 영상은 지웠습니다(git 이력에 남아 있습니다). 새 캡처는 `scripts/capture_demo.py`가 가짜 기기와 데모 화면으로 찍습니다. 캡처의 지연·갱신 수치는 데모 값입니다. 설정 화면은 없습니다.
 
-- [기기 목록](screenshots/01-device-list.png), [연결](screenshots/02-connected.png), [조작 중](screenshots/03-operating.png), [결과](screenshots/04-result.png)
-- [동작 영상 19초](screenshots/desktop-app-demo.mp4) (녹화를 1.6배속으로 줄였습니다)
+| 화면 | 라이트 | 다크 |
+|---|---|---|
+| 기기 목록 | [보기](screenshots/v2/light-1-devices.png) | [보기](screenshots/v2/dark-1-devices.png) |
+| 연결·조작 중 | [보기](screenshots/v2/light-2-operating.png) | [보기](screenshots/v2/dark-2-operating.png) |
+| 연결 중 | [보기](screenshots/v2/light-3-connecting.png) | [보기](screenshots/v2/dark-3-connecting.png) |
+| 빈 상태 | [보기](screenshots/v2/light-4-empty.png) | [보기](screenshots/v2/dark-4-empty.png) |
 
 캡처 중에 버그를 하나 찾아 고쳤습니다. 앱 화면이 기기보다 한 프레임 늦어 마지막 변화(주문 완료 문구)가 보이지 않았습니다. WebKit은 다음 파트의 헤더가 와야 앞 프레임을 그리는데, 중계는 화면이 바뀔 때만 프레임을 보내기 때문입니다. `web.py`가 프레임 뒤에 다음 파트의 헤더를 바로 보내도록 바꿨고, 단위 시험을 하나 추가했습니다(총 20개 통과). 아래 2026-12-28 보고의 남은 확인 사항 3번 중 화면을 눌러 탭하기와 글자 입력은 이번에 확인했습니다. Enter와 스크롤 버튼은 확인하지 않았습니다.
 

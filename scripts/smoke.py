@@ -53,6 +53,10 @@ def main() -> None:
     base, token = url.split("/#token=")
     result = {}
     try:
+        for _ in range(50):  # 창이 화면에 뜨기까지 1초 넘게 걸릴 수 있다
+            if any(d.id == device for d in engine.devices()):
+                break
+            time.sleep(0.2)
         time.sleep(1)
         result["device_listed"] = any(d["id"] == device for d in json.load(call(base, "/api/devices", token)))
         try:
@@ -69,7 +73,10 @@ def main() -> None:
         call(base, "/api/input", token, {"device": device, "type": "tap", "x": 0.5, "y": entry_y})
         time.sleep(0.3)
         call(base, "/api/input", token, {"device": device, "type": "text", "text": text})
-        time.sleep(0.6)
+        for _ in range(50):  # 부하가 높으면 글자가 다 들어가는 데 0.6초를 넘긴다
+            if f"text {text}" in seen:
+                break
+            time.sleep(0.1)
         result["text_received"] = f"text {text}" in seen
     finally:
         app.kill()

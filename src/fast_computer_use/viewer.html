@@ -3,88 +3,282 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>fast-computer-use</title>
+<meta name="color-scheme" content="light dark">
+<title>Fast Computer Use</title>
 <style>
+  :root {
+    --canvas: #edf3fc; --panel: #ffffff; --card: #f5f7fb; --line: #e3e9f3;
+    --ink: #141b2b; --sub: #66728a; --blue: #3d74d8; --blue-soft: #e4eefd; --blue-ink: #2457b3;
+    --bezel: #1d2638; --ok: #128a5b; --bad: #d63a48; --float: 0 12px 36px rgb(31 58 112 / .16);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --canvas: #0d121d; --panel: #151c2a; --card: #1c2435; --line: #263046;
+      --ink: #edf1f9; --sub: #93a0b9; --blue: #5b8fee; --blue-soft: #1f3155; --blue-ink: #a9c6fb;
+      --bezel: #2a344a; --ok: #46c795; --bad: #ff6b76; --float: 0 12px 36px rgb(0 0 0 / .5);
+    }
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; height: 100vh; display: flex; font: 14px -apple-system, "Apple SD Gothic Neo", sans-serif;
-         background: #f2f4f6; color: #191f28; }
-  aside { width: 260px; flex: none; background: #fff; border-right: 1px solid #e5e8eb; display: flex; flex-direction: column; }
-  h1 { font-size: 20px; margin: 16px; color: #1b64da; }
-  #list { list-style: none; margin: 0; padding: 0 8px; overflow: auto; flex: 1; }
-  #list button { width: 100%; text-align: left; border: 0; background: none; padding: 10px; border-radius: 10px; cursor: pointer; }
-  #list button[aria-current="true"] { background: #e8f3ff; color: #1b64da; }
-  #list small { display: block; color: #8b95a1; }
-  #refresh { margin: 8px; padding: 10px; border: 0; border-radius: 10px; background: #f2f4f6; cursor: pointer; }
-  main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  #stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; min-height: 0; }
-  #screen { max-width: 100%; max-height: 100%; border-radius: 12px; box-shadow: 0 8px 32px #0001; cursor: pointer; display: none; }
-  form { display: flex; gap: 8px; padding: 12px 16px; background: #fff; border-top: 1px solid #e5e8eb; }
-  input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid #d1d6db; border-radius: 10px; }
-  form button { border: 0; border-radius: 10px; padding: 10px 14px; background: #f2f4f6; cursor: pointer; }
-  form button[type="submit"] { background: #3182f6; color: #fff; }
-  #msg { color: #6b7684; padding: 0 16px; min-height: 20px; background: #fff; }
+  [hidden] { display: none !important; }
+  body { margin: 0; height: 100vh; display: flex; overflow: hidden; background: var(--canvas); color: var(--ink);
+         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", "Segoe UI", sans-serif;
+         -webkit-font-smoothing: antialiased; }
+  button, input { font: inherit; color: inherit; }
+  button { border: 0; background: none; cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  aside { width: 296px; flex: none; background: var(--panel); display: flex; flex-direction: column; border-right: 1px solid var(--line); }
+  .head { display: flex; align-items: center; justify-content: space-between; padding: 24px 16px 16px 24px; }
+  h1 { margin: 0; font-size: 24px; letter-spacing: -.02em; }
+  #list { list-style: none; margin: 0; padding: 0 12px 12px; overflow: auto; flex: 1; display: flex; flex-direction: column; gap: 8px; }
+  .device { width: 100%; display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 12px; text-align: left;
+            padding: 16px; border-radius: 18px; background: var(--card); }
+  .device:hover { background: var(--blue-soft); }
+  .device[aria-current="true"] { background: var(--blue-soft); box-shadow: inset 0 0 0 1.5px var(--blue); }
+  .kind { grid-row: span 3; width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center; background: var(--panel); color: var(--blue); }
+  .device[aria-current="true"] .kind { background: var(--blue); color: #fff; }
+  .device b { font-size: 15px; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .device small { color: var(--sub); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .badge { justify-self: start; margin-top: 8px; padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--panel); color: var(--sub); }
+  .badge[data-state="live"] { color: var(--ok); }
+  .badge[data-state="connecting"] { color: var(--blue-ink); }
+  .badge[data-state="error"] { color: var(--bad); }
+
+  main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 8px; min-height: 76px; padding: 16px 24px 0; }
+  header h2 { margin: 0 auto 0 0; font-size: 20px; letter-spacing: -.015em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+  .chip { flex: none; display: flex; gap: 8px; align-items: center; padding: 7px 13px; border-radius: 99px; background: var(--panel); color: var(--sub); font-size: 13px; }
+  .chip b { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
+  #state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--sub); }
+  #state[data-state="live"]::before { background: var(--ok); }
+  #state[data-state="connecting"]::before { background: var(--blue); }
+  #state[data-state="error"]::before { background: var(--bad); }
+
+  #stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; container-type: size; }
+  /* 화면 비율(--ar)에 맞춰 남는 공간을 가득 채운다. 40px·56px 는 여백과 기기 테두리 몫. */
+  .frame { --w: min(100cqw - 72px, (100cqh - 56px) * var(--ar)); position: relative; background: var(--bezel); box-shadow: var(--float); }
+  .frame[data-shape="phone"] { --w: min(100cqw - 72px, (100cqh - 56px) * var(--ar)); padding: 10px; border-radius: 40px; }
+  .frame[data-shape="phone"] .glass { border-radius: 30px; }
+  .frame[data-shape="window"] { padding: 30px 6px 6px; border-radius: 16px; }
+  .frame[data-shape="window"]::before { content: ""; position: absolute; top: 11px; left: 14px; width: 8px; height: 8px; border-radius: 50%;
+         background: #7e8aa3; box-shadow: 14px 0 #7e8aa3, 28px 0 #7e8aa3; }
+  .frame[data-shape="window"] .glass { border-radius: 10px; }
+  .glass { position: relative; overflow: hidden; width: var(--w); aspect-ratio: var(--ar); background: var(--card); }
+  #screen { display: block; width: 100%; height: 100%; cursor: pointer; }
+  .veil { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center;
+          background: var(--panel); color: var(--sub); text-align: center; padding: 24px; }
+  .spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--blue-soft); border-top-color: var(--blue); animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(1turn); } }
+
+  .ripple { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: var(--blue);
+            border: 3px solid #fff; pointer-events: none; animation: dot 1.4s ease-out forwards; }
+  .ripple::before, .ripple::after { content: ""; position: absolute; inset: -5px; border: 2.5px solid var(--blue); border-radius: 50%; animation: ring 1.1s ease-out forwards; }
+  .ripple::after { animation-delay: .18s; }
+  @keyframes ring { from { transform: scale(.8); opacity: .9; } to { transform: scale(3.6); opacity: 0; } }
+  @keyframes dot { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+
+  .empty { max-width: 360px; padding: 24px; text-align: center; }
+  .empty .art { width: 96px; height: 96px; margin: 0 auto 24px; border-radius: 30px; display: grid; place-items: center; background: var(--panel); color: var(--blue); box-shadow: var(--float); }
+  .empty .art svg { width: 44px; height: 44px; stroke-width: 1.5; }
+  .empty h3 { margin: 0 0 8px; font-size: 24px; letter-spacing: -.02em; }
+  .empty p { margin: 0 0 24px; color: var(--sub); font-size: 15px; word-break: keep-all; }
+  .primary { background: var(--blue); color: #fff; font-weight: 650; padding: 12px 22px; border-radius: 14px; }
+
+  footer { display: flex; flex-direction: column; align-items: center; padding: 0 24px 20px; }
+  #msg { min-height: 26px; color: var(--bad); font-size: 13px; }
+  form { display: flex; align-items: center; gap: 4px; width: min(640px, 100%); padding: 8px; border-radius: 22px; background: var(--panel); box-shadow: var(--float); }
+  input { flex: 1; min-width: 0; height: 44px; padding: 0 14px; border: 0; background: none; font-size: 15px; outline: none; }
+  form:focus-within { box-shadow: var(--float), 0 0 0 2px var(--blue); }
+  .icon { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 14px; color: var(--sub); }
+  .icon:hover { background: var(--card); color: var(--ink); }
+  .icon[type="submit"] { background: var(--blue); color: #fff; }
+  form hr { width: 1px; height: 24px; border: 0; margin: 0 6px; background: var(--line); }
+  :disabled { opacity: .4; cursor: default; }
+
+  @media (max-width: 720px) { aside { width: 220px; } .chip:not(#state) { display: none; } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } .ripple::before, .ripple::after { display: none; } }
 </style>
 </head>
 <body>
+<svg hidden>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="3"/><path d="M10.5 18.5h3"/></symbol>
+  <symbol id="i-window" viewBox="0 0 24 24"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M2.5 9h19M6 6.8h.01M8.8 6.8h.01"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="i-enter" viewBox="0 0 24 24"><path d="M19 5v6a3 3 0 0 1-3 3H5M9 10l-4 4 4 4"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+</svg>
+
 <aside>
-  <h1>fast-computer-use</h1>
+  <div class="head">
+    <h1>기기</h1>
+    <button class="icon" id="refresh" type="button" aria-label="기기 새로고침" title="기기 새로고침"><svg><use href="#i-refresh"/></svg></button>
+  </div>
   <ul id="list"></ul>
-  <button id="refresh" type="button">기기 새로고침</button>
 </aside>
 <main>
-  <div id="stage"><img id="screen" alt="선택한 기기 화면"></div>
-  <div id="msg" role="status">왼쪽에서 기기를 고르십시오.</div>
-  <form id="form">
-    <input id="text" placeholder="기기에 입력할 글자" autocomplete="off" aria-label="기기에 입력할 글자">
-    <button type="submit">입력</button>
-    <button type="button" data-key="return">Enter</button>
-    <button type="button" data-scroll="up" aria-label="위로 스크롤">▲</button>
-    <button type="button" data-scroll="down" aria-label="아래로 스크롤">▼</button>
-  </form>
+  <header>
+    <h2 id="title">Fast Computer Use</h2>
+    <span class="chip" id="state" role="status">대기</span>
+    <span class="chip" data-chip>입력 지연 <b id="latency">–</b></span>
+    <span class="chip" data-chip>화면 갱신 <b id="fps">–</b></span>
+  </header>
+  <div id="stage">
+    <div class="empty" id="empty">
+      <div class="art"><svg><use href="#i-phone"/></svg></div>
+      <h3 id="emptyTitle">기기를 찾는 중</h3>
+      <p id="emptyText"></p>
+      <button class="primary" id="again" type="button" hidden>다시 찾기</button>
+    </div>
+    <div class="frame" id="frame" hidden>
+      <div class="glass" id="glass">
+        <img id="screen" alt="선택한 기기 화면">
+        <div class="veil" id="veil"><div class="spinner" id="spinner"></div><span id="veilText">연결 중</span></div>
+      </div>
+    </div>
+  </div>
+  <footer>
+    <div id="msg" role="alert"></div>
+    <form id="form">
+      <input id="text" placeholder="기기에 입력할 글자" autocomplete="off" aria-label="기기에 입력할 글자">
+      <button class="icon" type="submit" aria-label="입력" title="입력"><svg><use href="#i-send"/></svg></button>
+      <hr>
+      <button class="icon" type="button" data-key="return" aria-label="Enter" title="Enter"><svg><use href="#i-enter"/></svg></button>
+      <button class="icon" type="button" data-scroll="up" aria-label="위로 스크롤" title="위로 스크롤"><svg><use href="#i-up"/></svg></button>
+      <button class="icon" type="button" data-scroll="down" aria-label="아래로 스크롤" title="아래로 스크롤"><svg><use href="#i-down"/></svg></button>
+    </form>
+  </footer>
 </main>
 <script>
 const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
 const headers = { "X-Fast-Computer-Use-Token": token };
 const $ = (id) => document.getElementById(id);
+const KINDS = { mac: "Mac 창", windows: "Windows 창", linux: "Linux 창", iphone: "iPhone 미러링", android: "Android" };
+const LABELS = { idle: "대기", connecting: "연결 중", live: "연결됨", error: "연결 끊김" };
 let device = null;
+let state = "idle";
+let lastFrames = null;
 
-async function load() {
-  const res = await fetch("/api/devices", { headers });
-  if (!res.ok) { $("msg").textContent = "접속 토큰이 없거나 틀렸습니다."; return; }
-  const items = (await res.json()).map((d) => {
-    const li = document.createElement("li");
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = d.name;
-    const s = document.createElement("small");
-    s.textContent = `${d.kind} · ${d.width}×${d.height}`;
-    b.append(s);
-    b.onclick = () => select(d, b);
-    li.append(b);
-    return li;
+const controls = () => $("form").querySelectorAll("input, button");
+
+function setState(next) {
+  state = next;
+  $("state").textContent = LABELS[next];
+  $("state").dataset.state = next;
+  $("veil").hidden = next === "live";
+  $("spinner").hidden = next === "error";
+  $("veilText").textContent = next === "error" ? "화면을 받지 못했습니다. 왼쪽에서 기기를 다시 고르십시오." : "연결 중";
+  controls().forEach((c) => (c.disabled = !device || next === "error"));
+  document.querySelectorAll(".device").forEach((card) => {
+    const mine = device && card.dataset.id === device.id;
+    card.setAttribute("aria-current", String(Boolean(mine)));
+    const badge = card.querySelector(".badge");
+    badge.dataset.state = mine ? next : "idle";
+    badge.textContent = LABELS[mine ? next : "idle"];
   });
-  $("list").replaceChildren(...items);
 }
 
-function select(d, button) {
+function showEmpty(title, text, retry) {
+  device = null;
+  $("screen").removeAttribute("src");
+  $("frame").hidden = true;
+  $("empty").hidden = false;
+  $("emptyTitle").textContent = title;
+  $("emptyText").textContent = text;
+  $("again").hidden = !retry;
+  $("title").textContent = "Fast Computer Use";
+  $("latency").textContent = $("fps").textContent = "–";
+  setState("idle");
+}
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function card(d) {
+  const b = el("button", "", "device");
+  b.type = "button";
+  b.dataset.id = d.id;
+  b.title = d.name;
+  const icon = el("span", "", "kind");
+  const phone = d.kind === "iphone" || d.kind === "android";
+  icon.innerHTML = `<svg><use href="#i-${phone ? "phone" : "window"}"/></svg>`;
+  b.append(icon, el("b", d.name), el("small", `${KINDS[d.kind] || d.kind}, ${d.width}×${d.height}`), el("span", LABELS.idle, "badge"));
+  b.onclick = () => select(d);
+  const li = document.createElement("li");
+  li.append(b);
+  return li;
+}
+
+async function load() {
+  let res;
+  try { res = await fetch("/api/devices", { headers }); } catch { res = null; }
+  if (!res || !res.ok) {
+    $("list").replaceChildren();
+    showEmpty("엔진에 연결할 수 없습니다", res ? "접속 토큰이 없거나 틀렸습니다. 앱을 다시 여십시오." : "앱을 다시 여십시오.", true);
+    return;
+  }
+  const devices = await res.json();
+  $("list").replaceChildren(...devices.map(card));
+  if (device && devices.some((d) => d.id === device.id)) setState(state);
+  else if (devices.length) showEmpty("기기를 고르십시오", "왼쪽에서 고르면 화면이 여기에 나타납니다.", false);
+  else showEmpty("조작할 기기가 없습니다", "창을 열거나 Android 기기를 USB로 연결한 뒤 다시 찾으십시오.", true);
+}
+
+function select(d) {
   device = d;
-  document.querySelectorAll("#list button").forEach((x) => x.removeAttribute("aria-current"));
-  button.setAttribute("aria-current", "true");
-  $("screen").style.display = "block";
-  $("screen").src = `/api/stream?device=${encodeURIComponent(d.id)}&token=${encodeURIComponent(token)}`;
+  lastFrames = null;
+  $("empty").hidden = true;
+  $("frame").hidden = false;
+  $("frame").dataset.shape = d.height > d.width * 1.4 ? "phone" : "window";
+  $("frame").style.setProperty("--ar", d.width / d.height);
+  $("title").textContent = d.name;
+  $("latency").textContent = $("fps").textContent = "–";
   $("msg").textContent = "";
+  $("glass").querySelectorAll(".ripple").forEach((r) => r.remove());
+  setState("connecting");
+  $("screen").src = `/api/stream?device=${encodeURIComponent(d.id)}&token=${encodeURIComponent(token)}`;
 }
 
 async function send(body) {
   if (!device) return;
-  const res = await fetch("/api/input", { method: "POST", headers, body: JSON.stringify({ device: device.id, ...body }) });
-  $("msg").style.color = res.ok ? "" : "#e42939";
-  $("msg").textContent = res.ok ? "" : (await res.json()).error;
+  const started = performance.now();
+  let error = "";
+  try {
+    const res = await fetch("/api/input", { method: "POST", headers, body: JSON.stringify({ device: device.id, ...body }) });
+    if (!res.ok) error = (await res.json()).error;
+  } catch { error = "엔진이 응답하지 않습니다."; }
+  if (!error) $("latency").textContent = `${Math.round(performance.now() - started)}ms`;
+  $("msg").textContent = error;
 }
 
+setInterval(async () => {
+  if (!device) return;
+  const id = device.id;
+  const res = await fetch(`/api/stats?device=${encodeURIComponent(id)}`, { headers }).catch(() => null);
+  if (!res || !res.ok || device?.id !== id) return;
+  const { frames } = await res.json();
+  if (lastFrames !== null) $("fps").textContent = `${frames - lastFrames}/초`;
+  lastFrames = frames;
+}, 1000);
+
+$("screen").onload = () => setState("live");
+$("screen").onerror = () => device && setState("error");
 $("screen").onclick = (e) => {
   const r = e.target.getBoundingClientRect();
-  send({ type: "tap", x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
+  const x = (e.clientX - r.left) / r.width;
+  const y = (e.clientY - r.top) / r.height;
+  const ripple = el("span", "", "ripple");
+  ripple.style.left = `${x * 100}%`;
+  ripple.style.top = `${y * 100}%`;
+  ripple.addEventListener("animationend", (a) => a.animationName === "dot" && ripple.remove());
+  $("glass").append(ripple);
+  send({ type: "tap", x, y });
 };
 $("form").onsubmit = (e) => {
   e.preventDefault();
@@ -93,7 +287,7 @@ $("form").onsubmit = (e) => {
 };
 document.querySelectorAll("[data-key]").forEach((b) => (b.onclick = () => send({ type: "key", key: b.dataset.key })));
 document.querySelectorAll("[data-scroll]").forEach((b) => (b.onclick = () => send({ type: "scroll", direction: b.dataset.scroll })));
-$("refresh").onclick = load;
+$("refresh").onclick = $("again").onclick = load;
 load();
 </script>
 </body>

@@ -46,8 +46,9 @@ fn main() {
             let (child, url) = start_engine()?;
             app.manage(Engine(Mutex::new(child)));
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
-                .title("fast-computer-use")
+                .title("Fast Computer Use")
                 .inner_size(1180.0, 760.0)
+                .min_inner_size(820.0, 560.0)
                 .build()?;
             Ok(())
         })

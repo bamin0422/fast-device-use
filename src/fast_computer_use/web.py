@@ -6,6 +6,7 @@
   GET  /                        조작 화면
   GET  /api/devices             기기 목록            (X-Fast-Computer-Use-Token 헤더)
   GET  /api/stream?device=&token=   바뀐 화면만 multipart/x-mixed-replace 로 보냄
+  GET  /api/stats?device=       지금까지 보낸 프레임 수 (X-Fast-Computer-Use-Token 헤더)
   POST /api/input               {"device","type":"tap|text|key|scroll", ...}   (X-Fast-Computer-Use-Token 헤더)
 """
 from __future__ import annotations
@@ -26,6 +27,7 @@ MAX_BODY = 4096
 
 class Handler(BaseHTTPRequestHandler):
     token = ""
+    sent: dict[str, int] = {}  # 기기별로 보낸 프레임 수. 화면의 갱신 속도 표시에 쓴다.
 
     def _send(self, code: int, body: bytes, ctype: str = "application/json") -> None:
         self.send_response(code)
@@ -52,6 +54,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "forbidden"})
         if url.path == "/api/devices":
             return self._json(200, engine.devices_json())
+        if url.path == "/api/stats":
+            return self._json(200, {"frames": self.sent.get(query.get("device", ""), 0)})
         if url.path == "/api/stream":
             return self._stream(query.get("device", ""))
         return self._json(404, {"error": "not found"})
@@ -73,6 +77,7 @@ class Handler(BaseHTTPRequestHandler):
             for jpeg in frames:
                 self.wfile.write(jpeg + b"\r\n" + part)
                 self.wfile.flush()
+                self.sent[device] = self.sent.get(device, 0) + 1
         except (BrokenPipeError, ConnectionResetError):
             pass
         finally:
