@@ -3,6 +3,7 @@
   uv run python scripts/smoke.py      # 실제 포인터가 움직인다. 화면 기록·손쉬운 사용 권한 필요.
 """
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -74,7 +75,7 @@ def main() -> None:
         server.shutdown()
     print(json.dumps(result))
     if not all(result.values()):
-        print("시험 창 출력(마지막 5줄):", json.dumps(seen[-5:], ensure_ascii=False))
+        print("시험 창 출력(마지막 5줄):", json.dumps(seen[-8:], ensure_ascii=False), os.environ.get("LANG"), os.environ.get("LC_ALL"))
     raise SystemExit(0 if all(result.values()) else 1)
 
 
