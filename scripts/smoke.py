@@ -3,7 +3,6 @@
   uv run python scripts/smoke.py      # 실제 포인터가 움직인다. 화면 기록·손쉬운 사용 권한 필요.
 """
 import json
-import os
 import subprocess
 import sys
 import threading
@@ -42,6 +41,8 @@ def main() -> None:
         command, button_y, entry_y = [str(BIN)], 142 / 432, 312 / 432  # 창 600x432(제목 표시줄 32 포함)
     else:  # Windows·Linux 의 창 좌표는 제목 표시줄을 뺀 내용 영역이다
         command, button_y, entry_y = [sys.executable, str(ROOT / "scripts" / "testinput_tk.py")], 110 / 400, 280 / 400
+    # Tk 는 입력기(XIM)가 없는 X11 에서 한글 글자를 버린다. Linux 의 한글 입력은 smoke_gtk.py 가 GTK 창으로 확인한다.
+    text = "hello world" if sys.platform == "linux" else "hello 안녕"
     app = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, encoding="utf-8")
     seen: list[str] = []
     first = app.stdout.readline().split()
@@ -67,15 +68,15 @@ def main() -> None:
         result["tap_received"] = "clicked" in seen
         call(base, "/api/input", token, {"device": device, "type": "tap", "x": 0.5, "y": entry_y})
         time.sleep(0.3)
-        call(base, "/api/input", token, {"device": device, "type": "text", "text": "hello 안녕"})
+        call(base, "/api/input", token, {"device": device, "type": "text", "text": text})
         time.sleep(0.6)
-        result["text_received"] = "text hello 안녕" in seen
+        result["text_received"] = f"text {text}" in seen
     finally:
         app.kill()
         server.shutdown()
     print(json.dumps(result))
     if not all(result.values()):
-        print("시험 창 출력(마지막 5줄):", json.dumps(seen[-8:], ensure_ascii=False), os.environ.get("LANG"), os.environ.get("LC_ALL"))
+        print("시험 창 출력(마지막 8줄):", json.dumps(seen[-8:], ensure_ascii=False))
     raise SystemExit(0 if all(result.values()) else 1)
 
 

@@ -38,7 +38,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev patchelf xdg-utils xvfb openbox
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev patchelf xdg-utils xvfb openbox zenity
       - run: uv sync
       - run: uv run python -m unittest discover -s tests
       - name: Smoke test (Windows desktop)
@@ -46,7 +46,7 @@ jobs:
         run: uv run python scripts/smoke.py
       - name: Smoke test (X11 under Xvfb)
         if: runner.os == 'Linux'
-        run: xvfb-run -a -s "-screen 0 1280x900x24" sh -c 'openbox & sleep 2; uv run python scripts/smoke.py'
+        run: xvfb-run -a -s "-screen 0 1280x900x24" sh -c 'openbox & sleep 2; uv run python scripts/smoke.py && uv run python scripts/smoke_gtk.py'
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
         with:
