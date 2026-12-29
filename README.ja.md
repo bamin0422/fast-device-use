@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/icon.png" width="128" alt="tapfar"></p>
 
-<p align="center">[English](README.md) | [한국어](README.ko.md) | **日本語** | [简体中文](README.zh-CN.md)</p>
+<p align="center"><a href="README.md">English</a> | <a href="README.ko.md">한국어</a> | <b>日本語</b> | <a href="README.zh-CN.md">简体中文</a></p>
 
 # tapfar
 
@@ -40,7 +40,7 @@
 
 ## 対応状況
 
-**確認済み**は実機で実行したことを意味します。**CI** は GitHub Actions のランナー上でのみ成功し、実際のデスクトップでは未確認です。**未確認**はコードはあるが実行していないもの、**—** は機能がないものです。
+**確認済み**は実機で実行したことを意味します。**CI** は GitHub Actions のランナー上でのみ成功し、実際のデスクトップでは未確認です。**未確認**はコードはあるが実行していないもの、— は機能がないものです。
 
 | 機能 | macOS | Windows | Linux (X11) |
 |---|---|---|---|

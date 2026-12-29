@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/icon.png" width="128" alt="tapfar"></p>
 
-<p align="center">[English](README.md) | [한국어](README.ko.md) | [日本語](README.ja.md) | **简体中文**</p>
+<p align="center"><a href="README.md">English</a> | <a href="README.ko.md">한국어</a> | <a href="README.ja.md">日本語</a> | <b>简体中文</b></p>
 
 # tapfar
 
@@ -40,7 +40,7 @@
 
 ## 支持范围
 
-**已验证**指在真实设备上运行过。**CI** 指只在 GitHub Actions 运行器上通过，未在真实桌面上确认。**未验证**指有代码但从未运行。**—** 表示没有该功能。
+**已验证**指在真实设备上运行过。**CI** 指只在 GitHub Actions 运行器上通过，未在真实桌面上确认。**未验证**指有代码但从未运行。— 表示没有该功能。
 
 | 功能 | macOS | Windows | Linux (X11) |
 |---|---|---|---|

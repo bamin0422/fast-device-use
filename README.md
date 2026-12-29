@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/icon.png" width="128" alt="tapfar"></p>
 
-<p align="center">**English** | [한국어](README.ko.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)</p>
+<p align="center"><b>English</b> | <a href="README.ko.md">한국어</a> | <a href="README.ja.md">日本語</a> | <a href="README.zh-CN.md">简体中文</a></p>
 
 # tapfar
 
@@ -40,7 +40,7 @@ Video originals (mp4) are in `docs/media/<language>/`; the Remotion source is in
 
 ## Platform support
 
-**Verified** = run on real hardware. **CI** = passes on GitHub Actions runners only, not on a real desktop. **Unverified** = code exists, never run. **—** = not available.
+**Verified** = run on real hardware. **CI** = passes on GitHub Actions runners only, not on a real desktop. **Unverified** = code exists, never run. — = not available.
 
 | Feature | macOS | Windows | Linux (X11) |
 |---|---|---|---|

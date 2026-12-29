@@ -8,3 +8,4 @@ for lang in en ko ja zh-CN; do
     npx remotion render src/index.jsx "$id-$lang" "../docs/media/$lang/$id.gif" --codec=gif --scale=0.5 --every-nth-frame=3
   done
 done
+uv run --project .. python poster.py ../docs/media
