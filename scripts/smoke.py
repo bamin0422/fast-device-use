@@ -4,13 +4,14 @@
 """
 import json
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-from tapfar import web
+from tapfar import engine, web
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "native" / "bin" / "testinput"
@@ -22,13 +23,28 @@ def call(base: str, path: str, token: str, body: dict | None = None):
     return urllib.request.urlopen(req, timeout=10)
 
 
+def find_window(title: str) -> str:
+    for _ in range(50):
+        for d in engine.devices():
+            if title in d.name:
+                return d.id
+        time.sleep(0.2)
+    raise SystemExit(f"시험 창을 찾지 못했습니다: {[d.name for d in engine.devices()]}")
+
+
 def main() -> None:
-    BIN.parent.mkdir(exist_ok=True)
-    subprocess.run(["swiftc", "-O", "-swift-version", "5", str(ROOT / "scripts" / "testinput.swift"), "-o", str(BIN)],
-                   check=True)
-    app = subprocess.Popen([str(BIN)], stdout=subprocess.PIPE, text=True)
+    sys.stdout.reconfigure(encoding="utf-8")
+    if sys.platform == "darwin":
+        BIN.parent.mkdir(exist_ok=True)
+        subprocess.run(["swiftc", "-O", "-swift-version", "5", str(ROOT / "scripts" / "testinput.swift"), "-o", str(BIN)],
+                       check=True)
+        command, button_y, entry_y = [str(BIN)], 142 / 432, 312 / 432  # 창 600x432(제목 표시줄 32 포함)
+    else:  # Windows·Linux 의 창 좌표는 제목 표시줄을 뺀 내용 영역이다
+        command, button_y, entry_y = [sys.executable, str(ROOT / "scripts" / "testinput_tk.py")], 110 / 400, 280 / 400
+    app = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, encoding="utf-8")
     seen: list[str] = []
-    device = "window:" + app.stdout.readline().split()[1]
+    first = app.stdout.readline().split()
+    device = "window:" + first[1] if len(first) > 1 else find_window("tapfar testinput")
     threading.Thread(target=lambda: seen.extend(line.strip() for line in app.stdout), daemon=True).start()
     server, url = web.serve()
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -45,11 +61,10 @@ def main() -> None:
         stream = call(base, f"/api/stream?device={device}&token={token}", token)
         result["first_frame"] = b"image/jpeg" in stream.read(200)
         stream.close()
-        # 창 600x432(제목 표시줄 32 포함): 버튼 중심 (300, 142), 입력란 중심 (300, 312)
-        call(base, "/api/input", token, {"device": device, "type": "tap", "x": 0.5, "y": 142 / 432})
+        call(base, "/api/input", token, {"device": device, "type": "tap", "x": 0.5, "y": button_y})
         time.sleep(0.6)
         result["tap_received"] = "clicked" in seen
-        call(base, "/api/input", token, {"device": device, "type": "tap", "x": 0.5, "y": 312 / 432})
+        call(base, "/api/input", token, {"device": device, "type": "tap", "x": 0.5, "y": entry_y})
         time.sleep(0.3)
         call(base, "/api/input", token, {"device": device, "type": "text", "text": "hello 안녕"})
         time.sleep(0.6)

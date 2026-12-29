@@ -1,13 +1,16 @@
 """macOS Vision 으로 스크린샷 속 글자와 위치를 읽는다(기기 안 처리, 권한 불필요)."""
 from __future__ import annotations
 
-import Quartz
-import Vision
-from Foundation import NSURL
-
+import sys
 
 def read_text(png_path: str, languages=("ko-KR", "en-US"), fast: bool = False) -> list[dict]:
     """[{text, conf, box:[x0,y0,x1,y1] (이미지 픽셀, 왼쪽 위 원점)}]"""
+    if sys.platform != "darwin":
+        raise RuntimeError("화면 글자(OCR)로 대상 찾기는 macOS 에서만 됩니다. 좌표를 쓰십시오.")
+    import Quartz
+    import Vision
+    from Foundation import NSURL
+
     url = NSURL.fileURLWithPath_(png_path)
     src = Quartz.CGImageSourceCreateWithURL(url, None)
     if src is None:

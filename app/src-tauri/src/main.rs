@@ -1,5 +1,6 @@
 //! tapfar 데스크톱 앱: 엔진(`tapfar serve`)을 자식 프로세스로 띄우고, 엔진이 알려 준 로컬 주소를 창에 연다.
-//! 엔진 경로는 TAPFAR_BIN 환경 변수, 없으면 빌드한 저장소의 .venv/bin/tapfar 이다.
+//! 엔진 경로는 TAPFAR_BIN 환경 변수, 없으면 빌드한 저장소의 .venv, 그것도 없으면 PATH 의 tapfar 다.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -9,12 +10,29 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 struct Engine(Mutex<Child>);
 
+fn engine_bin() -> String {
+    if let Ok(bin) = std::env::var("TAPFAR_BIN") {
+        return bin;
+    }
+    let venv = if cfg!(windows) { ".venv/Scripts/tapfar.exe" } else { ".venv/bin/tapfar" };
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(venv);
+    if repo.exists() {
+        repo.to_string_lossy().into_owned()
+    } else {
+        "tapfar".into()
+    }
+}
+
 fn start_engine() -> Result<(Child, String), Box<dyn std::error::Error>> {
-    let bin = std::env::var("TAPFAR_BIN")
-        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../.venv/bin/tapfar").into());
-    let mut child = Command::new(&bin)
-        .arg("serve")
-        .stdout(Stdio::piped())
+    let bin = engine_bin();
+    let mut command = Command::new(&bin);
+    command.arg("serve").stdout(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: 콘솔 창을 띄우지 않는다
+    }
+    let mut child = command
         .spawn()
         .map_err(|e| format!("엔진을 실행하지 못했습니다({bin}): {e}"))?;
     let mut url = String::new();

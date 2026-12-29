@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import secrets
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -119,6 +120,7 @@ def main() -> None:
     ap.add_argument("command", choices=["serve", "devices"], nargs="?", default="serve")
     ap.add_argument("--port", type=int, default=0)
     args = ap.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows 콘솔 코드 페이지에서 창 제목 출력이 깨지지 않게
     if args.command == "devices":
         print(json.dumps(engine.devices_json(), ensure_ascii=False, indent=1))
         return

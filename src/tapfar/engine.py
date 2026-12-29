@@ -13,6 +13,7 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Iterator
@@ -27,19 +28,20 @@ from tapfar import android, driver, safety
 STREAM_BIN = safety.ROOT / "native" / "bin" / "tapfar_stream"
 PIX_DELTA = 18
 CHANGE_MIN = 0.001
+DESKTOP_KIND = {"darwin": "mac", "win32": "windows"}.get(sys.platform, "linux")
 
 
 @dataclass(frozen=True)
 class Device:
     id: str
     name: str
-    kind: str  # "mac" | "iphone" | "android"
+    kind: str  # "mac" | "windows" | "linux" | "iphone" | "android"
     width: int
     height: int
 
 
-def _wins() -> list[dict]:
-    return [w for w in driver.list_windows()
+def _wins(devices: bool = True) -> list[dict]:
+    return [w for w in driver.list_windows(devices=devices)
             if w["layer"] == 0 and not w["app_name"].lower().startswith("tapfar") and w["bounds"]["width"] >= 200 and w["bounds"]["height"] >= 200]
 
 
@@ -47,7 +49,7 @@ def _device(w: dict) -> Device:
     size = (int(w["bounds"]["width"]), int(w["bounds"]["height"]))
     if w.get("serial"):
         return Device(f"android:{w['serial']}", f"Android {w['serial']}", "android", *size)
-    kind = "iphone" if w["app_name"] in ("iPhone Mirroring", "iPhone 미러링") else "mac"
+    kind = "iphone" if w["app_name"] in ("iPhone Mirroring", "iPhone 미러링") else DESKTOP_KIND
     name = f"{w['app_name']} · {w['title']}" if w["title"] else w["app_name"]
     return Device(f"window:{w['window_id']}", name, kind, *size)
 
@@ -61,7 +63,7 @@ def devices_json() -> list[dict]:
 
 
 def _window(device_id: str) -> dict:
-    for w in _wins():
+    for w in _wins(devices=device_id.startswith("android:")):
         if _device(w).id == device_id:
             return w
     raise LookupError(f"기기를 찾지 못했습니다: {device_id}")

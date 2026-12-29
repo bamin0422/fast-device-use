@@ -1,0 +1,300 @@
+"""macOS 네이티브 눈·손: 창 목록(CGWindowList), 창 캡처(screencapture), 접근성 트리(AX), 입력(CGEvent).
+
+외부 드라이버 없이 동작한다. 터미널(또는 이 서버를 띄운 앱)에 '화면 기록'과 '손쉬운 사용' 권한이 필요하다.
+좌표는 모두 화면 포인트(주 화면 왼쪽 위 원점)다.
+"""
+from __future__ import annotations
+
+import subprocess
+import time
+from dataclasses import dataclass
+
+import ApplicationServices as AS
+import Quartz
+from AppKit import NSApplicationActivateIgnoringOtherApps, NSRunningApplication
+from PIL import Image
+
+from tapfar import android
+
+
+class DriverError(RuntimeError):
+    pass
+
+
+@dataclass
+class Timing:
+    calls: int = 0
+    ms: float = 0.0
+
+
+TIMING = Timing()
+
+
+def permissions(prompt: bool = False) -> dict:
+    """권한을 읽기만 한다(prompt=False 면 시스템 창을 띄우지 않는다)."""
+    return {"accessibility": bool(AS.AXIsProcessTrusted()),
+            "screen_recording": bool(Quartz.CGPreflightScreenCaptureAccess())}
+
+
+def available() -> bool:
+    p = permissions()
+    return p["accessibility"] and p["screen_recording"]
+
+
+# ---- 창 -----------------------------------------------------------------------
+
+def list_windows(app: str | None = None, pid: int | None = None, on_screen_only: bool = True,
+                 devices: bool = True) -> list[dict]:
+    """앞에서부터의 창 목록. z_index 0 이 가장 앞. 연결된 Android 기기도 창 하나로 넣는다.
+
+    devices=False 면 Android 를 찾지 않는다. `adb devices` 는 150ms 넘게 걸려 조작·캡처 경로에서는 끈다.
+    """
+    opt = Quartz.kCGWindowListExcludeDesktopElements
+    opt |= Quartz.kCGWindowListOptionOnScreenOnly if on_screen_only else Quartz.kCGWindowListOptionAll
+    out = []
+    for w in Quartz.CGWindowListCopyWindowInfo(opt, Quartz.kCGNullWindowID) or []:
+        owner, wpid = str(w.get("kCGWindowOwnerName") or ""), int(w.get("kCGWindowOwnerPID"))
+        if (pid and wpid != pid) or (app and app.lower() not in owner.lower()):
+            continue
+        b = w.get("kCGWindowBounds")
+        out.append({"window_id": int(w.get("kCGWindowNumber")), "pid": wpid, "app_name": owner,
+                    "title": str(w.get("kCGWindowName") or ""), "layer": int(w.get("kCGWindowLayer")),
+                    "z_index": len(out),
+                    "bounds": {"x": float(b["X"]), "y": float(b["Y"]),
+                               "width": float(b["Width"]), "height": float(b["Height"])}})
+    if devices and not pid and (not app or app.lower() in "android"):
+        out.extend(android.list_devices())
+    elif devices and pid == 0:
+        out = android.list_devices()
+    return out
+
+
+def serial_of(window_id: int) -> str:
+    dev = next((w for w in android.list_devices() if w["window_id"] == window_id), None)
+    if not dev:
+        raise DriverError("Android 기기 연결이 끊겼습니다.")
+    return dev["serial"]
+
+
+def window_screenshot(pid: int, window_id: int, out: str, max_dim: int | None = None) -> dict:
+    """창 하나를 PNG 로 저장한다(가려져 있어도 그 창만). max_dim 은 긴 변 픽셀 상한."""
+    t0 = time.perf_counter()
+    if window_id < 0:
+        serial = serial_of(window_id)
+        android.screenshot(serial, out)
+        _shrink(out, max_dim)
+        return {"window_title": serial}
+    r = subprocess.run(["screencapture", "-x", "-o", "-t", "png", "-l", str(window_id), out],
+                       capture_output=True, text=True, timeout=15)
+    if r.returncode != 0:
+        raise DriverError(f"창 캡처 실패(window {window_id}): {r.stderr.strip()}")
+    _shrink(out, max_dim)
+    TIMING.calls += 1
+    TIMING.ms += (time.perf_counter() - t0) * 1000
+    wins = [w for w in list_windows(pid=pid, on_screen_only=False, devices=False) if w["window_id"] == window_id]
+    return {"window_title": wins[0]["title"] if wins else ""}
+
+
+def _shrink(path: str, max_dim: int | None) -> None:
+    if not max_dim:
+        return
+    with Image.open(path) as im:
+        if max(im.size) > max_dim:
+            im.thumbnail((max_dim, max_dim), Image.LANCZOS)
+            im.save(path, compress_level=1)
+
+
+# ---- 접근성 --------------------------------------------------------------------
+
+def _attr(el, name: str):
+    err, val = AS.AXUIElementCopyAttributeValue(el, name, None)
+    return val if err == 0 else None
+
+
+def _frame(el) -> dict | None:
+    pos, size = _attr(el, "AXPosition"), _attr(el, "AXSize")
+    if pos is None or size is None:
+        return None
+    ok1, p = AS.AXValueGetValue(pos, AS.kAXValueCGPointType, None)
+    ok2, s = AS.AXValueGetValue(size, AS.kAXValueCGSizeType, None)
+    return {"x": p.x, "y": p.y, "w": s.width, "h": s.height} if ok1 and ok2 else None
+
+
+def _ax_window(pid: int, window_id: int):
+    """CGWindow 와 위치·크기가 같은 AX 창을 고른다. 없으면 앱 요소 전체."""
+    app = AS.AXUIElementCreateApplication(pid)
+    # 크롬·일렉트론은 이 속성을 켜야 웹 본문을 접근성 트리에 올린다.
+    AS.AXUIElementSetAttributeValue(app, "AXManualAccessibility", True)
+    target = next((w for w in list_windows(pid=pid, on_screen_only=False, devices=False) if w["window_id"] == window_id), None)
+    for win in _attr(app, "AXWindows") or []:
+        f, b = _frame(win), target and target["bounds"]
+        if f and b and abs(f["x"] - b["x"]) < 3 and abs(f["y"] - b["y"]) < 3 and abs(f["w"] - b["width"]) < 3:
+            return win
+    return app
+
+
+def window_elements(pid: int, window_id: int, query: str | None = None,
+                    max_elements: int = 400, max_depth: int = 30) -> tuple[str, list[dict], dict]:
+    """접근성 요소를 너비 우선으로 읽는다. query 가 있으면 그 글자를 담은 요소만 돌려준다."""
+    q = (query or "").replace(" ", "").lower()
+    out: list[dict] = []
+    if window_id < 0:
+        for e in android.elements(serial_of(window_id)):
+            if q in (e["label"] + e["description"]).replace(" ", "").lower():
+                out.append(e)
+        return "", out[:max_elements], {}
+    queue = [(_ax_window(pid, window_id), 0)]
+    seen = 0
+    while queue and len(out) < max_elements and seen < max_elements * 8:
+        el, depth = queue.pop(0)
+        seen += 1
+        role = str(_attr(el, "AXRole") or "")
+        if role.startswith("AXMenu"):
+            continue
+        item = {"role": role}
+        for key, name in (("label", "AXTitle"), ("value", "AXValue"), ("description", "AXDescription"),
+                          ("placeholder", "AXPlaceholderValue")):
+            v = _attr(el, name)
+            if isinstance(v, str) and v.strip():
+                item[key] = v.strip()[:200]
+        hay = "".join(str(v) for k, v in item.items() if k != "role").replace(" ", "").lower()
+        frame = _frame(el)
+        if frame and (not q or q in hay):
+            out.append({**item, "frame": frame})
+        if depth < max_depth:
+            queue.extend((c, depth + 1) for c in (_attr(el, "AXChildren") or []))
+    return "", out, {}
+
+
+def window_state(pid: int, window_id: int, max_elements: int = 120, max_depth: int = 30, **_) -> dict:
+    """접근성 트리를 한 줄에 요소 하나인 글로 돌려준다."""
+    _, els, _ = window_elements(pid, window_id, max_elements=max_elements, max_depth=max_depth)
+    lines = []
+    for i, e in enumerate(els):
+        text = e.get("label") or e.get("description") or e.get("value") or e.get("placeholder") or ""
+        lines.append(f'[{i}] {e["role"]} "{text[:60]}"')
+    return {"tree_markdown": "\n".join(lines)}
+
+
+# ---- 입력 ----------------------------------------------------------------------
+
+def _post(event) -> None:
+    Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+
+
+def activate(pid: int, timeout: float = 1.0) -> bool:
+    app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    if app is None:
+        return False
+    if frontmost_pid() == pid:
+        return True
+    app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
+    ax = AS.AXUIElementCreateApplication(pid)
+    AS.AXUIElementSetAttributeValue(ax, "AXFrontmost", True)
+    end = time.time() + timeout
+    while time.time() < end:
+        if frontmost_pid() == pid:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def frontmost_pid() -> int | None:
+    for w in list_windows(devices=False):
+        if w["layer"] == 0 and w["bounds"]["width"] > 100:
+            return w["pid"]
+    return None
+
+
+def pid_at(x: float, y: float) -> int | None:
+    """그 좌표에서 클릭을 받을 창의 pid. 시스템 권한 창처럼 위에 뜬 창(layer 1~24)도 본다.
+
+    layer 25 이상(메뉴 막대 항목, 배너 같은 통과 표시창)은 건너뛴다.
+    """
+    for w in list_windows(devices=False):
+        b = w["bounds"]
+        if 0 <= w["layer"] < 25 and b["x"] <= x < b["x"] + b["width"] and b["y"] <= y < b["y"] + b["height"]:
+            return w["pid"]
+    return None
+
+
+def click_screen_point(win: dict, sx: float, sy: float, *, count: int = 1, glide_ms: int = 80) -> None:
+    """대상 앱을 앞으로 가져온 뒤 포인터를 옮겨 누른다. 다른 앱 창이 가리고 있으면 누르지 않는다."""
+    if win.get("serial"):
+        for _ in range(count):
+            android.tap(win["serial"], sx, sy)
+        return
+    activate(win["pid"])
+    top = pid_at(sx, sy)
+    if top != win["pid"]:
+        raise DriverError(f"누를 자리({round(sx)},{round(sy)})를 다른 앱 창이 가리고 있어 누르지 않았습니다.")
+    start = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
+    steps = max(1, glide_ms // 8)
+    for i in range(1, steps + 1):
+        t = i / steps
+        e = 2 * t * t if t < 0.5 else 1 - (-2 * t + 2) ** 2 / 2
+        p = (start.x + (sx - start.x) * e, start.y + (sy - start.y) * e)
+        _post(Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventMouseMoved, p, Quartz.kCGMouseButtonLeft))
+        time.sleep(glide_ms / 1000 / steps)
+    for n in range(1, count + 1):
+        for kind in (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp):
+            ev = Quartz.CGEventCreateMouseEvent(None, kind, (sx, sy), Quartz.kCGMouseButtonLeft)
+            Quartz.CGEventSetIntegerValueField(ev, Quartz.kCGMouseEventClickState, n)
+            _post(ev)
+            time.sleep(0.012)
+
+
+def _require_front(win: dict) -> None:
+    if frontmost_pid() != win["pid"] and not activate(win["pid"]):
+        raise DriverError("대상 앱이 맨 앞이 아니어서 입력하지 않았습니다.")
+
+
+def type_text(win: dict, text: str) -> None:
+    if win.get("serial"):
+        return android.type_text(win["serial"], text)
+    _require_front(win)
+    for ch in text:
+        for down in (True, False):
+            ev = Quartz.CGEventCreateKeyboardEvent(None, 0, down)
+            Quartz.CGEventKeyboardSetUnicodeString(ev, len(ch.encode("utf-16-le")) // 2, ch)
+            _post(ev)
+        time.sleep(0.004)
+
+
+KEYS = {"return": 36, "enter": 36, "escape": 53, "tab": 48, "space": 49, "delete": 51, "left": 123,
+        "right": 124, "down": 125, "up": 126, "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
+        "a": 0, "c": 8, "v": 9, "x": 7, "z": 6, "l": 37, "f": 3, "t": 17, "w": 13, "r": 15, "n": 45}
+MODS = {"cmd": Quartz.kCGEventFlagMaskCommand, "shift": Quartz.kCGEventFlagMaskShift,
+        "alt": Quartz.kCGEventFlagMaskAlternate, "option": Quartz.kCGEventFlagMaskAlternate,
+        "ctrl": Quartz.kCGEventFlagMaskControl}
+
+
+def press_key(win: dict, key: str, modifiers: list[str] | None = None) -> None:
+    if win.get("serial"):
+        return android.press_key(win["serial"], key)
+    code = KEYS.get(key.lower())
+    if code is None:
+        raise DriverError(f"모르는 키: {key}")
+    _require_front(win)
+    flags = 0
+    for m in modifiers or []:
+        flags |= MODS[m.lower()]
+    for down in (True, False):
+        ev = Quartz.CGEventCreateKeyboardEvent(None, code, down)
+        Quartz.CGEventSetFlags(ev, flags)
+        _post(ev)
+
+
+def scroll(win: dict, direction: str, amount: int = 3) -> None:
+    if win.get("serial"):
+        w, h = win["bounds"]["width"], win["bounds"]["height"]
+        dx, dy = {"up": (0, 1), "down": (0, -1), "left": (1, 0), "right": (-1, 0)}[direction]
+        step = min(0.4, 0.1 * amount)
+        return android.swipe(win["serial"], w / 2, h / 2, w / 2 + dx * w * step, h / 2 + dy * h * step)
+    _require_front(win)
+    dy = {"up": amount, "down": -amount}.get(direction, 0)
+    dx = {"left": amount, "right": -amount}.get(direction, 0)
+    b = win["bounds"]
+    ev = Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 2, dy, dx)
+    Quartz.CGEventSetLocation(ev, (b["x"] + b["width"] / 2, b["y"] + b["height"] / 2))
+    _post(ev)

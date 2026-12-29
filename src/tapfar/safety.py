@@ -100,7 +100,7 @@ def overlay_running() -> bool:
 
 
 def overlay_start() -> None:
-    if overlay_running():
+    if sys.platform != "darwin" or overlay_running():  # 표시창과 Esc 감시는 macOS 만 있다
         return
     proc = subprocess.Popen([sys.executable, "-m", "tapfar.overlay"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
