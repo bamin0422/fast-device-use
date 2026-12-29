@@ -1,12 +1,46 @@
 {
-  "note": "Apple M1에서 2026-12-28에 잰 값 (반응 시험 10회 중앙값, 모델 응답 시간 제외)",
-  "stream": {"poll_ms": 280, "stream_ms": 28, "poll_cpu": 23.3, "stream_cpu": 2.3},
-  "calls": {"before": 5, "after": 2, "tokens_before": 35154, "tokens_after": 2852},
-  "bars": [
-    {"label": "토스트 읽기", "before": 986, "after": 127, "unit": " ms"},
-    {"label": "자동완성 고르기", "before": 1878, "after": 598, "unit": " ms"},
-    {"label": "제한 시간 버튼", "before": 1371, "after": 406, "unit": " ms"},
-    {"label": "버튼 놓침", "before": 5, "after": 0, "unit": "번"},
-    {"label": "이미지 토큰", "before": 35154, "after": 2852, "unit": ""}
-  ]
+ "stream": {
+  "poll_ms": 280,
+  "stream_ms": 28,
+  "poll_cpu": 23.3,
+  "stream_cpu": 2.3
+ },
+ "calls": {
+  "before": 5,
+  "after": 2,
+  "tokens_before": 35154,
+  "tokens_after": 2852
+ },
+ "bars": [
+  {
+   "key": "toast",
+   "before": 986,
+   "after": 127,
+   "unit": "ms"
+  },
+  {
+   "key": "auto",
+   "before": 1878,
+   "after": 598,
+   "unit": "ms"
+  },
+  {
+   "key": "timer",
+   "before": 1371,
+   "after": 406,
+   "unit": "ms"
+  },
+  {
+   "key": "miss",
+   "before": 5,
+   "after": 0,
+   "unit": "times"
+  },
+  {
+   "key": "tokens",
+   "before": 35154,
+   "after": 2852,
+   "unit": ""
+  }
+ ]
 }

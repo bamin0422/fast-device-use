@@ -2,6 +2,7 @@
 import React from 'react';
 import {AbsoluteFill, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import data from './data.json';
+import strings from './i18n.json';
 
 const BLUE = '#2f6bff';
 const INK = '#14213d';
@@ -15,8 +16,8 @@ const useIn = (at) => {
   return spring({frame: frame - at, fps, config: {damping: 200}});
 };
 
-const Scene = ({title, sub, children}) => (
-  <AbsoluteFill style={{background: '#f5f7fc', fontFamily: '-apple-system, "Apple SD Gothic Neo", sans-serif', color: INK}}>
+const Scene = ({lang, title, sub, children}) => (
+  <AbsoluteFill lang={lang} style={{background: '#f5f7fc', fontFamily: strings[lang].font, color: INK}}>
     <Img src={staticFile('icon.png')} style={{position: 'absolute', left: 48, top: 32, width: 72, height: 72}} />
     <div style={{position: 'absolute', left: 136, top: 34, fontSize: 38, fontWeight: 800}}>{title}</div>
     <div style={{position: 'absolute', left: 136, top: 84, fontSize: 22, color: GRAY}}>{sub}</div>
@@ -58,26 +59,30 @@ const Text = ({x, y, at = 0, size = 22, color = GRAY, children}) => (
   <div style={{position: 'absolute', left: x, top: y, fontSize: size, color, opacity: useIn(at)}}>{children}</div>
 );
 
-export const Architecture = () => (
-  <Scene title="tapfar 구조" sub="앱·브라우저·AI 에이전트가 같은 엔진을 씁니다">
-    <Wire from={[300, 220]} to={[500, 340]} at={30} />
-    <Wire from={[300, 370]} to={[500, 370]} at={30} />
-    <Wire from={[300, 520]} to={[500, 400]} at={30} />
-    <Wire from={[780, 340]} to={[980, 220]} at={60} />
-    <Wire from={[780, 370]} to={[980, 370]} at={60} />
-    <Wire from={[780, 400]} to={[980, 520]} at={60} />
-    <Box x={60} y={170} at={0} label="Tauri 데스크톱 앱" note="엔진을 띄워 화면을 연다" />
-    <Box x={60} y={320} at={6} label="브라우저" note="로컬 HTTP + 토큰" />
-    <Box x={60} y={470} at={12} label="AI 에이전트" note="MCP" />
-    <Box x={500} y={250} w={280} h={240} at={20} hot label="tapfar 엔진" note="화면 수신 · 변화 감지 · 조작" />
-    <Box x={980} y={170} at={45} label="Mac 창" note="실기 확인" />
-    <Box x={980} y={320} at={51} label="Android (adb)" note="실기 미확인" />
-    <Box x={980} y={470} at={57} label="iPhone 미러링" note="실기 미확인" />
-    <Text x={420} y={620} at={90}>앱과 브라우저는 엔진이 주는 같은 화면을 씁니다</Text>
-  </Scene>
-);
+export const Architecture = ({lang}) => {
+  const t = strings[lang].arch;
+  const box = ([label, note]) => ({label, note});
+  return (
+    <Scene lang={lang} title={t.title} sub={t.sub}>
+      <Wire from={[300, 220]} to={[500, 340]} at={30} />
+      <Wire from={[300, 370]} to={[500, 370]} at={30} />
+      <Wire from={[300, 520]} to={[500, 400]} at={30} />
+      <Wire from={[780, 340]} to={[980, 220]} at={60} />
+      <Wire from={[780, 370]} to={[980, 370]} at={60} />
+      <Wire from={[780, 400]} to={[980, 520]} at={60} />
+      <Box x={60} y={170} at={0} {...box(t.app)} />
+      <Box x={60} y={320} at={6} {...box(t.browser)} />
+      <Box x={60} y={470} at={12} {...box(t.agent)} />
+      <Box x={500} y={250} w={280} h={240} at={20} hot {...box(t.engine)} />
+      <Box x={980} y={170} at={45} {...box(t.win)} />
+      <Box x={980} y={320} at={51} {...box(t.android)} />
+      <Box x={980} y={470} at={57} {...box(t.iphone)} />
+      <Text x={300} y={620} at={90}>{t.foot}</Text>
+    </Scene>
+  );
+};
 
-const Screen = ({x, label, changedAt, sent, judgedAt}) => {
+const Screen = ({t, x, label, changedAt, sent, judgedAt}) => {
   const frame = useCurrentFrame();
   const changed = frame >= changedAt;
   return (
@@ -85,62 +90,72 @@ const Screen = ({x, label, changedAt, sent, judgedAt}) => {
       <div style={{position: 'absolute', left: x, top: 190, width: 250, height: 170, borderRadius: 14, background: '#fff', border: `2px solid ${LINE}`}}>
         <div style={{position: 'absolute', left: 16, top: 18, width: 180, height: 14, background: LINE}} />
         <div style={{position: 'absolute', left: 16, top: 46, width: 130, height: 14, background: LINE}} />
-        {changed ? <div style={{position: 'absolute', left: 60, top: 100, width: 170, height: 44, borderRadius: 10, background: BLUE, color: '#fff', fontSize: 18, textAlign: 'center', lineHeight: '44px'}}>알림이 떴습니다</div> : null}
+        {changed ? <div style={{position: 'absolute', left: 60, top: 100, width: 170, height: 44, borderRadius: 10, background: BLUE, color: '#fff', fontSize: 18, textAlign: 'center', lineHeight: '44px'}}>{t.popup}</div> : null}
       </div>
       <Text x={x} y={372}>{label}</Text>
-      <Text x={x} y={404} at={judgedAt} color={sent ? BLUE : GRAY}>{sent ? '달라짐 → 보냄' : '같음 → 버림'}</Text>
+      <Text x={x} y={404} at={judgedAt} color={sent ? BLUE : GRAY}>{sent ? t.sent : t.same}</Text>
     </>
   );
 };
 
-export const ChangeDetection = () => (
-  <Scene title="바뀐 화면만 보냅니다" sub="4픽셀 간격 화소를 직전에 보낸 프레임과 비교, 0.1% 이상 다를 때만 전송">
-    <Screen x={80} label="프레임 1 (첫 화면)" changedAt={999} judgedAt={10} sent />
-    <Screen x={370} label="프레임 2" changedAt={999} judgedAt={25} />
-    <Screen x={660} label="프레임 3" changedAt={999} judgedAt={40} />
-    <Screen x={950} label="프레임 4" changedAt={60} judgedAt={65} sent />
-    <Box x={140} y={490} w={460} h={140} at={90} label={`스크린샷 반복  ${data.stream.poll_ms} ms`} note={`CPU ${data.stream.poll_cpu}초`} />
-    <Box x={680} y={490} w={460} h={140} at={105} hot label={`변화 스트림  ${data.stream.stream_ms} ms`} note={`CPU ${data.stream.stream_cpu}초 · 변화 20번 감지 중앙값`} />
-  </Scene>
-);
+const fill = (text, ...values) => values.reduce((out, v, i) => out.replace(`{${i}}`, v), text);
 
-export const ModelCalls = () => {
+export const ChangeDetection = ({lang}) => {
+  const t = strings[lang].change;
+  const d = data.stream;
+  return (
+    <Scene lang={lang} title={t.title} sub={t.sub}>
+      <Screen t={t} x={80} label={t.first} changedAt={999} judgedAt={10} sent />
+      <Screen t={t} x={370} label={`${t.f} 2`} changedAt={999} judgedAt={25} />
+      <Screen t={t} x={660} label={`${t.f} 3`} changedAt={999} judgedAt={40} />
+      <Screen t={t} x={950} label={`${t.f} 4`} changedAt={60} judgedAt={65} sent />
+      <Box x={140} y={490} w={460} h={140} at={90} label={`${t.poll}  ${d.poll_ms} ms`} note={fill(t.cpu, d.poll_cpu)} />
+      <Box x={680} y={490} w={460} h={140} at={105} hot label={`${t.stream}  ${d.stream_ms} ms`} note={fill(t.cpu2, d.stream_cpu)} />
+    </Scene>
+  );
+};
+
+export const ModelCalls = ({lang}) => {
   const frame = useCurrentFrame();
+  const t = strings[lang].calls;
   const row = (y, n, at, hot) =>
     Array.from({length: n}, (_, i) => (
-      <Box key={`${y}-${i}`} x={250 + i * 190} y={y} w={170} h={90} at={at + i * 12} hot={hot} label={`호출 ${i + 1}`} />
+      <Box key={`${y}-${i}`} x={250 + i * 190} y={y} w={170} h={90} at={at + i * 12} hot={hot} label={`${t.call} ${i + 1}`} />
     ));
   return (
-    <Scene title="모델을 덜 부릅니다" sub="아는 동작은 한 번에 넘기고, 화면은 바뀐 곳만 돌려받습니다">
-      <Text x={60} y={222} size={28} color={INK}>하나씩</Text>
+    <Scene lang={lang} title={t.title} sub={t.sub}>
+      <Text x={60} y={222} size={28} color={INK}>{t.one}</Text>
       {row(195, data.calls.before, 10, false)}
       <Text x={60} y={392} size={28} color={INK}>tapfar</Text>
       {row(365, data.calls.after, 80, true)}
       <Text x={250} y={500} at={120} size={30} color={INK}>
-        이미지 토큰 {data.calls.tokens_before.toLocaleString()} → {data.calls.tokens_after.toLocaleString()} (추정)
+        {fill(t.tokens, data.calls.tokens_before.toLocaleString('en-US'), data.calls.tokens_after.toLocaleString('en-US'))}
       </Text>
-      <Text x={250} y={550} at={135}>둘째 줄의 호출 1은 "클릭·입력·Enter·확인"을 한꺼번에 실행합니다</Text>
+      <Text x={250} y={550} at={135}>{t.foot}</Text>
       <div style={{position: 'absolute', left: 250, top: 620, height: 8, borderRadius: 4, background: BLUE, width: interpolate(frame, [0, 170], [0, 780], CLAMP)}} />
     </Scene>
   );
 };
 
-export const Relay = () => (
-  <Scene title="화면은 받고, 조작은 보냅니다" sub="127.0.0.1 · 실행마다 새 토큰 · 바뀐 JPEG만">
-    <Wire from={[340, 270]} to={[500, 270]} at={20} />
-    <Wire from={[780, 270]} to={[940, 270]} at={30} />
-    <Wire from={[940, 490]} to={[780, 490]} at={60} color={INK} />
-    <Wire from={[500, 490]} to={[340, 490]} at={70} color={INK} />
-    <Box x={60} y={200} w={280} h={140} at={0} label="기기 화면" note="SCStream / adb screencap" />
-    <Box x={500} y={200} w={280} h={140} at={10} hot label="엔진" note="바뀐 프레임만 통과" />
-    <Box x={940} y={200} w={280} h={140} at={20} label="보는 화면" note="MJPEG" />
-    <Box x={940} y={420} w={280} h={140} at={40} label="누르기·입력" note="POST /api/input" />
-    <Box x={500} y={420} w={280} h={140} at={50} hot label="엔진" note="가려진 창이면 거부" />
-    <Box x={60} y={420} w={280} h={140} at={60} label="기기" note="CGEvent / adb input" />
-  </Scene>
-);
+export const Relay = ({lang}) => {
+  const t = strings[lang].relay;
+  return (
+    <Scene lang={lang} title={t.title} sub={t.sub}>
+      <Wire from={[340, 270]} to={[500, 270]} at={20} />
+      <Wire from={[780, 270]} to={[940, 270]} at={30} />
+      <Wire from={[940, 490]} to={[780, 490]} at={60} color={INK} />
+      <Wire from={[500, 490]} to={[340, 490]} at={70} color={INK} />
+      <Box x={60} y={200} w={280} h={140} at={0} label={t.device} note="SCStream / PrintWindow / X11 / adb" />
+      <Box x={500} y={200} w={280} h={140} at={10} hot label={t.engine} note={t.gate} />
+      <Box x={940} y={200} w={280} h={140} at={20} label={t.view} note="MJPEG" />
+      <Box x={940} y={420} w={280} h={140} at={40} label={t.input} note="POST /api/input" />
+      <Box x={500} y={420} w={280} h={140} at={50} hot label={t.engine} note={t.guard} />
+      <Box x={60} y={420} w={280} h={140} at={60} label={t.target} note="CGEvent / SendInput / XTest / adb" />
+    </Scene>
+  );
+};
 
-const Bars = ({y, label, before, after, unit, at}) => {
+const Bars = ({t, y, label, before, after, unit, at}) => {
   const p = useIn(at);
   const max = Math.max(before, after);
   const bar = (dy, v, color, name) => (
@@ -153,16 +168,19 @@ const Bars = ({y, label, before, after, unit, at}) => {
   return (
     <>
       <Text x={60} y={y + 14} size={26} color={INK}>{label}</Text>
-      {bar(0, before, GRAY, '이전')}
-      {bar(32, after, BLUE, '이후')}
+      {bar(0, before, GRAY, t.before)}
+      {bar(32, after, BLUE, t.after)}
     </>
   );
 };
 
-export const BeforeAfter = () => (
-  <Scene title="이전과 이후" sub={data.note}>
-    {data.bars.map((b, i) => (
-      <Bars key={b.label} y={150 + i * 110} at={i * 25} {...b} />
-    ))}
-  </Scene>
-);
+export const BeforeAfter = ({lang}) => {
+  const t = strings[lang].ba;
+  return (
+    <Scene lang={lang} title={t.title} sub={t.note}>
+      {data.bars.map((b, i) => (
+        <Bars key={b.key} t={t} y={150 + i * 110} at={i * 25} label={t.bars[i]} before={b.before} after={b.after} unit={b.unit ? t[b.unit] : ''} />
+      ))}
+    </Scene>
+  );
+};

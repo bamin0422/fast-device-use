@@ -42,7 +42,7 @@ flowchart LR
 | 층 | 파일 | 하는 일 |
 |---|---|---|
 | 스트림 | `native/tapfar_stream.swift` | ScreenCaptureKit으로 창 하나를 받아 바뀐 프레임만 JPEG으로 내보냅니다. |
-| 드라이버 | `src/tapfar/driver.py`, `android.py` | 창 목록, 캡처, 접근성 트리, 클릭·입력. 외부 드라이버가 필요 없습니다. |
+| 드라이버 | `src/tapfar/driver_mac.py`, `driver_pc.py`(`_win32.py`, `_x11.py`), `android.py` | 창 목록, 캡처, 접근성 트리(macOS), 클릭·입력. `driver.py`가 플랫폼에 맞는 것을 고릅니다. |
 | 엔진 API | `src/tapfar/engine.py` | `devices`, `frames`, `tap`, `type_text`, `key`, `scroll` |
 | 서버 | `src/tapfar/web.py`, `server.py` | 사람용 로컬 HTTP, 에이전트용 MCP |
 | 앱 | `app/` | Tauri 2. 엔진을 자식 프로세스로 띄우고 엔진이 주는 화면을 창에 엽니다. |
@@ -57,14 +57,16 @@ flowchart LR
 | Android 기기·에뮬레이터(adb) | 폴링(`screencap`) | 탭, 스와이프, 영문 입력, 키 | **단위 시험만. 실제 기기로는 확인하지 못했습니다.** |
 | iPhone(macOS iPhone 미러링 창) | Mac 창과 같은 경로 | 같은 경로 | **확인하지 못했습니다.** 미러링 창이 합성 입력을 받는지 모릅니다. |
 | 다른 Mac | 그 Mac에서 `tapfar-mcp`를 SSH로 실행 | 같음 | **확인하지 못했습니다.** sshd에서 띄운 프로세스에 화면 기록 권한을 줘야 합니다. |
-| iPhone·Android 앱 자체, Windows, Linux | 없음 | 없음 | 지원하지 않습니다. |
+| Windows의 창 | `PrintWindow` 폴링 | `SendInput`(pynput) | GitHub Actions(windows-latest)에서 시험 창 캡처·클릭·한글 입력 확인. 실제 PC는 미확인 |
+| Linux X11의 창 | `GetImage` 폴링 | XTest | GitHub Actions(ubuntu-22.04, Xvfb+Openbox)에서 확인. 실제 데스크톱은 미확인 |
+| iPhone·Android 앱 자체, Linux Wayland | 없음 | 없음 | 지원하지 않습니다. |
 
 HTTP 서버는 `127.0.0.1`에만 열립니다. 다른 기기의 브라우저에서 접속하는 기능은 만들지 않았습니다.
 
 ## 3. 화면 변화 감지
 
 - **Mac 창**: `SCStream`이 프레임을 보내면 4픽셀 간격 화소를 직전에 보낸 프레임과 비교해, 0.1% 이상 다를 때만 내보냅니다. 조사에서는 `SCFrameStatus.idle`과 `dirtyRects`에 기대려 했으나, macOS 26의 창 캡처는 내용이 같아도 `complete` 프레임과 창 전체 `dirtyRects`를 보냈습니다(71초에 2,017장). 화소 비교를 더하자 40장으로 줄었습니다.
-- **Android**: `screencap`을 반복해 받고 같은 방식으로 비교합니다.
+- **Android·Windows·Linux**: 화면을 반복해 받고 같은 방식으로 비교합니다.
 - **에이전트 관찰(`observe`)**: 직전에 보고한 화면과 비교해 바뀐 영역만 잘라 보냅니다. 바뀐 것이 없으면 이미지를 보내지 않습니다.
 
 ## 4. 안전
@@ -96,7 +98,7 @@ HTTP 입력(`/api/input`)은 화면을 보는 사람이 직접 누르는 경로�
 ## 6. 남은 일
 
 1. Android 실기 확인과 `screenrecord` H.264 스트림 적용.
-2. iPhone 미러링 창 조작 확인.
+2. iPhone 미러링 창 조작 확인. Windows·Linux 실제 장비 확인. 성능 개선 순서는 [PERFORMANCE.md](PERFORMANCE.md)를 봅니다.
 3. 앱에 엔진 넣기(지금은 저장소의 `.venv`가 필요합니다), 서명·공증.
 4. 눈+기억(성공한 조작을 모델 없이 재생)을 제품 코드로 만들기.
 5. 다른 기기에서 접속하는 원격 릴레이. 만들 때는 인증과 암호화를 먼저 설계합니다(WebTransport, MoQ는 `RESEARCH.md` 참고).
