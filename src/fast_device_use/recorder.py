@@ -1,6 +1,6 @@
 """내장 화면 영상 녹화(ffmpeg avfoundation). 실제 포인터와 클릭 표시가 영상에 찍힌다.
 
-화면 번호는 FAST_COMPUTER_USE_SCREEN(기본 0)이다.
+화면 번호는 FAST_DEVICE_USE_SCREEN(기본 0)이다.
 """
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ import subprocess
 import time
 from pathlib import Path
 
-FFMPEG = os.environ.get("FAST_COMPUTER_USE_FFMPEG", "/opt/homebrew/bin/ffmpeg")
-SCREEN = int(os.environ.get("FAST_COMPUTER_USE_SCREEN", "0"))
+FFMPEG = os.environ.get("FAST_DEVICE_USE_FFMPEG", "/opt/homebrew/bin/ffmpeg")
+SCREEN = int(os.environ.get("FAST_DEVICE_USE_SCREEN", "0"))
 
 
 def _device_index(screen: int) -> str:

@@ -18,7 +18,7 @@ from pathlib import Path
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from fast_computer_use import actions, driver, observe, ocr, safety, scenario  # noqa: E402
+from fast_device_use import actions, driver, observe, ocr, safety, scenario  # noqa: E402
 
 OUT = Path(__file__).resolve().parents[1] / "runs" / "bench"
 OUT.mkdir(parents=True, exist_ok=True)

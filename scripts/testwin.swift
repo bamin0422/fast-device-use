@@ -7,7 +7,7 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let win = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 800, height: 500), styleMask: [.titled],
                    backing: .buffered, defer: false)
-win.title = "fast-computer-use-bench"
+win.title = "fast-device-use-bench"
 win.backgroundColor = .white
 let toast = NSTextField(labelWithString: "")
 toast.frame = NSRect(x: 480, y: 400, width: 280, height: 50)

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Fast Computer Use",
+  "productName": "Fast Device Use",
   "version": "0.1.0",
-  "identifier": "io.github.bamin0422.fast-computer-use",
+  "identifier": "io.github.bamin0422.fast-device-use",
   "build": { "frontendDist": "../ui" },
   "app": { "windows": [], "security": { "csp": "default-src 'self'" } },
   "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.icns", "icons/icon.png", "icons/icon.ico"] }

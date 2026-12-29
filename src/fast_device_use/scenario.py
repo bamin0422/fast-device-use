@@ -24,12 +24,12 @@ from pathlib import Path
 
 import yaml
 
-from fast_computer_use import actions, driver, safety
-from fast_computer_use.recorder import ScreenRecorder
+from fast_device_use import actions, driver, safety
+from fast_device_use.recorder import ScreenRecorder
 
 ROOT = safety.ROOT
 RUNS = ROOT / "runs"
-BROWSER = os.environ.get("FAST_COMPUTER_USE_BROWSER", "Google Chrome")
+BROWSER = os.environ.get("FAST_DEVICE_USE_BROWSER", "Google Chrome")
 PROFILE = ROOT / ".browser-profile"
 
 

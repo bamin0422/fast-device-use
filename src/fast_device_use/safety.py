@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-STATE = Path(os.environ.get("FAST_COMPUTER_USE_STATE", ROOT / ".state"))
+STATE = Path(os.environ.get("FAST_DEVICE_USE_STATE", ROOT / ".state"))
 STATE.mkdir(parents=True, exist_ok=True)
 STOP = STATE / "STOP"      # Esc 길게, 음성 "멈춰", stop 도구가 만든다. resume 으로만 지운다.
 PAUSE = STATE / "PAUSE"    # 음성 끼어들기 중 잠시 멈춤. 발화 처리 뒤 지워진다.
@@ -17,7 +17,7 @@ OVERLAY_PID = STATE / "overlay.pid"
 
 # 잘못 보내면 사고가 나는 앱: 키 입력 전에 방 이름(창 제목) 확인을 요구한다.
 SENSITIVE_APPS = [s.strip().lower() for s in os.environ.get(
-    "FAST_COMPUTER_USE_SENSITIVE_APPS",
+    "FAST_DEVICE_USE_SENSITIVE_APPS",
     "messenger,메신저,slack,kakaotalk,카카오톡,teams,mail,메일,outlook,line,telegram,discord",
 ).split(",") if s.strip()]
 
@@ -102,9 +102,9 @@ def overlay_running() -> bool:
 def overlay_start() -> None:
     if sys.platform != "darwin" or overlay_running():  # 표시창과 Esc 감시는 macOS 만 있다
         return
-    proc = subprocess.Popen([sys.executable, "-m", "fast_computer_use.overlay"],
+    proc = subprocess.Popen([sys.executable, "-m", "fast_device_use.overlay"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            start_new_session=True, env={**os.environ, "FAST_COMPUTER_USE_STATE": str(STATE)})
+                            start_new_session=True, env={**os.environ, "FAST_DEVICE_USE_STATE": str(STATE)})
     OVERLAY_PID.write_text(str(proc.pid))
 
 

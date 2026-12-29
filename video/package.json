@@ -1,5 +1,5 @@
 {
-  "name": "fast-computer-use-video",
+  "name": "fast-device-use-video",
   "private": true,
   "scripts": {"render": "sh render.sh"},
   "dependencies": {

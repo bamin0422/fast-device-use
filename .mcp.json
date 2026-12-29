@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "fast-computer-use": {
+    "fast-device-use": {
       "command": "uv",
-      "args": ["run", "--quiet", "--directory", "${CLAUDE_PLUGIN_ROOT}", "fast-computer-use-mcp"]
+      "args": ["run", "--quiet", "--directory", "${CLAUDE_PLUGIN_ROOT}", "fast-device-use-mcp"]
     }
   }
 }

@@ -1,14 +1,14 @@
 {
-  "name": "fast-computer-use-local",
+  "name": "fast-device-use-local",
   "owner": {
-    "name": "fast-computer-use"
+    "name": "fast-device-use"
   },
   "metadata": {
-    "description": "fast-computer-use 로컬 플러그인 마켓플레이스"
+    "description": "fast-device-use 로컬 플러그인 마켓플레이스"
   },
   "plugins": [
     {
-      "name": "fast-computer-use",
+      "name": "fast-device-use",
       "source": "./",
       "description": "폰·태블릿·컴퓨터를 빠르게 대신 조작하는 MCP 서버",
       "version": "0.1.0"

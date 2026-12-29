@@ -2,7 +2,7 @@
  "en": {
   "font": "-apple-system, \"Helvetica Neue\", sans-serif",
   "arch": {
-   "title": "How fast-computer-use is built",
+   "title": "How fast-device-use is built",
    "sub": "The app, the browser and AI agents share one engine",
    "app": [
     "Tauri desktop app",
@@ -17,7 +17,7 @@
     "MCP"
    ],
    "engine": [
-    "fast-computer-use engine",
+    "fast-device-use engine",
     "capture · change detection · input"
    ],
    "win": [
@@ -85,7 +85,7 @@
  "ko": {
   "font": "-apple-system, \"Apple SD Gothic Neo\", sans-serif",
   "arch": {
-   "title": "fast-computer-use 구조",
+   "title": "fast-device-use 구조",
    "sub": "앱·브라우저·AI 에이전트가 같은 엔진을 씁니다",
    "app": [
     "Tauri 데스크톱 앱",
@@ -100,7 +100,7 @@
     "MCP"
    ],
    "engine": [
-    "fast-computer-use 엔진",
+    "fast-device-use 엔진",
     "화면 수신 · 변화 감지 · 조작"
    ],
    "win": [
@@ -168,7 +168,7 @@
  "ja": {
   "font": "-apple-system, \"Hiragino Sans\", \"Hiragino Kaku Gothic ProN\", sans-serif",
   "arch": {
-   "title": "fast-computer-use の構成",
+   "title": "fast-device-use の構成",
    "sub": "アプリ、ブラウザ、AI エージェントが同じエンジンを使います",
    "app": [
     "Tauri アプリ",
@@ -183,7 +183,7 @@
     "MCP"
    ],
    "engine": [
-    "fast-computer-use エンジン",
+    "fast-device-use エンジン",
     "画面取得・変化検出・操作"
    ],
    "win": [
@@ -251,7 +251,7 @@
  "zh-CN": {
   "font": "-apple-system, \"PingFang SC\", \"Hiragino Sans GB\", sans-serif",
   "arch": {
-   "title": "fast-computer-use 的结构",
+   "title": "fast-device-use 的结构",
    "sub": "桌面应用、浏览器和 AI 代理共用同一个引擎",
    "app": [
     "Tauri 桌面应用",
@@ -266,7 +266,7 @@
     "MCP"
    ],
    "engine": [
-    "fast-computer-use 引擎",
+    "fast-device-use 引擎",
     "画面采集 · 变化检测 · 操作"
    ],
    "win": [

@@ -4,10 +4,10 @@
 127.0.0.1/localhost 가 아니면 거절한다(DNS 리바인딩 방지).
 
   GET  /                        조작 화면
-  GET  /api/devices             기기 목록            (X-Fast-Computer-Use-Token 헤더)
+  GET  /api/devices             기기 목록            (X-Fast-Device-Use-Token 헤더)
   GET  /api/stream?device=&token=   바뀐 화면만 multipart/x-mixed-replace 로 보냄
-  GET  /api/stats?device=       지금까지 보낸 프레임 수 (X-Fast-Computer-Use-Token 헤더)
-  POST /api/input               {"device","type":"tap|text|key|scroll", ...}   (X-Fast-Computer-Use-Token 헤더)
+  GET  /api/stats?device=       지금까지 보낸 프레임 수 (X-Fast-Device-Use-Token 헤더)
+  POST /api/input               {"device","type":"tap|text|key|scroll", ...}   (X-Fast-Device-Use-Token 헤더)
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from fast_computer_use import engine
+from fast_device_use import engine
 
 PAGE = Path(__file__).with_name("viewer.html")
 MAX_BODY = 4096
@@ -49,7 +49,7 @@ class Handler(BaseHTTPRequestHandler):
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         if url.path == "/":
             return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
-        token = self.headers.get("X-Fast-Computer-Use-Token") or query.get("token", "")
+        token = self.headers.get("X-Fast-Device-Use-Token") or query.get("token", "")
         if not self._allowed(token):
             return self._json(403, {"error": "forbidden"})
         if url.path == "/api/devices":
@@ -86,7 +86,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if urlparse(self.path).path != "/api/input":
             return self._json(404, {"error": "not found"})
-        if not self._allowed(self.headers.get("X-Fast-Computer-Use-Token") or ""):
+        if not self._allowed(self.headers.get("X-Fast-Device-Use-Token") or ""):
             return self._json(403, {"error": "forbidden"})
         try:
             size = int(self.headers.get("Content-Length") or 0)
@@ -124,7 +124,7 @@ def serve(port: int = 0, token: str | None = None) -> tuple[ThreadingHTTPServer,
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(prog="fast-computer-use", description="원격 기기 빠른 조작 엔진")
+    ap = argparse.ArgumentParser(prog="fast-device-use", description="원격 기기 빠른 조작 엔진")
     ap.add_argument("command", choices=["serve", "devices"], nargs="?", default="serve")
     ap.add_argument("--port", type=int, default=0)
     args = ap.parse_args()

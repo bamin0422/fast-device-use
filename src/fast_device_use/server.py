@@ -1,4 +1,4 @@
-"""fast-computer-use MCP 서버 (stdio).
+"""fast-device-use MCP 서버 (stdio).
 
 도구: status, list_targets, observe, act, run_scenario, stop, resume, speak, listen, voice
 판단은 이 서버를 부르는 에이전트(Claude Code 등)가 한다. API 자격 증명이 있으면 agent_task 로 모델 직접 판단도 쓸 수 있다.
@@ -10,10 +10,10 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP, Image
 
-from fast_computer_use import actions, driver, safety, scenario, voice
-from fast_computer_use.observe import OBSERVER
+from fast_device_use import actions, driver, safety, scenario, voice
+from fast_device_use.observe import OBSERVER
 
-mcp = FastMCP("fast-computer-use", instructions=(
+mcp = FastMCP("fast-device-use", instructions=(
     "Mac 창, Android 기기, iPhone 미러링 창을 대신 조작합니다. 순서: list_targets → observe → act(여러 동작을 한 번에) → observe. "
     "observe 는 바뀐 영역만 잘라서 보내고, 바뀐 것이 없으면 이미지를 보내지 않습니다. "
     "act 는 접근성 이름(element)이나 화면 글자(text)로 대상을 찾을 수 있으니, 확실하면 좌표 대신 그것을 쓰십시오. "
@@ -37,7 +37,7 @@ def _target(app, pid, window_id, title_contains) -> dict:
 @mcp.tool()
 def status() -> str:
     """준비 상태: 권한(읽기만), Android 기기, 중지 여부, 표시창, 음성, API 자격 증명 유무(값은 보이지 않음)."""
-    from fast_computer_use import claude_loop
+    from fast_device_use import claude_loop
     info: dict = {"ready": driver.available(), "android": [d["serial"] for d in driver.android.list_devices()], "stopped": safety.stop_reason(),
                   "overlay": safety.overlay_running(), "voice_listening": voice.voice_running(),
                   "api_credentials_present": claude_loop.has_credentials(),
@@ -134,7 +134,7 @@ def voice_control(on: bool) -> str:
 @mcp.tool()
 def agent_task(goal: str, app: str | None = None, pid: int | None = None, effort: str = "low") -> str:
     """(API 자격 증명이 있을 때만) 모델이 직접 화면을 보며 목표를 수행한다. 없으면 거부한다."""
-    from fast_computer_use import claude_loop
+    from fast_device_use import claude_loop
     if not claude_loop.has_credentials():
         return json.dumps({"error": "API 자격 증명이 없습니다. 이 서버는 MCP 전용으로 동작하며, 판단은 호출한 에이전트가 합니다."},
                           ensure_ascii=False)

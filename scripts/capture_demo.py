@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
-from fast_computer_use import engine, web
+from fast_device_use import engine, web
 
 OUT = Path(__file__).resolve().parents[1] / "docs" / "screenshots" / "v2"
 DEVICES = [

@@ -16,7 +16,7 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from fast_computer_use import safety
+from fast_device_use import safety
 
 ESC_KEYCODE = 53
 HOLD_S = 0.8

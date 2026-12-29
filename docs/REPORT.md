@@ -1,4 +1,4 @@
-# fast-computer-use 작업 보고 (2026-12-29): 다국어 README, 성능 개선, Windows·Linux
+# fast-device-use 작업 보고 (2026-12-29): 다국어 README, 성능 개선, Windows·Linux
 
 ## 다국어 README
 
@@ -39,7 +39,7 @@
 
 ## Windows·Linux
 
-CI 결과: https://github.com/bamin0422/fast-computer-use/actions/runs/52462163590 (커밋 `56d46ab`, 두 작업 모두 성공). 산출물은 `fast-computer-use-Windows`(msi), `fast-computer-use-Linux`(deb, AppImage)이며 7일 뒤 지워집니다.
+CI 결과: https://github.com/bamin0422/fast-device-use/actions/runs/52462163590 (커밋 `56d46ab`, 두 작업 모두 성공). 산출물은 `fast-device-use-Windows`(msi), `fast-device-use-Linux`(deb, AppImage)이며 7일 뒤 지워집니다.
 
 | 확인 수준 | 항목 |
 |---|---|
@@ -49,17 +49,17 @@ CI 결과: https://github.com/bamin0422/fast-computer-use/actions/runs/524621635
 | 미확인 | 실제 Windows·Linux PC, GPU로 그리는 창(브라우저 등), 배율 100%가 아닌 화면, 다중 모니터, 스크롤, Windows의 특수 키 |
 | 지원하지 않음 | Wayland, 접근성·OCR 대상 찾기, 조작 표시창과 Esc 중지, 음성, YAML 시나리오 |
 
-설치 파일에는 창 껍데기만 들어 있어 엔진(`uv tool install .` 또는 `FAST_COMPUTER_USE_BIN`)이 따로 필요합니다. 서명하지 않았습니다. CI에는 macOS를 넣지 않았습니다(private 저장소의 사용 시간 절약).
+설치 파일에는 창 껍데기만 들어 있어 엔진(`uv tool install .` 또는 `FAST_DEVICE_USE_BIN`)이 따로 필요합니다. 서명하지 않았습니다. CI에는 macOS를 넣지 않았습니다(private 저장소의 사용 시간 절약).
 
 macOS는 이 Mac에서 단위 시험 19개, `scripts/smoke.py`, 앱 빌드, MCP `list_targets` 호출을 다시 확인했습니다.
 
 ---
 
-# fast-computer-use 완성 보고 (2026-12-28)
+# fast-device-use 완성 보고 (2026-12-28)
 
 ## 결과
 
-- 이름을 `fast-computer-use`로 바꿨습니다. 후보 `fast-computer-use`, `farhand`, `handrelay` 중 "멀리서 누른다"가 바로 읽히고, GitHub 검색 결과가 8건(대부분 `fast-computer-usee`)이라 사실상 쓰이지 않아 골랐습니다.
+- 이름을 `fast-device-use`로 바꿨습니다. 후보 `fast-device-use`, `farhand`, `handrelay` 중 "멀리서 누른다"가 바로 읽히고, GitHub 검색 결과가 8건(대부분 `fast-device-usee`)이라 사실상 쓰이지 않아 골랐습니다.
 - 구조를 엔진(라이브러리·CLI·HTTP·MCP)과 Tauri 2 앱으로 나눴습니다.
 - 소스는 원 설치 파일(dmg)에 전체가 들어 있어 거기서 복원했습니다.
 - 아이콘: `assets/icon.png`, `app/src-tauri/icons/icon.icns`.

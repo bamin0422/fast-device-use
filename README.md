@@ -1,14 +1,14 @@
-<p align="center"><img src="assets/icon.png" width="128" alt="fast-computer-use"></p>
+<p align="center"><img src="assets/icon.png" width="128" alt="fast-device-use"></p>
 
 <p align="center"><b>English</b> | <a href="README.ko.md">한국어</a> | <a href="README.ja.md">日本語</a> | <a href="README.zh-CN.md">简体中文</a></p>
 
-# fast-computer-use
+# fast-device-use
 
-**fast-computer-use quickly operates other phones, tablets and computers for you.** Watch a device screen in a desktop app or a browser and tap on it; AI agents use the same engine over MCP. It is fast because only changed screens travel.
+**fast-device-use quickly operates other phones, tablets and computers for you.** Watch a device screen in a desktop app or a browser and tap on it; AI agents use the same engine over MCP. It is fast because only changed screens travel.
 
 What has been verified differs by platform. Read [Platform support](#platform-support) first.
 
-![fast-computer-use](docs/media/en/architecture.gif)
+![fast-device-use](docs/media/en/architecture.gif)
 
 ## How fast
 
@@ -67,8 +67,8 @@ macOS 15 or later (checked on Apple Silicon), Xcode command line tools and [uv](
 ```bash
 uv sync
 sh scripts/build.sh            # Swift
-uv run fast-computer-use devices          # windows and devices you can operate
-uv run fast-computer-use serve            # open the printed URL in a browser
+uv run fast-device-use devices          # windows and devices you can operate
+uv run fast-device-use serve            # open the printed URL in a browser
 ```
 
 ### Windows
@@ -77,8 +77,8 @@ Windows 10 or 11 and [uv](https://docs.astral.sh/uv/). No permission prompt. A n
 
 ```bash
 uv sync
-uv run fast-computer-use devices          # windows and devices you can operate
-uv run fast-computer-use serve            # open the printed URL in a browser
+uv run fast-device-use devices          # windows and devices you can operate
+uv run fast-device-use serve            # open the printed URL in a browser
 ```
 
 ### Linux
@@ -87,13 +87,13 @@ An **X11 session** with an EWMH window manager (GNOME, KDE, Xfce, Openbox …). 
 
 ```bash
 uv sync
-uv run fast-computer-use devices          # windows and devices you can operate
-uv run fast-computer-use serve            # open the printed URL in a browser
+uv run fast-device-use devices          # windows and devices you can operate
+uv run fast-device-use serve            # open the printed URL in a browser
 ```
 
 ### Desktop app (Tauri 2)
 
-Installers (`msi`, `deb`, `AppImage`) are artifacts of the [cross-platform workflow](https://github.com/bamin0422/fast-computer-use/actions/workflows/cross-platform.yml). They are unsigned, contain only the window shell, and need the engine: run `uv tool install .` so that `fast-computer-use` is on `PATH`, or set `FAST_COMPUTER_USE_BIN`. On macOS build it yourself:
+Installers (`msi`, `deb`, `AppImage`) are artifacts of the [cross-platform workflow](https://github.com/bamin0422/fast-device-use/actions/workflows/cross-platform.yml). They are unsigned, contain only the window shell, and need the engine: run `uv tool install .` so that `fast-device-use` is on `PATH`, or set `FAST_DEVICE_USE_BIN`. On macOS build it yourself:
 
 ```bash
 cd app
@@ -103,7 +103,7 @@ npx -y @tauri-apps/cli@2 build
 ## Engine API
 
 ```python
-from fast_computer_use import engine
+from fast_device_use import engine
 
 dev = engine.devices()[0]                 # id, name, kind(mac|windows|linux|iphone|android), width, height
 for jpeg in engine.frames(dev.id):        # one JPEG each time the screen changes
@@ -124,7 +124,7 @@ engine.scroll(dev.id, "down")
 ## Use it from an AI agent (MCP)
 
 ```bash
-claude mcp add fast-computer-use -- uv run --quiet --directory /path/to/fast-computer-use fast-computer-use-mcp
+claude mcp add fast-device-use -- uv run --quiet --directory /path/to/fast-device-use fast-device-use-mcp
 ```
 
 Tools: `status`, `list_targets`, `observe`, `act`, `stop`, `resume`, `run_scenario` and the voice tools. On Windows and Linux there is no accessibility tree or OCR yet, so the agent must click by coordinates, and `cmd` in key combinations means `ctrl`.

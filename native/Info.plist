@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>io.github.bamin0422.fast-computer-use.stt</string>
-<key>CFBundleName</key><string>fast-computer-use-stt</string>
-<key>NSSpeechRecognitionUsageDescription</key><string>fast-computer-use 음성 명령을 Mac 안에서 글자로 바꿉니다.</string>
-<key>NSMicrophoneUsageDescription</key><string>fast-computer-use 음성 명령을 듣습니다.</string>
+<key>CFBundleIdentifier</key><string>io.github.bamin0422.fast-device-use.stt</string>
+<key>CFBundleName</key><string>fast-device-use-stt</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>fast-device-use 음성 명령을 Mac 안에서 글자로 바꿉니다.</string>
+<key>NSMicrophoneUsageDescription</key><string>fast-device-use 음성 명령을 듣습니다.</string>
 </dict></plist>

@@ -1,11 +1,11 @@
 ---
-name: fast-computer-use
+name: fast-device-use
 description: 이 Mac의 창, adb로 연결한 Android, iPhone 미러링 창을 대신 조작하거나 YAML 시나리오로 화면 검수를 돌릴 때 쓴다. "화면에서 직접 눌러 봐", "폰에서 눌러 줘", "시나리오 돌려 줘", "음성으로 시켜 볼게" 요청에 해당한다.
 ---
 
-# fast-computer-use 사용법
+# fast-device-use 사용법
 
-fast-computer-use MCP 서버의 도구로 기기 화면을 보고 조작합니다. Mac 창을 조작할 때는 실제 포인터가 움직이고, 화면 위쪽 가운데에 조작 중이라는 배너가 뜹니다.
+fast-device-use MCP 서버의 도구로 기기 화면을 보고 조작합니다. Mac 창을 조작할 때는 실제 포인터가 움직이고, 화면 위쪽 가운데에 조작 중이라는 배너가 뜹니다.
 
 ## 기본 순서
 

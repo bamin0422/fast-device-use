@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Fast Computer Use</title>
+<title>Fast Device Use</title>
 <style>
   :root {
     --canvas: #edf3fc; --panel: #ffffff; --card: #f5f7fb; --line: #e3e9f3;
@@ -120,7 +120,7 @@
 </aside>
 <main>
   <header>
-    <h2 id="title">Fast Computer Use</h2>
+    <h2 id="title">Fast Device Use</h2>
     <span class="chip" id="state" role="status">대기</span>
     <span class="chip" data-chip>입력 지연 <b id="latency">–</b></span>
     <span class="chip" data-chip>화면 갱신 <b id="fps">–</b></span>
@@ -153,7 +153,7 @@
 </main>
 <script>
 const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
-const headers = { "X-Fast-Computer-Use-Token": token };
+const headers = { "X-Fast-Device-Use-Token": token };
 const $ = (id) => document.getElementById(id);
 const KINDS = { mac: "Mac 창", windows: "Windows 창", linux: "Linux 창", iphone: "iPhone 미러링", android: "Android" };
 const LABELS = { idle: "대기", connecting: "연결 중", live: "연결됨", error: "연결 끊김" };
@@ -188,7 +188,7 @@ function showEmpty(title, text, retry) {
   $("emptyTitle").textContent = title;
   $("emptyText").textContent = text;
   $("again").hidden = !retry;
-  $("title").textContent = "Fast Computer Use";
+  $("title").textContent = "Fast Device Use";
   $("latency").textContent = $("fps").textContent = "–";
   setState("idle");
 }

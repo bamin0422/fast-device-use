@@ -1,4 +1,4 @@
-# fast-computer-use 성능: 병목, 측정, 개선안
+# fast-device-use 성능: 병목, 측정, 개선안
 
 [English](../README.md) | [한국어](../README.ko.md) | [日本語](../README.ja.md) | [简体中文](../README.zh-CN.md)
 

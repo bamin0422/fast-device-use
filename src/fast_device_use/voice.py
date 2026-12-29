@@ -2,11 +2,11 @@
 
 듣기  ffmpeg(avfoundation 마이크) → 20ms 프레임 에너지로 말소리 감지(VAD)
 끼어들기  말소리가 시작되면 즉시 PAUSE 플래그를 세우고(조작 일시정지) 재생 중인 say 를 끊는다
-글자로  발화 WAV → FastComputerUseSTT.app(macOS 기기 내 음성 인식, requiresOnDeviceRecognition)
+글자로  발화 WAV → FastDeviceUseSTT.app(macOS 기기 내 음성 인식, requiresOnDeviceRecognition)
 판단  "멈춰/정지/그만/스톱" → STOP 플래그(즉시 중지), "재개/계속" → 재개, 그 밖 → inbox.jsonl
 말하기  macOS say (speak). 대화 판단은 MCP 를 부르는 에이전트가 listen 으로 받아서 한다.
 
-외부 실시간 음성 API(OpenAI Realtime 등)는 FAST_COMPUTER_USE_REALTIME=openai 로만 켜지는 선택 사항이며 기본은 끕니다.
+외부 실시간 음성 API(OpenAI Realtime 등)는 FAST_DEVICE_USE_REALTIME=openai 로만 켜지는 선택 사항이며 기본은 끕니다.
 """
 from __future__ import annotations
 
@@ -22,12 +22,12 @@ from pathlib import Path
 
 import numpy as np
 
-from fast_computer_use import safety
+from fast_device_use import safety
 
-FFMPEG = os.environ.get("FAST_COMPUTER_USE_FFMPEG", "/opt/homebrew/bin/ffmpeg")
-MIC = os.environ.get("FAST_COMPUTER_USE_MIC", "MacBook Pro 마이크")
-VOICE = os.environ.get("FAST_COMPUTER_USE_SAY_VOICE", "Yuna")
-STT_APP = safety.ROOT / "native" / "bin" / "FastComputerUseSTT.app"
+FFMPEG = os.environ.get("FAST_DEVICE_USE_FFMPEG", "/opt/homebrew/bin/ffmpeg")
+MIC = os.environ.get("FAST_DEVICE_USE_MIC", "MacBook Pro 마이크")
+VOICE = os.environ.get("FAST_DEVICE_USE_SAY_VOICE", "Yuna")
+STT_APP = safety.ROOT / "native" / "bin" / "FastDeviceUseSTT.app"
 INBOX = safety.STATE / "voice_inbox.jsonl"
 SAY_PID = safety.STATE / "say.pid"
 VOICE_PID = safety.STATE / "voice.pid"
@@ -128,10 +128,10 @@ def mic_index(name: str) -> str:
 
 
 def listen_loop(log=print) -> None:
-    if os.environ.get("FAST_COMPUTER_USE_REALTIME", "off") != "off":
+    if os.environ.get("FAST_DEVICE_USE_REALTIME", "off") != "off":
         log("외부 실시간 음성 API 는 이 빌드에 연결 코드가 없어 켤 수 없습니다. 기본(Mac 안 처리)으로 동작합니다.")
     VOICE_PID.write_text(str(os.getpid()))
-    test_input = os.environ.get("FAST_COMPUTER_USE_VOICE_INPUT")  # 시험용: 마이크 대신 오디오 파일을 실시간 속도로 흘린다
+    test_input = os.environ.get("FAST_DEVICE_USE_VOICE_INPUT")  # 시험용: 마이크 대신 오디오 파일을 실시간 속도로 흘린다
     if test_input:
         idx, src = "file", ["-re", "-i", test_input]
     else:
@@ -191,7 +191,7 @@ def start_daemon() -> dict:
         return {"running": True}
     log = open(safety.STATE / "voice.log", "a", encoding="utf-8")
     import sys
-    subprocess.Popen([sys.executable, "-m", "fast_computer_use.voice", "listen"], stdout=log, stderr=log,
+    subprocess.Popen([sys.executable, "-m", "fast_device_use.voice", "listen"], stdout=log, stderr=log,
                      start_new_session=True)
     time.sleep(0.5)
     return {"running": voice_running(), "log": str(safety.STATE / "voice.log")}
@@ -204,7 +204,7 @@ def stop_daemon() -> dict:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(prog="fast-computer-use-voice")
+    ap = argparse.ArgumentParser(prog="fast-device-use-voice")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("listen")
     sub.add_parser("status")

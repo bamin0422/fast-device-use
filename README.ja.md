@@ -1,14 +1,14 @@
-<p align="center"><img src="assets/icon.png" width="128" alt="fast-computer-use"></p>
+<p align="center"><img src="assets/icon.png" width="128" alt="fast-device-use"></p>
 
 <p align="center"><a href="README.md">English</a> | <a href="README.ko.md">한국어</a> | <b>日本語</b> | <a href="README.zh-CN.md">简体中文</a></p>
 
-# fast-computer-use
+# fast-device-use
 
-**fast-computer-use は、ほかのスマートフォン、タブレット、パソコンを素早く代わりに操作するツールです。** デスクトップアプリやブラウザで端末の画面を見ながらタップでき、AI エージェントは MCP で同じエンジンを使います。画面が変わったときに変わった分だけをやり取りするので高速です。
+**fast-device-use は、ほかのスマートフォン、タブレット、パソコンを素早く代わりに操作するツールです。** デスクトップアプリやブラウザで端末の画面を見ながらタップでき、AI エージェントは MCP で同じエンジンを使います。画面が変わったときに変わった分だけをやり取りするので高速です。
 
 確認できている範囲はプラットフォームごとに違います。まず[対応状況](#対応状況)をご覧ください。
 
-![fast-computer-use](docs/media/ja/architecture.gif)
+![fast-device-use](docs/media/ja/architecture.gif)
 
 ## どれくらい速いか
 
@@ -67,8 +67,8 @@ macOS 15 以降（Apple Silicon で確認）、Xcode コマンドラインツー
 ```bash
 uv sync
 sh scripts/build.sh            # Swift
-uv run fast-computer-use devices          # 操作できるウィンドウと端末の一覧
-uv run fast-computer-use serve            # 表示された URL をブラウザで開く
+uv run fast-device-use devices          # 操作できるウィンドウと端末の一覧
+uv run fast-device-use serve            # 表示された URL をブラウザで開く
 ```
 
 ### Windows
@@ -77,8 +77,8 @@ Windows 10 または 11 と [uv](https://docs.astral.sh/uv/) が必要です。�
 
 ```bash
 uv sync
-uv run fast-computer-use devices          # 操作できるウィンドウと端末の一覧
-uv run fast-computer-use serve            # 表示された URL をブラウザで開く
+uv run fast-device-use devices          # 操作できるウィンドウと端末の一覧
+uv run fast-device-use serve            # 表示された URL をブラウザで開く
 ```
 
 ### Linux
@@ -87,13 +87,13 @@ EWMH 対応のウィンドウマネージャー（GNOME、KDE、Xfce、Openbox �
 
 ```bash
 uv sync
-uv run fast-computer-use devices          # 操作できるウィンドウと端末の一覧
-uv run fast-computer-use serve            # 表示された URL をブラウザで開く
+uv run fast-device-use devices          # 操作できるウィンドウと端末の一覧
+uv run fast-device-use serve            # 表示された URL をブラウザで開く
 ```
 
 ### デスクトップアプリ（Tauri 2）
 
-インストーラー（`msi`、`deb`、`AppImage`）は [cross-platform ワークフロー](https://github.com/bamin0422/fast-computer-use/actions/workflows/cross-platform.yml) の成果物です。署名はなく、ウィンドウ部分のみを含むためエンジンが別途必要です。`uv tool install .` で `fast-computer-use` を `PATH` に置くか、`FAST_COMPUTER_USE_BIN` を指定してください。macOS では自分でビルドします。
+インストーラー（`msi`、`deb`、`AppImage`）は [cross-platform ワークフロー](https://github.com/bamin0422/fast-device-use/actions/workflows/cross-platform.yml) の成果物です。署名はなく、ウィンドウ部分のみを含むためエンジンが別途必要です。`uv tool install .` で `fast-device-use` を `PATH` に置くか、`FAST_DEVICE_USE_BIN` を指定してください。macOS では自分でビルドします。
 
 ```bash
 cd app
@@ -103,7 +103,7 @@ npx -y @tauri-apps/cli@2 build
 ## エンジン API
 
 ```python
-from fast_computer_use import engine
+from fast_device_use import engine
 
 dev = engine.devices()[0]                 # id, name, kind(mac|windows|linux|iphone|android), width, height
 for jpeg in engine.frames(dev.id):        # 画面が変わるたびに JPEG を 1 枚
@@ -124,7 +124,7 @@ engine.scroll(dev.id, "down")
 ## AI エージェントから使う（MCP）
 
 ```bash
-claude mcp add fast-computer-use -- uv run --quiet --directory /path/to/fast-computer-use fast-computer-use-mcp
+claude mcp add fast-device-use -- uv run --quiet --directory /path/to/fast-device-use fast-device-use-mcp
 ```
 
 ツールは `status`、`list_targets`、`observe`、`act`、`stop`、`resume`、`run_scenario` と音声ツールです。Windows と Linux にはまだアクセシビリティツリーと OCR がないため、座標でクリックする必要があります。キー操作の `cmd` は `ctrl` になります。

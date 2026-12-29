@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from fast_computer_use import android, driver, engine, observe
+from fast_device_use import android, driver, engine, observe
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTWIN = ROOT / "native" / "bin" / "testwin"

@@ -4,7 +4,7 @@ import tkinter as tk
 
 sys.stdout.reconfigure(encoding="utf-8")
 root = tk.Tk()
-root.title("fast-computer-use testinput")
+root.title("fast-device-use testinput")
 root.geometry("600x400+80+80")
 tk.Button(root, text="Click", command=lambda: print("clicked", flush=True)).place(x=200, y=80, width=200, height=60)
 value = tk.StringVar()

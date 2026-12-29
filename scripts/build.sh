@@ -3,11 +3,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p native/bin
-swiftc -O -swift-version 5 native/fast_computer_use_stream.swift -o native/bin/fast_computer_use_stream
+swiftc -O -swift-version 5 native/fast_device_use_stream.swift -o native/bin/fast_device_use_stream
 swiftc -O -swift-version 5 native/fx/scu_fx.swift -o native/bin/scu_fx
-app=native/bin/FastComputerUseSTT.app/Contents
+app=native/bin/FastDeviceUseSTT.app/Contents
 mkdir -p "$app/MacOS"
 cp native/Info.plist "$app/Info.plist"
-swiftc -O -swift-version 5 native/stt.swift -o "$app/MacOS/fast-computer-use-stt"
-codesign -s - -f native/bin/FastComputerUseSTT.app >/dev/null 2>&1
+swiftc -O -swift-version 5 native/stt.swift -o "$app/MacOS/fast-device-use-stt"
+codesign -s - -f native/bin/FastDeviceUseSTT.app >/dev/null 2>&1
 echo "빌드 완료: native/bin"
