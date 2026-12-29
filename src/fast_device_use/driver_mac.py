@@ -69,6 +69,12 @@ def list_windows(app: str | None = None, pid: int | None = None, on_screen_only:
     return out
 
 
+def window_title(window_id: int) -> str:
+    """창 하나의 제목. 전체 창 목록을 읽지 않고 그 창만 물어본다."""
+    info = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionIncludingWindow, window_id)
+    return str(info[0].get("kCGWindowName") or "") if info else ""
+
+
 def serial_of(window_id: int) -> str:
     dev = next((w for w in android.list_devices() if w["window_id"] == window_id), None)
     if not dev:
@@ -97,8 +103,7 @@ def window_screenshot(pid: int, window_id: int, out: str, max_dim: int | None = 
         _shrink(out, max_dim)
     TIMING.calls += 1
     TIMING.ms += (time.perf_counter() - t0) * 1000
-    wins = [w for w in list_windows(pid=pid, on_screen_only=False, devices=False) if w["window_id"] == window_id]
-    return {"window_title": wins[0]["title"] if wins else ""}
+    return {"window_title": window_title(window_id)}
 
 
 def _capture_window(window_id: int) -> Image.Image | None:

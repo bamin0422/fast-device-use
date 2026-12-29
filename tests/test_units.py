@@ -1,0 +1,414 @@
+"""장치 목록·조작·실행기·서버·음성의 단위 시험. 화면·장치·권한 없이 모든 OS 에서 돈다."""
+import io
+import json
+import os
+import sys
+import tempfile
+import types
+import unittest
+import urllib.error
+import urllib.request
+import threading
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+from PIL import Image
+
+from fast_device_use import (__main__ as entry, actions, android, claude_loop, cli, engine, fx, observe, ocr,
+                             recorder, safety, scenario, server, voice, web)
+from fast_device_use import driver
+
+WIN = {"window_id": 7, "pid": 3, "app_name": "Editor", "title": "doc", "layer": 0, "z_index": 0,
+       "bounds": {"x": 10.0, "y": 20.0, "width": 400.0, "height": 300.0}}
+PHONE = {**WIN, "window_id": -1, "pid": 0, "serial": "emu-1", "app_name": "Android", "title": "emu-1"}
+
+
+def shot(pid, window_id, out, max_dim=None):
+    Image.new("RGB", (400, 300), "white").save(out)
+    return {"window_title": "doc"}
+
+
+class Patched(unittest.TestCase):
+    def patch(self, obj, name, **kw):
+        p = mock.patch.object(obj, name, **kw)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def setUp(self):
+        safety.clear_stop()
+        self.patch(safety, "overlay_start")
+        self.list_windows = self.patch(driver, "list_windows", return_value=[WIN])
+        self.patch(driver, "window_title", return_value="doc")
+        self.patch(driver, "window_screenshot", side_effect=shot)
+        self.click = self.patch(driver, "click_screen_point")
+        self.type = self.patch(driver, "type_text")
+        self.press = self.patch(driver, "press_key")
+        self.wheel = self.patch(driver, "scroll")
+        self.elements = self.patch(driver, "window_elements", return_value=("", [], {}))
+        actions._LAST_HIT.clear()
+        observe.OBSERVER.reported = observe.OBSERVER.latest = None
+
+
+class EngineApi(Patched):
+    def test_devices_name_kind_and_size(self):
+        self.list_windows.return_value = [WIN, PHONE, {**WIN, "window_id": 8, "layer": 3}]
+        got = engine.devices_json()
+        self.assertEqual([d["id"] for d in got], ["window:7", "android:emu-1"])
+        self.assertEqual(got[0]["name"], "Editor · doc")
+        self.assertEqual(got[1]["kind"], "android")
+
+    def test_input_goes_to_the_driver(self):
+        engine.tap("window:7", 0.5, 0.5)
+        self.assertEqual(self.click.call_args.args[1:], (210.0, 170.0))
+        engine.type_text("window:7", "hi")
+        engine.key("window:7", "return")
+        engine.scroll("window:7", "down", 99)
+        self.type.assert_called_once_with(WIN, "hi")
+        self.press.assert_called_once_with(WIN, "return")
+        self.wheel.assert_called_once_with(WIN, "down", 20)
+
+    def test_bad_device_direction_and_stop(self):
+        with self.assertRaises(LookupError):
+            engine.tap("window:404", 0, 0)
+        with self.assertRaises(ValueError):
+            engine.scroll("window:7", "sideways")
+        safety.request_stop("시험")
+        with self.assertRaises(safety.Stopped):
+            engine.key("window:7", "return")
+
+    def test_polled_frames_are_jpeg(self):
+        frames = engine._poll_frames(WIN, 400, 0)
+        self.assertTrue(next(frames).startswith(b"\xff\xd8"))
+        frames.close()
+
+
+class Actions(Patched):
+    def run_steps(self, *steps, **target):
+        return actions.run_actions(target or None, list(steps), prefetch=False)
+
+    def test_click_by_xy_text_and_element(self):
+        self.patch(ocr, "read_text", return_value=[{"text": "확인", "box": [0, 0, 20, 10]}])
+        el = {"role": "AXButton", "label": "저장", "frame": {"x": 1, "y": 2, "w": 10, "h": 10}}
+        self.elements.return_value = ("", [el], {})
+        res = self.run_steps({"click": {"x": 4, "y": 6}}, {"click": {"text": "확인"}}, {"click": {"element": "저장"}})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual([d["via"] for d in res["done"]], ["xy", "ocr", "ax"])
+        self.assertEqual(self.click.call_args.args[1:], (6, 7))
+
+    def test_type_key_scroll_wait(self):
+        res = self.run_steps({"type": "hello"}, {"key": "return"}, {"key": {"key": "l", "modifiers": ["cmd"]}},
+                             {"scroll": {"direction": "up"}}, {"wait": 0}, {"wait_title": "do"})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(self.press.call_count, 2)
+        self.wheel.assert_called_once_with(WIN, "up", 3)
+
+    def test_failure_stops_the_batch(self):
+        self.patch(ocr, "read_text", return_value=[])
+        res = self.run_steps({"click": {"text": "없는 글자"}}, {"type": "never"})
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["failed_index"], 0)
+        self.type.assert_not_called()
+
+    def test_errors_are_reported(self):
+        for step in ({"nope": 1}, {"click": {"element": "x", "fallback_ocr": False}},
+                     {"wait_title": {"contains": "zzz", "timeout": 0}}, {"wait_for": {"text": "zzz", "timeout": 0}},
+                     {"type": {"text": "a", "expect_title": "other"}}):
+            self.assertFalse(self.run_steps(step)["ok"], step)
+
+    def test_missing_window(self):
+        self.list_windows.return_value = []
+        self.assertIn("창", self.run_steps({"wait": 0})["error"])
+        with self.assertRaises(actions.ActionError):
+            actions.resolve_window({"pid": 3, "window_id": 7})
+
+    def test_wait_for_uses_accessibility_first(self):
+        self.elements.return_value = ("", [{"role": "AXStaticText", "value": "완료"}], {})
+        res = self.run_steps({"wait_for": "완료"})
+        self.assertEqual(res["done"][0]["via"], "ax")
+
+
+class RememberedPosition(Patched):
+    def test_second_search_reads_only_the_old_place(self):
+        hit = {"text": "확인", "box": [100, 100, 140, 120]}
+        near = {"text": "확인", "box": [40, 20, 80, 40]}
+        read = self.patch(ocr, "read_text", side_effect=lambda p, fast=False: [near] if "_near" in p else [hit])
+        first = actions.find_text_on_screen(WIN, "확인")
+        second = actions.find_text_on_screen(WIN, "확인")
+        self.assertEqual(first, second)
+        self.assertIn("_near", read.call_args.args[0])
+        self.assertEqual(read.call_count, 2)
+
+    def test_changed_place_reads_the_whole_window_again(self):
+        hit = {"text": "확인", "box": [100, 100, 140, 120]}
+        read = self.patch(ocr, "read_text", side_effect=lambda p, fast=False: [] if "_near" in p else [hit])
+        actions.find_text_on_screen(WIN, "확인")
+        self.assertIsNotNone(actions.find_text_on_screen(WIN, "확인"))
+        self.assertEqual(read.call_count, 3)
+
+
+class ObserveAndServer(Patched):
+    def test_second_observation_without_change_has_no_image(self):
+        first = observe.OBSERVER.observe(WIN, include_ax=False, max_age_s=0)
+        second = observe.OBSERVER.observe(WIN, include_ax=False, max_age_s=0)
+        self.assertTrue(first["changed"])
+        self.assertFalse(second["changed"])
+        self.assertNotIn("image", second)
+
+    def test_changed_region_is_cropped(self):
+        observe.OBSERVER.observe(WIN, include_ax=False, max_age_s=0)
+
+        def changed(pid, window_id, out, max_dim=None):
+            im = Image.new("RGB", (400, 300), "white")
+            im.paste((0, 0, 0), (100, 100, 200, 200))
+            im.save(out)
+            return {"window_title": "doc"}
+
+        driver.window_screenshot.side_effect = changed
+        res = observe.OBSERVER.observe(WIN, include_ax=False, max_age_s=0)
+        self.assertEqual(res["image_offset"], [76, 76])
+        self.assertLess(Image.open(res["image"]).width, 400)
+
+    def test_tools(self):
+        self.assertIn("Editor", server.list_targets())
+        self.assertEqual(len(server.observe(include_ax=False)), 2)
+        self.assertTrue(json.loads(server.act([{"wait": 0}]))["ok"])
+        self.assertTrue(json.loads(server.stop("시험"))["stopped"])
+        self.assertFalse(json.loads(server.act([{"wait": 0}]))["ok"])
+        self.assertFalse(json.loads(server.resume())["stopped"])
+
+    def test_act_with_observe_returns_the_result_screen(self):
+        self.patch(server, "SETTLE_S", new=0)
+        out = server.act([{"wait": 0}], observe=True)
+        self.assertTrue(json.loads(out[0])["ok"])
+        self.assertEqual(len(out), 3)
+
+    def test_act_reports_a_closed_window(self):
+        self.patch(server, "SETTLE_S", new=0)
+        self.patch(actions, "resolve_window", side_effect=[WIN, actions.ActionError("닫힘")])
+        self.assertIn("관찰 실패", server.act([{"wait": 0}], observe=True)[1])
+
+    def test_status_and_agent_task_without_credentials(self):
+        self.patch(claude_loop, "has_credentials", return_value=False)
+        self.patch(android, "list_devices", return_value=[])
+        self.patch(driver, "available", return_value=True)
+        self.patch(driver, "permissions", return_value={"accessibility": False, "screen_recording": True})
+        self.assertIn("ask_user", json.loads(server.status()))
+        self.assertIn("error", json.loads(server.agent_task("x")))
+
+
+class Http(Patched):
+    def setUp(self):
+        super().setUp()
+        self.server, url = web.serve(token="t")
+        self.base = url.split("/#")[0]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def get(self, path, token="t"):
+        req = urllib.request.Request(self.base + path, headers={"X-Fast-Device-Use-Token": token})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def test_server_listens_on_loopback_only(self):
+        self.assertEqual(self.server.server_address[0], "127.0.0.1")
+
+    def test_pages_and_errors(self):
+        self.assertIn(b"<html", self.get("/")[1].lower())
+        self.assertEqual(self.get("/api/stats?device=x")[0], 200)
+        self.assertEqual(self.get("/nope")[0], 404)
+        self.assertEqual(self.get("/api/stream?device=window:404")[0], 404)
+        self.assertEqual(self.get("/api/devices", token="")[0], 403)
+
+    def test_every_input_kind_is_dispatched(self):
+        for req in ({"type": "text", "text": "a"}, {"type": "key", "key": "tab"},
+                    {"type": "scroll", "direction": "up"}, {"type": "tap", "x": 0, "y": 0}):
+            web.handle_input({"device": "window:7", **req})
+        self.assertEqual((self.type.call_count, self.press.call_count, self.wheel.call_count, self.click.call_count),
+                         (1, 1, 1, 1))
+
+
+class AndroidCommands(unittest.TestCase):
+    def fake(self, args, **kw):
+        cmd = " ".join(args)
+        out = "List of devices attached\nemu-1\tdevice\n" if cmd.endswith("devices") else \
+            "Physical size: 1080x2400\n" if "wm size" in cmd else \
+            '<?xml version="1.0"?><hierarchy><node text="A" bounds="[0,0][2,2]"/></hierarchy>' if "uiautomator" in cmd else ""
+        if kw.get("text"):
+            return mock.Mock(returncode=0, stdout=out, stderr="")
+        return mock.Mock(returncode=0, stdout=out.encode(), stderr=b"")
+
+    def test_commands(self):
+        with mock.patch.object(android, "ADB", "adb"), mock.patch("subprocess.run", side_effect=self.fake) as run:
+            self.assertEqual(android.list_devices()[0]["bounds"]["height"], 2400)
+            self.assertEqual(android.elements("emu-1")[0]["label"], "A")
+            android.tap("emu-1", 1.4, 2.6)
+            self.assertEqual(run.call_args.args[0][-2:], ["1", "3"])
+            android.swipe("emu-1", 0, 0, 1, 1)
+            android.type_text("emu-1", "a b")
+            android.press_key("emu-1", "back")
+            with self.assertRaises(RuntimeError):
+                android.press_key("emu-1", "f13")
+            with tempfile.TemporaryDirectory() as tmp:
+                android.screenshot("emu-1", str(Path(tmp) / "a.png"))
+
+    def test_adb_failure_and_absence(self):
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=1, stderr=b"offline")):
+            with self.assertRaises(RuntimeError):
+                android.tap("emu-1", 0, 0)
+        with mock.patch.object(android, "ADB", ""):
+            self.assertEqual(android.list_devices(), [])
+
+
+class Scenario(Patched):
+    def write(self, tmp, body):
+        path = Path(tmp) / "s.yaml"
+        path.write_text(body, encoding="utf-8")
+        return str(path)
+
+    def test_pass_fail_and_skip(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(scenario, "RUNS", Path(tmp) / "runs"):
+            ok = scenario.run(self.write(tmp, "name: a\nsteps:\n - do: [{wait: 0}]\n   expect: {title_contains: doc}\n"),
+                              record=False)
+            self.assertEqual((ok["status"], ok["passed"]), ("passed", 1))
+            self.assertTrue((Path(ok["run_dir"]) / "report.md").exists())
+            bad = scenario.run(self.write(tmp, "name: b\nsteps:\n - do: [{wait: 0}]\n   expect: {title_contains: zz}\n"),
+                               record=False)
+            self.assertEqual(bad["status"], "failed")
+            skip = scenario.run(self.write(tmp, "name: c\nmanual_preconditions: [login]\nsteps: []\n"), record=False)
+            self.assertEqual(skip["status"], "skipped")
+
+    def test_cli(self):
+        with mock.patch.object(sys, "argv", ["run", "stop"]), mock.patch("builtins.print"):
+            cli.main()
+        self.assertIsNotNone(safety.stop_reason())
+        with mock.patch.object(sys, "argv", ["run", "resume"]), mock.patch("builtins.print"):
+            cli.main()
+        self.assertIsNone(safety.stop_reason())
+
+
+class Entry(unittest.TestCase):
+    def test_version_and_subcommands(self):
+        with mock.patch("builtins.print") as out:
+            entry.main(["--version"])
+        out.assert_called_once_with("0.1.0")
+        with mock.patch.object(sys, "argv", ["x"]), mock.patch.object(web, "main") as serve:
+            entry.main(["devices"])
+            self.assertEqual(sys.argv[1:], ["devices"])
+        serve.assert_called_once()
+        with mock.patch.object(sys, "argv", ["x"]), mock.patch.object(server, "main") as mcp:
+            entry.main(["mcp"])
+        mcp.assert_called_once()
+
+    def test_child_process_command(self):
+        self.assertEqual(safety.self_command("voice")[1:], ["-m", "fast_device_use.voice"])
+        with mock.patch.object(safety, "FROZEN", True):
+            self.assertEqual(safety.self_command("voice")[1:], ["voice"])
+
+
+class Voice(unittest.TestCase):
+    def tearDown(self):
+        safety.clear_stop()
+
+    def test_resume_command_and_inbox(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(voice, "INBOX", Path(tmp) / "i.jsonl"), \
+                mock.patch.object(voice, "speak"):
+            self.assertEqual(voice.read_inbox(), {"items": [], "next": 0})
+            self.assertEqual(voice.handle_text("재개"), "resume")
+            self.assertEqual(voice.handle_text("저장해 줘"), "command")
+            self.assertEqual(voice.read_inbox()["items"][0]["text"], "저장해 줘")
+
+    def test_listen_loop_turns_speech_into_a_command(self):
+        loud = (np.ones(voice.FRAME, dtype=np.int16) * 9000).tobytes()
+        quiet = np.zeros(voice.FRAME, dtype=np.int16).tobytes()
+        proc = mock.Mock(stdout=io.BytesIO(loud * 10 + quiet * 40))
+        with mock.patch("subprocess.Popen", return_value=proc), mock.patch.object(voice, "mic_index", return_value="0"), \
+                mock.patch.object(voice, "transcribe", return_value={"text": "정지"}), \
+                mock.patch.object(voice, "speak"), mock.patch.object(voice, "hush"):
+            voice.listen_loop(lambda m: None)
+        self.assertIsNotNone(safety.stop_reason())
+
+    def test_daemon_controls(self):
+        with mock.patch.object(voice, "voice_running", return_value=True):
+            self.assertEqual(voice.start_daemon(), {"running": True})
+        with mock.patch.object(voice, "voice_running", return_value=False):
+            self.assertEqual(voice.stop_daemon(), {"running": False})
+
+
+class Helpers(unittest.TestCase):
+    def test_recorder_needs_a_screen_device(self):
+        with mock.patch("subprocess.run", return_value=mock.Mock(stderr="[3] Capture screen 0")):
+            self.assertEqual(recorder._device_index(0), "3")
+            with self.assertRaises(RuntimeError):
+                recorder._device_index(9)
+        self.assertEqual(recorder.ScreenRecorder("x.mp4").stop(), {})
+
+    def test_effects_are_off_by_default(self):
+        with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "0"}), mock.patch("subprocess.Popen") as popen:
+            fx.move(1, 1)
+            fx.click(1, 1)
+            fx.step("a")
+            fx.stop()
+        popen.assert_not_called()
+
+
+class ModelLoop(Patched):
+    def test_model_tool_calls_drive_the_window(self):
+        s = claude_loop.Session({})
+        s.screenshot_block()
+        for name, inp in (("left_click", {"coordinate": [4, 6]}), ("type", {"text": "a"}), ("key", {"text": "cmd+l"}),
+                          ("scroll", {"scroll_direction": "down"}), ("wait", {"duration": 0}),
+                          ("mouse_move", {}), ("zoom", {"region": [0, 0, 10, 10]})):
+            s.execute(name, inp)
+        self.assertEqual((self.click.call_count, self.type.call_count, self.press.call_count), (1, 1, 1))
+        with self.assertRaises(ValueError):
+            s.execute("left_click", {})
+        with self.assertRaises(ValueError):
+            s.execute("fly", {})
+
+    def test_run_task_stops_when_the_model_stops(self):
+        msg = types.SimpleNamespace(stop_reason="end_turn", content=[types.SimpleNamespace(type="text", text="끝")],
+                                    usage=types.SimpleNamespace(input_tokens=1, output_tokens=2,
+                                                                cache_read_input_tokens=0))
+        stream = mock.MagicMock()
+        stream.__enter__.return_value = stream
+        stream.__iter__.return_value = iter([])
+        stream.get_final_message.return_value = msg
+        fake = types.ModuleType("anthropic")
+        fake.Anthropic = mock.Mock()
+        fake.Anthropic.return_value.beta.messages.stream.return_value = stream
+        with mock.patch.dict(sys.modules, {"anthropic": fake}):
+            res = claude_loop.run_task("목표", {})
+        self.assertEqual((res["done"], res["text"]), (True, "끝"))
+
+
+
+
+class ScenarioWithBrowser(Patched):
+    def test_launched_browser_is_recorded_and_closed(self):
+        self.patch(scenario, "launch_browser", return_value={"pid": 3, "window_id": 7})
+        quit_browser = self.patch(scenario, "quit_browser")
+        rec = self.patch(scenario, "ScreenRecorder").return_value
+        rec.stop.return_value = {"path": "r.mp4"}
+        self.patch(scenario.time, "sleep")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(scenario, "RUNS", Path(tmp)):
+            path = Path(tmp) / "s.yaml"
+            path.write_text("name: w\nsetup:\n  launch_browser: {url: 'about:blank'}\nteardown: {quit_launched: true}\n"
+                            "steps:\n - do: [{wait: 0}]\n", encoding="utf-8")
+            res = scenario.run(str(path))
+        self.assertEqual((res["status"], res["video"]["path"]), ("passed", "r.mp4"))
+        quit_browser.assert_called_once_with(3)
+
+    def test_server_runs_a_scenario_file(self):
+        run = self.patch(scenario, "run", return_value={"status": "passed", "steps": []})
+        self.assertEqual(json.loads(server.run_scenario("scenarios/demo-ddg-search.yaml", record=False))["status"],
+                         "passed")
+        self.assertTrue(run.call_args.args[0].endswith("demo-ddg-search.yaml"))
+
+
+if __name__ == "__main__":
+    unittest.main()

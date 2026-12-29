@@ -18,6 +18,8 @@ from __future__ import annotations
 import json
 import time
 
+from PIL import Image
+
 from fast_device_use import driver, fx, ocr, safety
 from fast_device_use.observe import OBSERVER, capture, window_to_screen
 
@@ -50,10 +52,9 @@ def resolve_window(target: dict | None) -> dict:
 
 
 def current_title(win: dict) -> str:
-    for w in driver.list_windows(pid=win["pid"], on_screen_only=False):
-        if w["window_id"] == win["window_id"]:
-            return w.get("title") or ""
-    return ""
+    if win.get("serial"):
+        return win.get("title") or ""
+    return driver.window_title(win["window_id"])
 
 
 # ---- 요소 찾기 ----------------------------------------------------------------
@@ -80,13 +81,39 @@ def find_element(win: dict, name: str, role: str | None = None) -> dict | None:
     return min(cands, key=lambda c: c[0])[1] if cands else None
 
 
+# (창, 찾는 글자) → 마지막으로 찾은 줄. 같은 대상을 다시 찾을 때 그 자리만 먼저 읽는다.
+_LAST_HIT: dict[tuple[int, str], dict] = {}
+_HIT_PAD_X = 40
+
+
+def _find_near(path: str, text: str, last: dict) -> dict | None:
+    """지난번 자리만 잘라 읽는다. 같은 줄이 그대로 있을 때만 인정하고, 아니면 None(전체를 다시 읽는다)."""
+    x0, y0, x1, y1 = last["box"]
+    pad_y = y1 - y0
+    part = path.replace(".png", "_near.png")
+    with Image.open(path) as im:
+        left, top = max(0, x0 - _HIT_PAD_X), max(0, y0 - pad_y)
+        im.crop((left, top, min(im.width, x1 + _HIT_PAD_X), min(im.height, y1 + pad_y))).save(part, compress_level=1)
+    hit = ocr.find_text(ocr.read_text(part), text)
+    if not hit or hit["text"] != last["text"]:
+        return None
+    bx0, by0, bx1, by1 = hit["box"]
+    return {**hit, "box": [bx0 + left, by0 + top, bx1 + left, by1 + top]}
+
+
 def find_text_on_screen(win: dict, text: str) -> tuple[float, float] | None:
     f = capture(win)
-    # 빠른 인식은 25배쯤 빠르지만 한글을 읽지 못한다. 영문·숫자 대상만 먼저 빠르게 보고, 없으면 정확 인식으로 다시 읽는다.
-    hit = text.isascii() and ocr.find_text(ocr.read_text(f.path, fast=True), text)
-    hit = hit or ocr.find_text(ocr.read_text(f.path), text)
+    key = (win.get("window_id"), text)
+    last = _LAST_HIT.get(key)
+    hit = last and _find_near(f.path, text, last)
     if not hit:
+        # 빠른 인식은 25배쯤 빠르지만 한글을 읽지 못한다. 영문·숫자 대상만 먼저 빠르게 보고, 없으면 정확 인식으로 다시 읽는다.
+        hit = text.isascii() and ocr.find_text(ocr.read_text(f.path, fast=True), text)
+        hit = hit or ocr.find_text(ocr.read_text(f.path), text)
+    if not hit:
+        _LAST_HIT.pop(key, None)
         return None
+    _LAST_HIT[key] = {"text": hit.get("text"), "box": hit["box"]}
     x0, y0, x1, y1 = hit["box"]
     return window_to_screen(f.win, f.scale, (x0 + x1) / 2, (y0 + y1) / 2)
 

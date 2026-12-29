@@ -30,6 +30,8 @@ On 2026-12-29 the tap round trip on macOS went from 791 ms to 172 ms on a busy m
 
 In a second round, window capture went from 512 ms to 102 ms and finding an English word on screen from 850 ms to 162 ms (median of 5 alternating pairs).
 
+In a third round (2026-12-30, load average above 200, median of 5 alternating pairs): finding the same Korean target again went from 6,679 ms to 442 ms, capturing a window from 1,571 ms to 1,057 ms (20 pairs), and acting plus checking the result from 2 tool calls (2,866 ms) to 1 (1,563 ms).
+
 ## Why it is fast
 
 | Only changed screens | Fewer model calls |
@@ -60,35 +62,74 @@ Video originals (mp4) are in `docs/media/<language>/`; the Remotion source is in
 
 ## Install and run
 
+No Python or uv needed. The installer puts one self-contained folder in your user directory without sudo or admin rights and checks its SHA-256 first. Open a new terminal after installing.
+
 ### macOS
 
-macOS 15 or later (checked on Apple Silicon), Xcode command line tools and [uv](https://docs.astral.sh/uv/). Grant **Screen Recording** and **Accessibility** to your terminal (System Settings > Privacy & Security).
+Checked on Apple Silicon with macOS 15 or later. On first run, allow **Screen Recording** and **Accessibility** for your terminal (System Settings > Privacy & Security). Use Homebrew **or** curl.
 
 ```bash
-uv sync
-sh scripts/build.sh            # Swift
-uv run fast-device-use devices          # windows and devices you can operate
-uv run fast-device-use serve            # open the printed URL in a browser
+brew install bamin0422/tap/fast-device-use
+```
+
+```bash
+curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download/install.sh | sh
 ```
 
 ### Windows
 
-Windows 10 or 11 and [uv](https://docs.astral.sh/uv/). No permission prompt. A normal process cannot send input to a window running as administrator.
+Windows 10 or 11, x64. Run in PowerShell. A normal process cannot send input to a window running as administrator.
 
-```bash
-uv sync
-uv run fast-device-use devices          # windows and devices you can operate
-uv run fast-device-use serve            # open the printed URL in a browser
+```powershell
+irm https://github.com/bamin0422/fast-device-use/releases/latest/download/install.ps1 | iex
 ```
 
 ### Linux
 
-An **X11 session** with an EWMH window manager (GNOME, KDE, Xfce, Openbox …). Wayland sessions are not supported. Installing needs a C compiler and Linux headers (to build `evdev`). Without a compositor, a covered window is captured with whatever covers it.
+x64 with an **X11 session** and an EWMH window manager (GNOME, KDE, Xfce, Openbox …). Wayland sessions are not supported. Without a compositor, a covered window is captured with whatever covers it. Use curl **or** Homebrew.
 
 ```bash
+curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download/install.sh | sh
+```
+
+```bash
+brew install bamin0422/tap/fast-device-use
+```
+
+Then:
+
+```bash
+fast-device-use devices          # windows and devices you can operate
+fast-device-use serve            # open the printed URL in a browser
+```
+
+Uninstall:
+
+```bash
+brew uninstall fast-device-use                                     # Homebrew
+curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download/install.sh | sh -s -- --uninstall    # curl
+```
+
+```powershell
+$env:FAST_DEVICE_USE_UNINSTALL=1; irm https://github.com/bamin0422/fast-device-use/releases/latest/download/install.ps1 | iex
+```
+
+### For developers (run from source)
+
+You need [uv](https://docs.astral.sh/uv/) and the GitHub CLI. macOS also needs the Xcode command line tools; Linux needs a C compiler and Linux headers (for `evdev`).
+
+```bash
+gh repo clone bamin0422/fast-device-use
+cd fast-device-use
 uv sync
-uv run fast-device-use devices          # windows and devices you can operate
-uv run fast-device-use serve            # open the printed URL in a browser
+uv run fast-device-use devices
+uv run fast-device-use serve
+```
+
+macOS only: build the Swift helpers
+
+```bash
+sh scripts/build.sh
 ```
 
 ## Engine API
@@ -115,14 +156,18 @@ engine.scroll(dev.id, "down")
 ## Use it from an AI agent (MCP)
 
 ```bash
-claude mcp add fast-device-use -- uv run --quiet --directory /path/to/fast-device-use fast-device-use-mcp
+claude mcp add fast-device-use -- fast-device-use mcp
 ```
+
+The model-driven `agent_task` tool and voice input need the source install or extra tools; everything else works from the installed program.
 
 Tools: `status`, `list_targets`, `observe`, `act`, `stop`, `resume`, `run_scenario` and the voice tools. On Windows and Linux there is no accessibility tree or OCR yet, so the agent must click by coordinates, and `cmd` in key combinations means `ctrl`.
 
-## Safety
+## Security
 
-- The server listens on `127.0.0.1` only and checks a token and the `Host` header.
+- The HTTP server binds to `127.0.0.1` only. There is no option to listen on `0.0.0.0` or another address. The MCP server uses stdio and opens no port.
+- Every run of `serve` creates a new random token. Requests without it, or with a `Host` other than `127.0.0.1`/`localhost`, get 403. There is nothing to configure.
+- Do not publish the port through a tunnel, reverse proxy or port forwarding. Anyone who has the URL with its token can see your screen and type into it, and there is no TLS or rate limit. For remote use, go through SSH port forwarding that only you can reach (`ssh -L`), and keep the same port number on both ends.
 - It does not click if another window covers the target point.
 - `stop` halts all input. Holding Esc and saying "stop" work on macOS only.
 - The MCP agent does not type text that looks like a password or token, and asks for the recipient in messenger and mail windows. HTTP input has neither check, so do not give the token to an agent.

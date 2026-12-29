@@ -1,0 +1,202 @@
+"""플랫폼 드라이버 시험. 실제 입력·캡처는 하지 않는다(창 목록과 이벤트 전송을 가짜로 바꾼다)."""
+import importlib
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image
+
+WIN = {"window_id": 7, "pid": 3, "app_name": "Editor", "title": "doc",
+       "bounds": {"x": 0.0, "y": 0.0, "width": 400.0, "height": 300.0}}
+
+
+def fake_backend():
+    b = types.ModuleType("backend")
+    b.windows = mock.Mock(return_value=[dict(WIN)])
+    b.capture = mock.Mock(return_value=(Image.new("RGB", (800, 600)), "doc"))
+    b.active_window = mock.Mock(return_value=7)
+    b.activate = mock.Mock()
+    b.is_top = mock.Mock(return_value=True)
+    return b
+
+
+class PcDriver(unittest.TestCase):
+    def setUp(self):
+        self.backend = fake_backend()
+        name = "fast_device_use._win32" if sys.platform == "win32" else "fast_device_use._x11"
+        sys.modules.pop("fast_device_use.driver_pc", None)
+        self.pynput = types.ModuleType("pynput")
+        self.pynput.mouse, self.pynput.keyboard = mock.MagicMock(), mock.MagicMock()
+        patches = [mock.patch.dict(sys.modules, {name: self.backend, "pynput": self.pynput,
+                                                 "pynput.mouse": self.pynput.mouse,
+                                                 "pynput.keyboard": self.pynput.keyboard})]
+        import fast_device_use
+        patches.append(mock.patch.object(fast_device_use, name.rsplit(".", 1)[1], self.backend, create=True))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.d = importlib.import_module("fast_device_use.driver_pc")
+
+    def test_windows_capture_and_title(self):
+        self.assertEqual(self.d.list_windows(devices=False)[0]["z_index"], 0)
+        self.assertEqual(self.d.window_title(7), "doc")
+        self.assertTrue(self.d.available())
+        with tempfile.TemporaryDirectory() as tmp:
+            out = str(Path(tmp) / "a.png")
+            self.d.window_screenshot(3, 7, out, max_dim=400)
+            self.assertEqual(Image.open(out).size, (400, 300))
+            self.backend.capture.side_effect = OSError("closed")
+            with self.assertRaises(self.d.DriverError):
+                self.d.window_screenshot(3, 7, out)
+
+    def test_input(self):
+        self.d.click_screen_point(WIN, 5, 5)
+        self.d.type_text(WIN, "ab")
+        self.d.press_key(WIN, "l", ["cmd"])
+        self.d.scroll(WIN, "down")
+        self.pynput.mouse.Controller.return_value.click.assert_called_once()
+        self.pynput.mouse.Controller.return_value.scroll.assert_called_once_with(0, -3)
+        self.assertEqual(self.pynput.keyboard.Controller.return_value.type.call_count, 2)
+        with self.assertRaises(self.d.DriverError):
+            self.d.press_key(WIN, "f13")
+
+    def test_covered_or_unfocused_window_gets_no_input(self):
+        self.backend.is_top.return_value = False
+        with self.assertRaises(self.d.DriverError):
+            self.d.click_screen_point(WIN, 5, 5)
+        self.backend.active_window.return_value = 99
+        with mock.patch.object(self.d.time, "time", side_effect=[0, 2]), self.assertRaises(self.d.DriverError):
+            self.d.type_text(WIN, "a")
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS 전용")
+class MacDriver(unittest.TestCase):
+    def setUp(self):
+        from fast_device_use import driver_mac
+        self.d = driver_mac
+        self.post = self.patch("_post")
+        self.patch("activate", return_value=True)
+        self.patch("frontmost_pid", return_value=3)
+        self.pid_at = self.patch("pid_at", return_value=3)
+
+    def patch(self, name, **kw):
+        p = mock.patch.object(self.d, name, **kw)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def test_input_posts_events(self):
+        self.d.click_screen_point(WIN, 5, 5, glide_ms=0)
+        clicks = self.post.call_count
+        self.d.type_text(WIN, "한a")
+        self.d.press_key(WIN, "return")
+        self.d.scroll(WIN, "up")
+        self.assertEqual((clicks, self.post.call_count - clicks), (3, 7))
+
+    def test_covered_point_and_unknown_key_send_nothing(self):
+        self.pid_at.return_value = 99
+        with self.assertRaises(self.d.DriverError):
+            self.d.click_screen_point(WIN, 5, 5)
+        with self.assertRaises(self.d.DriverError):
+            self.d.press_key(WIN, "f13")
+        self.post.assert_not_called()
+
+    def test_screenshot_is_shrunk_and_falls_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = str(Path(tmp) / "a.png")
+            self.patch("_capture_window", return_value=Image.new("RGB", (800, 600)))
+            self.patch("window_title", return_value="doc")
+            self.assertEqual(self.d.window_screenshot(3, 7, out, max_dim=400), {"window_title": "doc"})
+            self.assertEqual(Image.open(out).size, (400, 300))
+            self.d._capture_window.return_value = None
+            with mock.patch("subprocess.run", return_value=mock.Mock(returncode=1, stderr="no")):
+                with self.assertRaises(self.d.DriverError):
+                    self.d.window_screenshot(3, 7, out)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS 전용")
+class MacWindowsAndAccessibility(unittest.TestCase):
+    INFO = [{"kCGWindowOwnerName": "Editor", "kCGWindowOwnerPID": 3, "kCGWindowNumber": 7, "kCGWindowName": "doc",
+             "kCGWindowLayer": 0, "kCGWindowBounds": {"X": 0, "Y": 0, "Width": 400, "Height": 300}}]
+
+    def setUp(self):
+        from fast_device_use import driver_mac
+        self.d = driver_mac
+        p = mock.patch.object(self.d.Quartz, "CGWindowListCopyWindowInfo", return_value=self.INFO)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_window_queries(self):
+        self.assertEqual(self.d.list_windows(devices=False)[0]["title"], "doc")
+        self.assertEqual(self.d.list_windows(app="nothing", devices=False), [])
+        self.assertEqual(self.d.window_title(7), "doc")
+        self.assertEqual(self.d.frontmost_pid(), 3)
+        self.assertEqual(self.d.pid_at(5, 5), 3)
+        self.assertIsNone(self.d.pid_at(900, 900))
+
+    def test_accessibility_tree_is_searched_breadth_first(self):
+        tree = {"app": {"AXWindows": [], "AXRole": "AXApplication", "AXChildren": ["menu", "button"]},
+                "menu": {"AXRole": "AXMenuBar"}, "button": {"AXRole": "AXButton", "AXTitle": "저장"}}
+        frame = {"x": 0, "y": 0, "w": 1, "h": 1}
+        with mock.patch.object(self.d.AS, "AXUIElementCreateApplication", return_value="app"), \
+                mock.patch.object(self.d.AS, "AXUIElementSetAttributeValue"), \
+                mock.patch.object(self.d, "_attr", side_effect=lambda el, n: tree[el].get(n)), \
+                mock.patch.object(self.d, "_frame", return_value=frame):
+            _, els, _ = self.d.window_elements(3, 7, query="저장")
+            text = self.d.window_state(3, 7)["tree_markdown"]
+        self.assertEqual([e["label"] for e in els], ["저장"])
+        self.assertIn('AXButton "저장"', text)
+
+    def test_ocr_reads_a_rendered_image(self):
+        from PIL import ImageDraw, ImageFont
+        from fast_device_use import ocr
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "t.png")
+            im = Image.new("RGB", (400, 120), "white")
+            ImageDraw.Draw(im).text((20, 30), "SAVE FILE", font=ImageFont.load_default(48), fill="black")
+            im.save(path)
+            hit = ocr.find_text(ocr.read_text(path), "save")
+        self.assertIsNotNone(hit)
+        self.assertLess(hit["box"][0], 60)
+
+
+class Launching(unittest.TestCase):
+    def test_browser_window_is_found_by_its_profile(self):
+        from fast_device_use import scenario
+        outputs = {"pgrep": "11\n", "ps": f"/x/Contents/MacOS/{scenario.BROWSER} --user-data-dir={scenario.PROFILE}"}
+        run = lambda cmd, **kw: mock.Mock(stdout=outputs.get(cmd[0], ""), returncode=0)
+        with mock.patch("subprocess.run", side_effect=run), mock.patch.object(scenario.driver, "list_windows",
+                                                                            return_value=[{**WIN, "layer": 0}]), \
+                mock.patch.object(scenario.time, "sleep"), mock.patch.object(scenario.os, "kill") as kill, \
+                mock.patch.object(scenario, "_browser_pids", side_effect=[[11], [], [11], [11]]):
+            self.assertEqual(scenario.launch_browser("about:blank"), {"pid": 11, "window_id": 7})
+        with mock.patch("subprocess.run", side_effect=run), mock.patch.object(scenario.os, "kill") as kill:
+            self.assertEqual(scenario._browser_pids(), [11])
+            scenario.quit_browser(11)
+        kill.assert_called_once()
+
+    def test_screen_text_expectations(self):
+        from fast_device_use import scenario
+        with mock.patch.object(scenario.actions, "current_title", return_value="doc"), \
+                mock.patch.object(scenario.actions, "text_visible", side_effect=[None, "ax"]):
+            fails = scenario.check_expect(WIN, {"text": "a", "text_absent": "b"})
+        self.assertEqual(len(fails), 2)
+
+
+class Overlay(unittest.TestCase):
+    def test_overlay_process_is_started_and_stopped(self):
+        from fast_device_use import safety
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(safety, "OVERLAY_PID", Path(tmp) / "o.pid"), \
+                mock.patch.object(safety.sys, "platform", "darwin"), \
+                mock.patch("subprocess.Popen", return_value=mock.Mock(pid=4242)) as popen, \
+                mock.patch.object(safety.os, "kill") as kill:
+            safety.overlay_start()
+            safety.overlay_stop()
+        popen.assert_called_once()
+        self.assertEqual(kill.call_args.args, (4242, 15))
+
+
+if __name__ == "__main__":
+    unittest.main()

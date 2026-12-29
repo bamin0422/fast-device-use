@@ -1,0 +1,85 @@
+# 단독 실행 파일을 만들고 설치 스크립트까지 확인한다. v* 태그면 GitHub Release 에 올린다.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["ci/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15-intel, ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb openbox
+      - name: Swift helpers
+        if: runner.os == 'macOS'
+        run: sh scripts/build.sh
+      - run: uv sync
+      - run: uv run --with pyinstaller python scripts/package.py
+      - name: Install with install.sh and check (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          FAST_DEVICE_USE_BASE_URL="file://$PWD/dist/release" sh install.sh
+          uv run python scripts/check_install.py "$HOME/.local/bin/fast-device-use"
+      - name: Install with install.sh and check (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          FAST_DEVICE_USE_BASE_URL="file://$PWD/dist/release" sh install.sh
+          xvfb-run -a sh -c 'openbox & sleep 2; uv run python scripts/check_install.py "$HOME/.local/bin/fast-device-use"'
+      - name: Install with install.ps1 and check (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:FAST_DEVICE_USE_BASE_URL = "$PWD\dist\release"
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          uv run python scripts/check_install.py "$env:LOCALAPPDATA\Programs\fast-device-use\fast-device-use.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:FAST_DEVICE_USE_UNINSTALL = "1"
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          if (Test-Path "$env:LOCALAPPDATA\Programs\fast-device-use") { throw "uninstall left files" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          path: dist/release/*
+          retention-days: 3
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets-dl
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # 태그에 올린 설치 스크립트는 같은 태그의 파일만 받는다.
+          for f in install.sh install.ps1; do
+            sed "s#releases/latest/download'#releases/download/$TAG'#; s#releases/latest/download}#releases/download/$TAG}#" "$f" > "assets-dl/$f"
+          done
+          (cd assets-dl && sha256sum install.sh install.ps1 > installers.sha256)
+          gh release create "$TAG" assets-dl/* --title "$TAG" --generate-notes

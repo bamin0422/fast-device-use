@@ -8,8 +8,11 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-STATE = Path(os.environ.get("FAST_DEVICE_USE_STATE", ROOT / ".state"))
+FROZEN = bool(getattr(sys, "frozen", False))  # 단독 실행 파일(PyInstaller)
+ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[2]
+# 단독 실행 파일은 설치 폴더에 쓰지 않는다. 상태·기록은 사용자 폴더에 둔다.
+WORK = Path.home() / ".fast-device-use" if FROZEN else ROOT
+STATE = Path(os.environ.get("FAST_DEVICE_USE_STATE", WORK / ".state"))
 STATE.mkdir(parents=True, exist_ok=True)
 STOP = STATE / "STOP"      # Esc 길게, 음성 "멈춰", stop 도구가 만든다. resume 으로만 지운다.
 PAUSE = STATE / "PAUSE"    # 음성 끼어들기 중 잠시 멈춤. 발화 처리 뒤 지워진다.
@@ -89,6 +92,11 @@ def redact(text: str) -> str:
 
 # ---- "AI 조작 중" 표시창 + Esc 길게 누르기 감시 ------------------------------
 
+def self_command(module: str) -> list[str]:
+    """이 프로그램의 하위 모듈을 새 프로세스로 띄우는 명령."""
+    return [sys.executable, module] if FROZEN else [sys.executable, "-m", f"fast_device_use.{module}"]
+
+
 def overlay_running() -> bool:
     if not OVERLAY_PID.exists():
         return False
@@ -102,7 +110,7 @@ def overlay_running() -> bool:
 def overlay_start() -> None:
     if sys.platform != "darwin" or overlay_running():  # 표시창과 Esc 감시는 macOS 만 있다
         return
-    proc = subprocess.Popen([sys.executable, "-m", "fast_device_use.overlay"],
+    proc = subprocess.Popen(self_command("overlay"),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             start_new_session=True, env={**os.environ, "FAST_DEVICE_USE_STATE": str(STATE)})
     OVERLAY_PID.write_text(str(proc.pid))

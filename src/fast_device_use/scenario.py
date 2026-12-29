@@ -28,9 +28,9 @@ from fast_device_use import actions, driver, safety
 from fast_device_use.recorder import ScreenRecorder
 
 ROOT = safety.ROOT
-RUNS = ROOT / "runs"
+RUNS = safety.WORK / "runs"
 BROWSER = os.environ.get("FAST_DEVICE_USE_BROWSER", "Google Chrome")
-PROFILE = ROOT / ".browser-profile"
+PROFILE = safety.WORK / ".browser-profile"
 
 
 def launch_browser(url: str, frame: list[int] | None = None, timeout: float = 15,

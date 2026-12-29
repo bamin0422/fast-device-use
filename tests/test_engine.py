@@ -41,6 +41,7 @@ class FindTextTests(unittest.TestCase):
     def _modes(self, needle, fast_items, accurate_items):
         frame = mock.Mock(path="x.png", win={"bounds": {"x": 0, "y": 0}}, scale=1.0)
         read = mock.Mock(side_effect=lambda path, fast=False: fast_items if fast else accurate_items)
+        actions._LAST_HIT.clear()
         with mock.patch.object(actions, "capture", return_value=frame), mock.patch.object(actions.ocr, "read_text", read):
             point = actions.find_text_on_screen({}, needle)
         return point, [c.kwargs.get("fast", False) for c in read.call_args_list]

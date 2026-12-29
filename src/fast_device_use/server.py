@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP, Image
@@ -13,8 +14,9 @@ from mcp.server.fastmcp import FastMCP, Image
 from fast_device_use import actions, driver, safety, scenario, voice
 from fast_device_use.observe import OBSERVER
 
+SETTLE_S = 0.15
 mcp = FastMCP("fast-device-use", instructions=(
-    "Mac 창, Android 기기, iPhone 미러링 창을 대신 조작합니다. 순서: list_targets → observe → act(여러 동작을 한 번에) → observe. "
+    "Mac 창, Android 기기, iPhone 미러링 창을 대신 조작합니다. 순서: list_targets → observe → act(여러 동작을 한 번에, observe=true 면 결과 화면까지 함께 받음). "
     "observe 는 바뀐 영역만 잘라서 보내고, 바뀐 것이 없으면 이미지를 보내지 않습니다. "
     "act 는 접근성 이름(element)이나 화면 글자(text)로 대상을 찾을 수 있으니, 확실하면 좌표 대신 그것을 쓰십시오. "
     "로그인·비밀번호 입력은 하지 않습니다. 메신저·메일 입력은 confirm_target(방 이름)이 필요합니다. "
@@ -32,6 +34,13 @@ def _target(app, pid, window_id, title_contains) -> dict:
     if title_contains:
         t["title_contains"] = title_contains
     return t
+
+
+def _observation(res: dict) -> list:
+    out: list = [json.dumps({k: v for k, v in res.items() if k not in ("image", "full_image")}, ensure_ascii=False)]
+    if res.get("image"):
+        out.append(Image(path=res["image"]))
+    return out
 
 
 @mcp.tool()
@@ -68,22 +77,29 @@ def observe(app: str | None = None, pid: int | None = None, window_id: int | Non
     바뀐 것이 없으면 이미지 없이 changed=false 만 준다. full=true 면 전체 창 이미지를 준다.
     좌표는 전체 창 이미지 픽셀이다(잘린 이미지라면 image_offset 을 더한다)."""
     win = actions.resolve_window(_target(app, pid, window_id, title_contains))
-    res = OBSERVER.observe(win, include_ax=include_ax, full=full)
-    out: list = [json.dumps({k: v for k, v in res.items() if k not in ("image", "full_image")}, ensure_ascii=False)]
-    if res.get("image"):
-        out.append(Image(path=res["image"]))
-    return out
+    return _observation(OBSERVER.observe(win, include_ax=include_ax, full=full))
 
 
 @mcp.tool()
 def act(steps: list[dict], app: str | None = None, pid: int | None = None, window_id: int | None = None,
-        title_contains: str | None = None) -> str:
+        title_contains: str | None = None, observe: bool = False):
     """동작 여러 개를 중간 관찰 없이 차례로 실행한다(첫 실패에서 멈춤). 실제 커서가 대상까지 움직인다.
     동작 형식: {"click": {"x":..,"y":..}} | {"click": {"element": "이름", "role": "AXButton"}} |
     {"click": {"text": "화면 글자"}} | {"type": {"text": "...", "expect_title": "...", "confirm_target": "방 이름"}} |
     {"key": "return"} | {"key": {"key": "l", "modifiers": ["cmd"]}} | {"scroll": {"direction": "down", "amount": 3}} |
-    {"wait": 0.5} | {"wait_for": {"text": "...", "timeout": 8}}"""
-    return json.dumps(actions.run_actions(_target(app, pid, window_id, title_contains), steps), ensure_ascii=False)
+    {"wait": 0.5} | {"wait_for": {"text": "...", "timeout": 8}}
+    observe=true 면 조작 뒤 바뀐 영역 이미지까지 함께 돌려준다(결과 확인용 observe 를 따로 부를 필요가 없다)."""
+    target = _target(app, pid, window_id, title_contains)
+    result = actions.run_actions(target, steps, prefetch=not observe)
+    out = json.dumps(result, ensure_ascii=False)
+    if not observe or not result["window"].get("window_id"):
+        return out
+    time.sleep(SETTLE_S)  # 조작이 화면에 그려질 시간
+    try:
+        win = actions.resolve_window({k: result["window"][k] for k in ("pid", "window_id")} if result["window"].get("pid") else target)
+        return [out, *_observation(OBSERVER.observe(win, include_ax=False, max_age_s=0))]
+    except (actions.ActionError, driver.DriverError) as e:  # 조작으로 창이 닫힌 경우: 조작 결과는 그대로 전한다
+        return [out, f"관찰 실패: {e}"]
 
 
 @mcp.tool()
@@ -91,7 +107,7 @@ def run_scenario(path: str, record: bool = True) -> str:
     """YAML 시나리오를 실행해 단계별 합격·불합격, 영상(mp4), 조작 기록, 보고서를 남긴다."""
     p = Path(path)
     if not p.is_absolute():
-        p = safety.ROOT / p
+        p = safety.WORK / p
     r = scenario.run(str(p), record=record)
     return json.dumps({k: r.get(k) for k in ("status", "passed", "failed", "avg_step_ms", "total_ms", "run_dir",
                                              "video", "reason", "stop_reason")} |

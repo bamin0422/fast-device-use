@@ -28,6 +28,8 @@
 
 第二轮改进后，窗口截图从 512ms 降到 102ms，在画面上查找英文单词从 850ms 降到 162ms（交替测量 5 组的中位数）。
 
+第三轮改进（2026-12-30，平均负载 200 以上，交替测量 5 组的中位数）中，再次查找同一个韩文目标从 6,679ms 降到 442ms，窗口截图从 1,571ms 降到 1,057ms（20 组），操作并确认结果的工具调用从 2 次（2,866ms）变为 1 次（1,563ms）。
+
 ![快了多少](docs/media/zh-CN/before-after.gif)
 
 ## 为什么快
@@ -60,35 +62,74 @@
 
 ## 安装与运行
 
+不需要 Python 或 uv。安装脚本只安装到当前用户目录，不需要 sudo 或管理员权限，并且先校验 SHA-256。安装后请打开新的终端。
+
 ### macOS
 
-需要 macOS 15 或更高版本（在 Apple Silicon 上确认）、Xcode 命令行工具和 [uv](https://docs.astral.sh/uv/)。请为终端开启**屏幕录制**和**辅助功能**权限（系统设置 > 隐私与安全性）。
+已在 Apple Silicon 的 macOS 15 及以上版本验证。首次运行时，请为终端开启**屏幕录制**和**辅助功能**权限（系统设置 > 隐私与安全性）。Homebrew 和 curl 任选其一。
 
 ```bash
-uv sync
-sh scripts/build.sh            # Swift
-uv run fast-device-use devices          # 可操作的窗口和设备列表
-uv run fast-device-use serve            # 在浏览器中打开输出的地址
+brew install bamin0422/tap/fast-device-use
+```
+
+```bash
+curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download/install.sh | sh
 ```
 
 ### Windows
 
-需要 Windows 10 或 11 以及 [uv](https://docs.astral.sh/uv/)。无需授权。普通权限的进程无法向以管理员身份运行的窗口输入。
+Windows 10 或 11（x64），在 PowerShell 中运行。普通权限无法向管理员权限的窗口输入。
 
-```bash
-uv sync
-uv run fast-device-use devices          # 可操作的窗口和设备列表
-uv run fast-device-use serve            # 在浏览器中打开输出的地址
+```powershell
+irm https://github.com/bamin0422/fast-device-use/releases/latest/download/install.ps1 | iex
 ```
 
 ### Linux
 
-需要使用支持 EWMH 的窗口管理器（GNOME、KDE、Xfce、Openbox 等）的 **X11 会话**。不支持 Wayland 会话。安装时需要 C 编译器和 Linux 头文件（用于编译 `evdev`）。如果未启用合成器，截取被遮挡的窗口时会拍到上层窗口。
+需要 x64，以及使用支持 EWMH 的窗口管理器（GNOME、KDE、Xfce、Openbox 等）的 **X11 会话**。不支持 Wayland。如果关闭了合成器，被遮挡的窗口截图会包含上层窗口。curl 和 Homebrew 任选其一。
 
 ```bash
+curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download/install.sh | sh
+```
+
+```bash
+brew install bamin0422/tap/fast-device-use
+```
+
+安装后：
+
+```bash
+fast-device-use devices          # 可操作的窗口和设备列表
+fast-device-use serve            # 在浏览器中打开输出的地址
+```
+
+卸载:
+
+```bash
+brew uninstall fast-device-use                                     # Homebrew
+curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download/install.sh | sh -s -- --uninstall    # curl
+```
+
+```powershell
+$env:FAST_DEVICE_USE_UNINSTALL=1; irm https://github.com/bamin0422/fast-device-use/releases/latest/download/install.ps1 | iex
+```
+
+### 开发者（从源码运行）
+
+需要 [uv](https://docs.astral.sh/uv/) 和 GitHub CLI。macOS 还需要 Xcode 命令行工具，Linux 还需要 C 编译器和 Linux 头文件（用于构建 `evdev`）。
+
+```bash
+gh repo clone bamin0422/fast-device-use
+cd fast-device-use
 uv sync
-uv run fast-device-use devices          # 可操作的窗口和设备列表
-uv run fast-device-use serve            # 在浏览器中打开输出的地址
+uv run fast-device-use devices
+uv run fast-device-use serve
+```
+
+仅 macOS：构建 Swift 辅助程序
+
+```bash
+sh scripts/build.sh
 ```
 
 ## 引擎 API
@@ -115,16 +156,20 @@ engine.scroll(dev.id, "down")
 ## 接入 AI 代理（MCP）
 
 ```bash
-claude mcp add fast-device-use -- uv run --quiet --directory /path/to/fast-device-use fast-device-use-mcp
+claude mcp add fast-device-use -- fast-device-use mcp
 ```
+
+由模型直接判断的 `agent_task` 和语音输入需要源码安装或额外工具，其余功能安装版即可使用。
 
 工具包括 `status`、`list_targets`、`observe`、`act`、`stop`、`resume`、`run_scenario` 和语音工具。Windows 和 Linux 暂时没有无障碍树和 OCR，代理需要按坐标点击；组合键中的 `cmd` 会变为 `ctrl`。
 
-## 安全措施
+## 安全
 
-- 服务器只监听 `127.0.0.1`，并检查令牌和 `Host` 请求头。
-- 如果点击位置被其他窗口遮挡，则不点击。
-- `stop` 会停止所有输入。长按 Esc 和语音“停止”仅在 macOS 上可用。
+- HTTP 服务器只绑定 `127.0.0.1`，没有监听 `0.0.0.0` 或其他地址的选项。MCP 服务器使用 stdio，不开放端口。
+- 每次运行 `serve` 都会生成新的随机令牌。没有令牌，或 `Host` 不是 `127.0.0.1`/`localhost` 的请求会返回 403。无需任何配置。
+- 不要通过隧道、反向代理或端口转发把端口暴露到外部。拿到带令牌地址的人可以查看并操作你的屏幕，并且没有 TLS 和请求限速。需要远程使用时，请用只有你能访问的 SSH 端口转发（`ssh -L`），两端端口号保持一致。
+- 如果目标位置被其他窗口遮挡，就不会点击。
+- `stop` 会停止所有输入。长按 Esc 和语音“停止”仅支持 macOS。
 - MCP 代理不会输入看起来像密码或令牌的文字，在聊天和邮件窗口中要求确认收件人。HTTP 输入没有这两项检查，请不要把令牌交给代理。
 
 ## 测试

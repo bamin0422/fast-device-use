@@ -28,6 +28,8 @@
 
 2 回目の改善では、ウィンドウのキャプチャが 512ms から 102ms に、画面上の英単語を探す時間が 850ms から 162ms に短縮しました（交互に 5 組測った中央値）。
 
+3 回目の改善（2026-12-30、負荷平均 200 以上、交互に 5 組の中央値）では、同じ韓国語の対象を再び探す時間が 6,679ms から 442ms に、ウィンドウのキャプチャが 1,571ms から 1,057ms に（20 組）、操作と結果確認のツール呼び出しが 2 回（2,866ms）から 1 回（1,563ms）になりました。
+
 ![どれくらい速いか](docs/media/ja/before-after.gif)
 
 ## 速い理由
@@ -60,35 +62,74 @@
 
 ## インストールと実行
 
+Python も uv も不要です。インストーラーは sudo や管理者権限を使わずユーザーフォルダーだけに入れ、先に SHA-256 を確認します。インストール後は新しいターミナルを開いてください。
+
 ### macOS
 
-macOS 15 以降（Apple Silicon で確認）、Xcode コマンドラインツール、[uv](https://docs.astral.sh/uv/) が必要です。ターミナルに**画面収録**と**アクセシビリティ**の権限を与えてください（システム設定 > プライバシーとセキュリティ）。
+Apple Silicon の macOS 15 以降で確認しています。初回実行時に、ターミナルへ**画面収録**と**アクセシビリティ**の権限を許可してください（システム設定 > プライバシーとセキュリティ）。Homebrew か curl のどちらかを使います。
 
 ```bash
-uv sync
-sh scripts/build.sh            # Swift
-uv run fast-device-use devices          # 操作できるウィンドウと端末の一覧
-uv run fast-device-use serve            # 表示された URL をブラウザで開く
+brew install bamin0422/tap/fast-device-use
+```
+
+```bash
+curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download/install.sh | sh
 ```
 
 ### Windows
 
-Windows 10 または 11 と [uv](https://docs.astral.sh/uv/) が必要です。権限の設定はありません。通常権限のプロセスからは、管理者権限で動くウィンドウに入力できません。
+Windows 10 または 11（x64）。PowerShell で実行します。通常権限では管理者権限のウィンドウに入力できません。
 
-```bash
-uv sync
-uv run fast-device-use devices          # 操作できるウィンドウと端末の一覧
-uv run fast-device-use serve            # 表示された URL をブラウザで開く
+```powershell
+irm https://github.com/bamin0422/fast-device-use/releases/latest/download/install.ps1 | iex
 ```
 
 ### Linux
 
-EWMH 対応のウィンドウマネージャー（GNOME、KDE、Xfce、Openbox など）を使う **X11 セッション**が必要です。Wayland セッションには対応していません。インストールには C コンパイラーと Linux ヘッダーが必要です（`evdev` のビルド）。コンポジットが無効だと、隠れたウィンドウの取得時に上のウィンドウが写ります。
+x64 で、EWMH 対応のウィンドウマネージャー（GNOME、KDE、Xfce、Openbox など）を使う **X11 セッション**が必要です。Wayland には対応していません。コンポジットが無効な場合、隠れたウィンドウのキャプチャには上のウィンドウも写ります。curl か Homebrew のどちらかを使います。
 
 ```bash
+curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download/install.sh | sh
+```
+
+```bash
+brew install bamin0422/tap/fast-device-use
+```
+
+インストール後:
+
+```bash
+fast-device-use devices          # 操作できるウィンドウと端末の一覧
+fast-device-use serve            # 表示された URL をブラウザで開く
+```
+
+アンインストール:
+
+```bash
+brew uninstall fast-device-use                                     # Homebrew
+curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download/install.sh | sh -s -- --uninstall    # curl
+```
+
+```powershell
+$env:FAST_DEVICE_USE_UNINSTALL=1; irm https://github.com/bamin0422/fast-device-use/releases/latest/download/install.ps1 | iex
+```
+
+### 開発者向け（ソースから実行）
+
+[uv](https://docs.astral.sh/uv/) と GitHub CLI が必要です。macOS は Xcode コマンドラインツール、Linux は C コンパイラーと Linux ヘッダー（`evdev` のビルド用）も必要です。
+
+```bash
+gh repo clone bamin0422/fast-device-use
+cd fast-device-use
 uv sync
-uv run fast-device-use devices          # 操作できるウィンドウと端末の一覧
-uv run fast-device-use serve            # 表示された URL をブラウザで開く
+uv run fast-device-use devices
+uv run fast-device-use serve
+```
+
+macOS のみ: Swift ヘルパーをビルド
+
+```bash
+sh scripts/build.sh
 ```
 
 ## エンジン API
@@ -115,16 +156,20 @@ engine.scroll(dev.id, "down")
 ## AI エージェントから使う（MCP）
 
 ```bash
-claude mcp add fast-device-use -- uv run --quiet --directory /path/to/fast-device-use fast-device-use-mcp
+claude mcp add fast-device-use -- fast-device-use mcp
 ```
+
+モデルが直接判断する `agent_task` と音声入力には、ソースからのインストールや追加ツールが必要です。それ以外はインストール版で使えます。
 
 ツールは `status`、`list_targets`、`observe`、`act`、`stop`、`resume`、`run_scenario` と音声ツールです。Windows と Linux にはまだアクセシビリティツリーと OCR がないため、座標でクリックする必要があります。キー操作の `cmd` は `ctrl` になります。
 
-## 安全対策
+## セキュリティ
 
-- サーバーは `127.0.0.1` のみで待ち受け、トークンと `Host` ヘッダーを確認します。
-- クリック位置が別のウィンドウに隠れている場合はクリックしません。
-- `stop` ですべての入力が止まります。Esc 長押しと音声の「停止」は macOS のみです。
+- HTTP サーバーは `127.0.0.1` だけで待ち受けます。`0.0.0.0` などで公開するオプションはありません。MCP サーバーは stdio を使い、ポートを開きません。
+- `serve` を実行するたびに新しいトークンを作ります。トークンがない、または `Host` が `127.0.0.1`/`localhost` 以外のリクエストは 403 になります。設定は不要です。
+- トンネル、リバースプロキシ、ポート転送でポートを外部に公開しないでください。トークン付き URL を持つ人は画面を見て入力でき、TLS もレート制限もありません。遠隔で使う場合は自分だけが使える SSH ポート転送（`ssh -L`）を使い、両側のポート番号を同じにしてください。
+- 押す位置を別のウィンドウが隠している場合はクリックしません。
+- `stop` はすべての入力を止めます。Esc の長押しと音声の「停止」は macOS のみです。
 - MCP のエージェントはパスワードやトークンらしい文字列を入力せず、メッセンジャーやメールのウィンドウでは宛先の確認を求めます。HTTP 入力にはこの 2 つの確認がないため、エージェントにトークンを渡さないでください。
 
 ## テスト

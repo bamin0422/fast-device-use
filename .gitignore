@@ -29,3 +29,6 @@ docs/original/
 *.pkg
 *.apk
 *.ipa
+.coverage
+coverage.xml
+htmlcov/

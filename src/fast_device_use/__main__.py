@@ -1,0 +1,29 @@
+"""단독 실행 파일과 `python -m fast_device_use` 의 진입점.
+
+  fast-device-use [serve|devices] [--port N]   HTTP 서버 · 기기 목록
+  fast-device-use mcp                          MCP 서버(stdio)
+  fast-device-use run <scenario.yaml>          시나리오 실행 · status · stop · resume
+  fast-device-use voice <listen|status|say>    음성(macOS)
+"""
+from __future__ import annotations
+
+import importlib
+import sys
+
+from fast_device_use import __version__
+
+SUBCOMMANDS = {"mcp": "server", "run": "cli", "voice": "voice", "overlay": "overlay"}
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = sys.argv[1:] if argv is None else argv
+    if args[:1] == ["--version"]:
+        print(__version__)
+        return
+    name = SUBCOMMANDS.get(args[0]) if args else None
+    sys.argv = [f"fast-device-use {args[0]}" if name else "fast-device-use", *(args[1:] if name else args)]
+    importlib.import_module(f"fast_device_use.{name or 'web'}").main()
+
+
+if __name__ == "__main__":
+    main()

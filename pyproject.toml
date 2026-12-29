@@ -31,3 +31,11 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fast_device_use"]
+
+[dependency-groups]
+dev = [
+    "coverage>=7.18.1",
+]
+
+[tool.coverage.run]
+source = ["fast_device_use"]

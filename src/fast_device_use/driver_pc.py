@@ -58,6 +58,10 @@ def list_windows(app: str | None = None, pid: int | None = None, on_screen_only:
     return out
 
 
+def window_title(window_id: int) -> str:
+    return next((w["title"] for w in backend.windows() if w["window_id"] == window_id), "")
+
+
 def serial_of(window_id: int) -> str:
     dev = next((w for w in android.list_devices() if w["window_id"] == window_id), None)
     if not dev:

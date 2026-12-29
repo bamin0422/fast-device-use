@@ -2,7 +2,7 @@
 
 [English](../README.md) | [한국어](../README.ko.md) | [日本語](../README.ja.md) | [简体中文](../README.zh-CN.md)
 
-*English summary: skipping the `adb devices` call on the input path cut a tap round trip on macOS from about 791 ms to 172 ms (median of three alternating A/B rounds). A second round then moved window capture in process (512 ms to 102 ms) and added a fast OCR pass for ASCII targets (850 ms to 162 ms).*
+*English summary: skipping the `adb devices` call on the input path cut a tap round trip on macOS from about 791 ms to 172 ms (median of three alternating A/B rounds). A second round then moved window capture in process (512 ms to 102 ms) and added a fast OCR pass for ASCII targets (850 ms to 162 ms). A third round reads only the last position when the same target is searched again (6.7 s to 0.44 s under heavy load) and lets `act` return the result screen.*
 
 측정일은 2026-12-29, 장비는 Apple M1입니다. 모델 응답 시간은 모두 뺐습니다. 재현은 `uv run python scripts/latency_bench.py`(실제 포인터가 움직입니다)입니다.
 
@@ -62,6 +62,21 @@
 | 이미지 토큰 (시험 창 1장) | 1,333 | 1,333 |
 
 모델 호출 수는 조작 흐름을 바꾸지 않아 그대로입니다. 스트림 수신과 자동완성 반응 시험(`e2e/reactive_run.py`)은 바뀐 코드를 거치지 않아 다시 재지 않았습니다.
+
+### 3차 개선: 반복 탐색, 창 조회, 결과 확인
+
+측정일은 2026-12-30입니다. `uv run python scripts/ab_bench3.py`로 전후를 번갈아 5쌍 쟀고 값은 중앙값입니다. 1분 부하 평균이 260\~376으로 매우 높았으므로 절대값은 한가할 때보다 훨씬 큽니다. 포인터와 키보드는 쓰지 않았습니다.
+
+| 항목 (macOS) | 전 | 후 | 내용 |
+|---|---|---|---|
+| 같은 한글 대상 다시 찾기 | 6,679ms | 442ms | 지난번에 찾은 자리만 잘라 먼저 읽습니다. 그 자리의 글자가 달라졌으면 전체를 다시 읽습니다. 합성한 글자 화면(1280×850)으로 쟀습니다. |
+| 창 제목 읽기 | 672ms | 3ms | 전체 창 목록 대신 그 창만 묻습니다. |
+| 창 캡처 | 1,571ms | 1,057ms | 위 제목 조회가 캡처에 들어 있습니다. 따로 20쌍을 번갈아 쟀고 17쌍에서 빨랐습니다(부하 213\~249). |
+| 조작 후 결과 확인 | 도구 호출 2번, 2,866ms | 1번, 1,563ms | `act(observe=true)`가 바뀐 영역을 함께 돌려줍니다. 모델 호출이 한 번 줄어듭니다. |
+| 한글 대상 처음 찾기 (코드 변경 없음) | 7,112ms | 12,569ms | 같은 코드의 측정입니다. 차이는 부하에 따른 잡음입니다. |
+| 탭 왕복, 이미지 토큰 | 변경 없음 | 변경 없음 | 이번에는 해당 코드를 바꾸지 않았습니다. |
+
+채택하지 않은 것도 있습니다. 스트림의 최소 프레임 간격을 1/30초에서 1/60초로 줄여 번갈아 4쌍 쟀으나 감지 지연의 차이가 잡음 안이어서 되돌렸습니다. OCR의 언어 교정을 끄면 빨라지지 않았고 글자를 조금 더 놓쳐 쓰지 않았습니다.
 
 ## 3. 개선안 표
 
