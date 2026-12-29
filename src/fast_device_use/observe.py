@@ -38,9 +38,12 @@ def _alive(pid: int) -> bool:
         import ctypes
         kernel = ctypes.windll.kernel32
         handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if handle:
-            kernel.CloseHandle(handle)
-        return bool(handle)
+        if not handle:
+            return False
+        code = ctypes.c_ulong()  # 끝난 프로세스도 핸들이 남아 있으면 열린다
+        ok = kernel.GetExitCodeProcess(handle, ctypes.byref(code))
+        kernel.CloseHandle(handle)
+        return not ok or code.value == 259  # STILL_ACTIVE
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
