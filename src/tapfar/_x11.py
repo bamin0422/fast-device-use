@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import threading
+import time
 
 from PIL import Image
 from Xlib import X, display, error, protocol
+from Xlib.ext import xtest
 
 _LOCK = threading.RLock()  # Display 하나를 여러 요청 스레드가 함께 쓴다
 _DISPLAY = None
@@ -73,6 +75,41 @@ def activate(window_id: int) -> None:
                                              data=(32, [2, X.CurrentTime, 0, 0, 0]))
         root.send_event(event, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
         d.sync()
+
+
+def keysym(ch: str) -> int:
+    special = {"\n": 0xFF0D, "\t": 0xFF09}
+    if ch in special:
+        return special[ch]
+    code = ord(ch)
+    return code if 0x20 <= code <= 0x7E or 0xA0 <= code <= 0xFF else 0x01000000 | code  # X11 keysym 규칙
+
+
+def type_text(text: str) -> None:
+    """비어 있는 keycode 하나에 글자를 차례로 얹어 XTest 로 누른다. 자판 배열과 무관하게 한글도 들어간다.
+
+    pynput 은 배열에 없는 글자를 XSendEvent 로 보내는데 Tk 같은 앱이 받지 않는다.
+    """
+    with _LOCK:
+        d = _d()
+        first = d.display.info.min_keycode
+        mapping = d.get_keyboard_mapping(first, d.display.info.max_keycode - first + 1)
+        spare = next((first + i for i, syms in reversed(list(enumerate(mapping))) if not any(syms)), None)
+        if spare is None:
+            raise OSError("비어 있는 keycode 가 없습니다")
+        width = len(mapping[0])
+        try:
+            for ch in text:
+                d.change_keyboard_mapping(spare, [(keysym(ch),) * width])
+                d.sync()
+                time.sleep(0.012)  # 받는 앱이 배열 변경을 읽을 시간
+                xtest.fake_input(d, X.KeyPress, spare)
+                xtest.fake_input(d, X.KeyRelease, spare)
+                d.sync()
+                time.sleep(0.012)
+        finally:
+            d.change_keyboard_mapping(spare, [(0,) * width])
+            d.sync()
 
 
 def is_top(window_id: int, x: float, y: float) -> bool:

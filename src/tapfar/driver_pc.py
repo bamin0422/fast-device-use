@@ -157,6 +157,8 @@ def type_text(win: dict, text: str) -> None:
     if win.get("serial"):
         return android.type_text(win["serial"], text)
     _require_front(win)
+    if hasattr(backend, "type_text"):
+        return backend.type_text(text)
     keyboard = _keyboard()
     for ch in text:
         keyboard.type(ch)
