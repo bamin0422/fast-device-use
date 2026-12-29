@@ -10,7 +10,7 @@ TEXT = "Hello, 안녕 123!"
 
 
 def main() -> None:
-    app = subprocess.Popen(["zenity", "--entry", "--title=tapfar gtk", "--text=input"],
+    app = subprocess.Popen(["zenity", "--entry", "--title=tapfar gtk", "--text=input", "--width=400", "--height=300"],
                            stdout=subprocess.PIPE, text=True, encoding="utf-8")
     try:
         device = find_window("tapfar gtk")
