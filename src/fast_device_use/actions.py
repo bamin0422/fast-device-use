@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import io
 import json
 import time
 
@@ -102,15 +103,15 @@ _LAST_HIT: dict[tuple[int, str], dict] = {}
 _HIT_PAD_X = 40
 
 
-def _find_near(path: str, text: str, last: dict) -> dict | None:
+def _find_near(png: bytes, text: str, last: dict) -> dict | None:
     """지난번 자리만 잘라 읽는다. 같은 줄이 그대로 있을 때만 인정하고, 아니면 None(전체를 다시 읽는다)."""
     x0, y0, x1, y1 = last["box"]
     pad_y = y1 - y0
-    part = path.replace(".png", "_near.png")
-    with Image.open(path) as im:
+    part = io.BytesIO()
+    with Image.open(io.BytesIO(png)) as im:
         left, top = max(0, x0 - _HIT_PAD_X), max(0, y0 - pad_y)
-        im.crop((left, top, min(im.width, x1 + _HIT_PAD_X), min(im.height, y1 + pad_y))).save(part, compress_level=1)
-    hit = ocr.find_text(ocr.read_text(part), text)
+        im.crop((left, top, min(im.width, x1 + _HIT_PAD_X), min(im.height, y1 + pad_y))).save(part, "PNG", compress_level=1)
+    hit = ocr.find_text(ocr.read_text(part.getvalue()), text)
     if not hit or hit["text"] != last["text"]:
         return None
     bx0, by0, bx1, by1 = hit["box"]
@@ -121,11 +122,11 @@ def find_text_on_screen(win: dict, text: str) -> tuple[float, float] | None:
     f = capture(win)
     key = (win.get("window_id"), text)
     last = _LAST_HIT.get(key)
-    hit = last and _find_near(f.path, text, last)
+    hit = last and _find_near(f.png, text, last)
     if not hit:
         # 빠른 인식은 25배쯤 빠르지만 한글을 읽지 못한다. 영문·숫자 대상만 먼저 빠르게 보고, 없으면 정확 인식으로 다시 읽는다.
-        hit = text.isascii() and ocr.find_text(ocr.read_text(f.path, fast=True), text)
-        hit = hit or ocr.find_text(ocr.read_text(f.path), text)
+        hit = text.isascii() and ocr.find_text(ocr.read_text(f.png, fast=True), text)
+        hit = hit or ocr.find_text(ocr.read_text(f.png), text)
     if not hit:
         _LAST_HIT.pop(key, None)
         return None

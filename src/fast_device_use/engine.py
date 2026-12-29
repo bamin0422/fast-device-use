@@ -14,11 +14,9 @@ import io
 import json
 import subprocess
 import sys
-import tempfile
 import threading
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
-from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -101,18 +99,17 @@ def _stream_frames(window_id: int, max_width: int, stop: threading.Event | None 
 def _poll_frames(w: dict, max_width: int, interval: float, stop: threading.Event | None = None) -> Iterator[bytes]:
     stop = stop or threading.Event()
     prev = None
-    with tempfile.TemporaryDirectory() as tmp:
-        shot = str(Path(tmp) / "f.png")
-        while not stop.is_set():
-            driver.window_screenshot(w["pid"], w["window_id"], shot, max_dim=max_width)
-            img = Image.open(shot).convert("RGB")
-            gray = np.asarray(img.convert("L").reduce(4), dtype=np.int16)
-            if changed(prev, gray):
-                prev = gray
-                buf = io.BytesIO()
-                img.save(buf, "JPEG", quality=60)
-                yield buf.getvalue()
-            stop.wait(interval)
+    while not stop.is_set():
+        shot = io.BytesIO()
+        driver.window_screenshot(w["pid"], w["window_id"], shot, max_dim=max_width)
+        img = Image.open(shot).convert("RGB")
+        gray = np.asarray(img.convert("L").reduce(4), dtype=np.int16)
+        if changed(prev, gray):
+            prev = gray
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=60)
+            yield buf.getvalue()
+        stop.wait(interval)
 
 
 def frames(device_id: str, *, max_width: int = 1280, interval: float = 0.1,

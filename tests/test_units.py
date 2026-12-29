@@ -25,7 +25,7 @@ PHONE = {**WIN, "window_id": -1, "pid": 0, "serial": "emu-1", "app_name": "Andro
 
 
 def shot(pid, window_id, out, max_dim=None):
-    Image.new("RGB", (400, 300), "white").save(out)
+    Image.new("RGB", (400, 300), "white").save(out, "PNG")
     return {"window_title": "doc"}
 
 
@@ -132,16 +132,16 @@ class RememberedPosition(Patched):
     def test_second_search_reads_only_the_old_place(self):
         hit = {"text": "확인", "box": [100, 100, 140, 120]}
         near = {"text": "확인", "box": [40, 20, 80, 40]}
-        read = self.patch(ocr, "read_text", side_effect=lambda p, fast=False: [near] if "_near" in p else [hit])
+        read = self.patch(ocr, "read_text", side_effect=lambda p, fast=False: [near] if Image.open(io.BytesIO(p)).width < 400 else [hit])
         first = actions.find_text_on_screen(WIN, "확인")
         second = actions.find_text_on_screen(WIN, "확인")
         self.assertEqual(first, second)
-        self.assertIn("_near", read.call_args.args[0])
+        self.assertLess(Image.open(io.BytesIO(read.call_args.args[0])).width, 400)
         self.assertEqual(read.call_count, 2)
 
     def test_changed_place_reads_the_whole_window_again(self):
         hit = {"text": "확인", "box": [100, 100, 140, 120]}
-        read = self.patch(ocr, "read_text", side_effect=lambda p, fast=False: [] if "_near" in p else [hit])
+        read = self.patch(ocr, "read_text", side_effect=lambda p, fast=False: [] if Image.open(io.BytesIO(p)).width < 400 else [hit])
         actions.find_text_on_screen(WIN, "확인")
         self.assertIsNotNone(actions.find_text_on_screen(WIN, "확인"))
         self.assertEqual(read.call_count, 3)
@@ -161,13 +161,13 @@ class ObserveAndServer(Patched):
         def changed(pid, window_id, out, max_dim=None):
             im = Image.new("RGB", (400, 300), "white")
             im.paste((0, 0, 0), (100, 100, 200, 200))
-            im.save(out)
+            im.save(out, "PNG")
             return {"window_title": "doc"}
 
         driver.window_screenshot.side_effect = changed
         res = observe.OBSERVER.observe(WIN, include_ax=False, max_age_s=-1)
         self.assertEqual(res["image_offset"], [76, 76])
-        self.assertLess(Image.open(res["image"]).width, 400)
+        self.assertLess(Image.open(io.BytesIO(res["image"])).width, 400)
 
     def test_tools(self):
         self.assertIn("Editor", server.list_targets())
@@ -295,7 +295,7 @@ class Entry(unittest.TestCase):
     def test_version_and_subcommands(self):
         with mock.patch("builtins.print") as out:
             entry.main(["--version"])
-        out.assert_called_once_with("0.1.1")
+        out.assert_called_once_with("0.1.2")
         with mock.patch.object(sys, "argv", ["x"]), mock.patch.object(web, "main") as serve:
             entry.main(["devices"])
             self.assertEqual(sys.argv[1:], ["devices"])

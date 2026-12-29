@@ -8,9 +8,10 @@
 """
 from __future__ import annotations
 
-import atexit
+import io
 import os
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -27,42 +28,45 @@ CHANGE_MIN = float(os.environ.get("FAST_DEVICE_USE_CHANGE_MIN", "0.004"))  # 0.4
 PIX_DELTA = 18
 PAD = 24
 BASE = Path(tempfile.gettempdir()) / "fast-device-use-frames"
-TMP = BASE / str(os.getpid())  # 프로세스마다 따로: 다른 프로세스의 프레임을 지우지 않는다
-KEEP = 20          # 화면 캡처는 민감할 수 있으므로 최근 것만 남긴다
-STALE_S = 3600     # 강제 종료된 프로세스가 남긴 것
+# 프레임은 메모리에만 둔다(강제 종료돼도 화면 캡처가 디스크에 남지 않는다).
+# BASE 는 0.1.1 이하가 남긴 파일을 치우기 위해서만 본다.
+STALE_S = 3600
 
 
-def prune(keep: int = KEEP) -> None:
-    files = []
-    for p in TMP.glob("*.png"):
-        try:
-            files.append((p.stat().st_mtime_ns, p.name, p))
-        except OSError:
-            pass
-    for *_, p in sorted(files)[:-keep or None]:
-        p.unlink(missing_ok=True)
+def _alive(pid: int) -> bool:
+    if sys.platform == "win32":  # Windows 의 os.kill(pid, 0) 은 상대 프로세스를 건드린다
+        import ctypes
+        kernel = ctypes.windll.kernel32
+        handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if handle:
+            kernel.CloseHandle(handle)
+        return bool(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (OSError, OverflowError):  # 권한 없음 등: 살아 있다고 본다
+        return True
+    return True
 
 
 def sweep_stale() -> None:
+    """죽은 프로세스의 폴더와 오래된 것을 지운다."""
     for p in BASE.glob("*"):
         try:
-            if p != TMP and time.time() - p.stat().st_mtime > STALE_S:
+            dead = p.name.isdigit() and not _alive(int(p.name))
+            if dead or time.time() - p.stat().st_mtime > STALE_S:
                 shutil.rmtree(p) if p.is_dir() else p.unlink()
         except OSError:
             pass
 
 
-def cleanup() -> None:
-    shutil.rmtree(TMP, ignore_errors=True)
-
-
 sweep_stale()
-atexit.register(cleanup)
 
 
 @dataclass
 class Frame:
-    path: str
+    png: bytes
     win: dict
     scale: float              # 이미지 픽셀 / 화면 포인트
     gray: np.ndarray          # 1/4 축소 흑백
@@ -77,14 +81,13 @@ def window_to_screen(win: dict, scale: float, x: float, y: float) -> tuple[float
 
 def capture(win: dict, max_dim: int = MAX_DIM) -> Frame:
     t0 = time.perf_counter()
-    TMP.mkdir(parents=True, exist_ok=True)
-    prune(KEEP - 1)
-    out = str(TMP / f"w{win['window_id']}_{int(time.time() * 1000)}.png")
+    out = io.BytesIO()
     meta = driver.window_screenshot(win["pid"], win["window_id"], out, max_dim=max_dim)
-    img = Image.open(out).convert("L")
+    png = out.getvalue()
+    img = Image.open(io.BytesIO(png)).convert("L")
     scale = img.width / win["bounds"]["width"]
     small = np.asarray(img.reduce(4), dtype=np.int16)
-    return Frame(path=out, win={**win, "title": meta.get("window_title") or win.get("title")},
+    return Frame(png=png, win={**win, "title": meta.get("window_title") or win.get("title")},
                  scale=scale, gray=small, capture_ms=(time.perf_counter() - t0) * 1000)
 
 
@@ -102,13 +105,13 @@ def diff(prev: Frame | None, cur: Frame) -> dict:
     return {"changed": True, "fraction": round(frac, 5), "bbox": [int(x0), int(y0), int(x1), int(y1)]}
 
 
-def crop(frame: Frame, bbox: list[int]) -> str:
-    img = Image.open(frame.path)
+def crop(frame: Frame, bbox: list[int]) -> bytes:
+    img = Image.open(io.BytesIO(frame.png))
     x0, y0, x1, y1 = bbox
     box = (max(0, x0 - PAD), max(0, y0 - PAD), min(img.width, x1 + PAD), min(img.height, y1 + PAD))
-    out = frame.path.replace(".png", "_crop.png")
-    img.crop(box).save(out, optimize=False, compress_level=1)
-    return out
+    out = io.BytesIO()
+    img.crop(box).save(out, "PNG", compress_level=1)
+    return out.getvalue()
 
 
 def ax_summary(win: dict, max_chars: int = 1800) -> str:
@@ -159,7 +162,7 @@ class Observer:
             self._prefetch.join(timeout=3)
         with self._lock:
             f = self.latest
-        if f and f.win["window_id"] == win["window_id"] and time.time() - f.t <= max_age_s and os.path.exists(f.path):
+        if f and f.win["window_id"] == win["window_id"] and time.time() - f.t <= max_age_s:
             return f
         f = capture(win)
         with self._lock:
@@ -178,13 +181,13 @@ class Observer:
                "changed": d["changed"], "changed_fraction": d["fraction"], "changed_bbox": d["bbox"]}
         if d["changed"] or full:
             if full or d["bbox"] is None or d.get("reason"):
-                res["image"] = cur.path
+                res["image"] = cur.png
             else:
                 res["image"] = crop(cur, d["bbox"])
                 res["image_offset"] = [max(0, d["bbox"][0] - PAD), max(0, d["bbox"][1] - PAD)]
-            res["full_image"] = cur.path
+            res["full_image"] = cur.png
             self.stats["images_sent"] += 1
-            self.stats["bytes_sent"] += Path(res["image"]).stat().st_size
+            self.stats["bytes_sent"] += len(res["image"])
             self.reported = cur
         else:
             self.stats["skipped_no_change"] += 1

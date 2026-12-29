@@ -4,6 +4,7 @@ driver 가 '창'처럼 다룰 수 있도록 기기 하나를 창 사전 하나�
 """
 from __future__ import annotations
 
+import io
 import os
 import re
 import shlex
@@ -63,9 +64,13 @@ def list_devices() -> list[dict]:
     return out
 
 
-def screenshot(serial: str, out: str) -> None:
-    with open(out, "wb") as f:
-        f.write(_adb(serial, "exec-out", "screencap", "-p", binary=True))
+def screenshot(serial: str, out: str | io.BytesIO) -> None:
+    data = _adb(serial, "exec-out", "screencap", "-p", binary=True)
+    if isinstance(out, io.BytesIO):
+        out.write(data)
+    else:
+        with open(out, "wb") as f:
+            f.write(data)
 
 
 def parse_ui(xml: str) -> list[dict]:

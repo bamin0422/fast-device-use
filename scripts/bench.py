@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import io
 import json
 import math
 import sys
@@ -26,8 +27,8 @@ URL = "https://duckduckgo.com/?kl=kr-kr"
 QUERY = "Claude computer use"
 
 
-def img_tokens(path: str) -> int:
-    w, h = Image.open(path).size
+def img_tokens(src: str | bytes) -> int:
+    w, h = Image.open(io.BytesIO(src) if isinstance(src, bytes) else src).size
     return math.ceil(w / 28) * math.ceil(h / 28)
 
 
@@ -50,7 +51,7 @@ def run_before() -> dict:
         ob = naive_observe(win, i)  # 매번 모델이 화면 전체를 본다고 가정
         if kind == "click":  # 모델이 고른 좌표를 흉내: OCR 정답 좌표(모델 시간 0)
             f = observe.capture(win)
-            box = ocr.find_text(ocr.read_text(f.path), "개인 정보 노출 없이 검색")["box"]
+            box = ocr.find_text(ocr.read_text(f.png), "개인 정보 노출 없이 검색")["box"]
             driver.click_screen_point(win, *observe.window_to_screen(f.win, f.scale, (box[0] + box[2]) / 2,
                                                                      (box[1] + box[3]) / 2))
         elif kind == "type":
@@ -79,7 +80,7 @@ def run_after() -> dict:
     t0 = time.perf_counter()
     r0 = O.observe(win, include_ax=True)
     steps.append({"name": "페이지 확인(첫 관찰, 1280px)", "ms": round((time.perf_counter() - t0) * 1000), "model_calls": 1,
-                  "img_tokens": img_tokens(r0["image"]), "img_bytes": Path(r0["image"]).stat().st_size,
+                  "img_tokens": img_tokens(r0["image"]), "img_bytes": len(r0["image"]),
                   "text_tokens": len(r0.get("ax_summary", "").encode()) // 3})
     t0 = time.perf_counter()
     r = actions.run_actions(target, [{"click": {"text": "개인 정보 노출 없이 검색"}},
@@ -96,7 +97,7 @@ def run_after() -> dict:
     steps.append({"name": "결과 확인(차분 영역만)", "ms": round((time.perf_counter() - t0) * 1000), "model_calls": 1,
                   "verified_via": vis, "changed_fraction": r2["changed_fraction"],
                   "img_tokens": img_tokens(r2["image"]) if r2.get("image") else 0,
-                  "img_bytes": Path(r2["image"]).stat().st_size if r2.get("image") else 0, "text_tokens": 0})
+                  "img_bytes": len(r2["image"]) if r2.get("image") else 0, "text_tokens": 0})
     t0 = time.perf_counter()
     r3 = O.observe(win, include_ax=False)
     steps.append({"name": "변화 없음 재관찰(이미지 생략)", "ms": round((time.perf_counter() - t0) * 1000), "model_calls": 0,

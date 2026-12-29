@@ -56,7 +56,7 @@ def measure(arm: str, win: dict, screen: str, n: int) -> dict:
     row = {"capture_ms": statistics.median(timed(lambda: observe.capture(win)) for _ in range(n)),
            "title_ms": statistics.median(timed(lambda: actions.current_title(win)) for _ in range(n))}
 
-    frame = SimpleNamespace(path=screen, win={"bounds": {"x": 0, "y": 0}}, scale=1.0)
+    frame = SimpleNamespace(png=screen.read_bytes(), win={"bounds": {"x": 0, "y": 0}}, scale=1.0)
     real_capture, actions.capture = actions.capture, lambda w: frame
     try:
         actions._LAST_HIT.clear()

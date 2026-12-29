@@ -5,7 +5,10 @@
 """
 from __future__ import annotations
 
+import io
+import os
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass
 
@@ -82,8 +85,8 @@ def serial_of(window_id: int) -> str:
     return dev["serial"]
 
 
-def window_screenshot(pid: int, window_id: int, out: str, max_dim: int | None = None) -> dict:
-    """창 하나를 PNG 로 저장한다(가려져 있어도 그 창만). max_dim 은 긴 변 픽셀 상한."""
+def window_screenshot(pid: int, window_id: int, out: str | io.BytesIO, max_dim: int | None = None) -> dict:
+    """창 하나를 PNG 로 out(경로 또는 BytesIO)에 쓴다(가려져 있어도 그 창만). max_dim 은 긴 변 픽셀 상한."""
     t0 = time.perf_counter()
     if window_id < 0:
         serial = serial_of(window_id)
@@ -94,13 +97,18 @@ def window_screenshot(pid: int, window_id: int, out: str, max_dim: int | None = 
     if img is not None:
         if max_dim and max(img.size) > max_dim:
             img.thumbnail((max_dim, max_dim), Image.LANCZOS)
-        img.save(out, compress_level=1)
+        img.save(out, "PNG", compress_level=1)
     else:
-        r = subprocess.run(["screencapture", "-x", "-o", "-t", "png", "-l", str(window_id), out],
-                           capture_output=True, text=True, timeout=15)
-        if r.returncode != 0:
-            raise DriverError(f"창 캡처 실패(window {window_id}): {r.stderr.strip()}")
-        _shrink(out, max_dim)
+        with tempfile.TemporaryDirectory() as tmp:  # screencapture 는 파일에만 쓴다
+            shot = os.path.join(tmp, "w.png") if isinstance(out, io.BytesIO) else out
+            r = subprocess.run(["screencapture", "-x", "-o", "-t", "png", "-l", str(window_id), shot],
+                               capture_output=True, text=True, timeout=15)
+            if r.returncode != 0:
+                raise DriverError(f"창 캡처 실패(window {window_id}): {r.stderr.strip()}")
+            _shrink(shot, max_dim)
+            if isinstance(out, io.BytesIO):
+                with open(shot, "rb") as f:
+                    out.write(f.read())
     TIMING.calls += 1
     TIMING.ms += (time.perf_counter() - t0) * 1000
     return {"window_title": window_title(window_id)}
@@ -122,13 +130,18 @@ def _capture_window(window_id: int) -> Image.Image | None:
     return Image.frombuffer("RGB", size, data, "raw", "BGRX", Quartz.CGImageGetBytesPerRow(cg), 1)
 
 
-def _shrink(path: str, max_dim: int | None) -> None:
+def _shrink(target: str | io.BytesIO, max_dim: int | None) -> None:
     if not max_dim:
         return
-    with Image.open(path) as im:
+    if isinstance(target, io.BytesIO):
+        target.seek(0)
+    with Image.open(target) as im:
         if max(im.size) > max_dim:
-            im.thumbnail((max_dim, max_dim), Image.LANCZOS)
-            im.save(path, compress_level=1)
+            im.thumbnail((max_dim, max_dim), Image.LANCZOS)  # 화소를 다 읽은 뒤라 덮어써도 된다
+            if isinstance(target, io.BytesIO):
+                target.seek(0)
+                target.truncate()
+            im.save(target, "PNG", compress_level=1)
 
 
 # ---- 접근성 --------------------------------------------------------------------

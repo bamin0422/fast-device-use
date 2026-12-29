@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import signal
@@ -15,7 +16,6 @@ from pathlib import Path
 from mcp.server.fastmcp import FastMCP, Image
 
 from fast_device_use import actions, driver, fx, safety, scenario, voice
-from fast_device_use import observe as observe_module
 from fast_device_use.observe import OBSERVER
 
 SETTLE_S = 0.15
@@ -35,7 +35,7 @@ def _target(app, pid, window_id, title_contains) -> dict:
 def _observation(res: dict) -> list:
     out: list = [json.dumps({k: v for k, v in res.items() if k not in ("image", "full_image")}, ensure_ascii=False)]
     if res.get("image"):
-        out.append(Image(path=res["image"]))
+        out.append(Image(data=res["image"], format="png"))
     return out
 
 
@@ -157,15 +157,19 @@ def agent_task(goal: str, app: str | None = None, pid: int | None = None, effort
 def _cleanup() -> None:
     safety.stop_children()
     fx.stop()
-    observe_module.cleanup()
 
 
 def main() -> None:
+    argparse.ArgumentParser(prog="fast-device-use mcp", description=__doc__,
+                            formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
+
     def on_term(*_):
         _cleanup()
         os._exit(0)  # 표준 입력을 읽는 스레드가 남아 있어 보통 종료는 멈춘다
 
     signal.signal(signal.SIGTERM, on_term)
+    if hasattr(signal, "SIGHUP"):  # 터미널 · SSH 가 닫힐 때
+        signal.signal(signal.SIGHUP, on_term)
     try:
         mcp.run()
     except KeyboardInterrupt:

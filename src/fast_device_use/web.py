@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from fast_device_use import __main__ as entry
 from fast_device_use import engine
 
 PAGE = Path(__file__).with_name("viewer.html")
@@ -154,7 +155,8 @@ def serve(port: int = 0, token: str | None = None) -> tuple[ThreadingHTTPServer,
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(prog="fast-device-use", description="원격 기기 빠른 조작 엔진")
+    ap = argparse.ArgumentParser(prog="fast-device-use", description="원격 기기 빠른 조작 엔진",
+                                 epilog=entry.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["serve", "devices"], nargs="?", default="serve")
     ap.add_argument("--port", type=int, default=0)
     args = ap.parse_args()

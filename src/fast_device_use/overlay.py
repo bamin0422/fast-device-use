@@ -7,6 +7,7 @@ Esc 상태와 중지·일시정지 파일은 1/60초마다 읽는다. SIGTERM �
 """
 from __future__ import annotations
 
+import argparse
 import math
 import os
 import signal
@@ -264,6 +265,8 @@ class Banner(AppKit.NSObject):
 
 
 def main():
+    argparse.ArgumentParser(prog="fast-device-use overlay",
+                            description="화면 조작 중 표시 배너를 띄운다(macOS).").parse_args()
     signal.signal(signal.SIGTERM, _on_term)
     app = AppKit.NSApplication.sharedApplication()
     app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)  # Dock 아이콘 없음

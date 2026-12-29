@@ -2,16 +2,18 @@
 import io
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
-import time
 import unittest
 import urllib.request
 from pathlib import Path
 from unittest import mock
+
+from PIL import Image
 
 from fast_device_use import __main__ as entry, actions, android, driver, engine, observe, safety, server, web
 
@@ -181,28 +183,74 @@ class ChildCleanup(unittest.TestCase):
 
 
 class FrameFiles(unittest.TestCase):
-    """6. 캡처 파일은 개수 상한이 있고 끝날 때 지운다."""
+    """6. 캡처는 메모리에만 있고, 이전 버전이 남긴 죽은 프로세스의 폴더는 시작할 때 지운다."""
 
-    def test_cap_sweep_and_cleanup(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            with mock.patch.object(observe, "BASE", base), mock.patch.object(observe, "TMP", base / "1"):
-                (base / "1").mkdir()
-                for i in range(30):
-                    (base / "1" / f"{i:02}.png").write_bytes(b"x")
-                observe.prune()
-                self.assertEqual(len(list((base / "1").iterdir())), observe.KEEP)
-                old = base / "w1_old.png"
-                old.write_bytes(b"x")
-                os.utime(old, (time.time() - 7200,) * 2)
-                observe.sweep_stale()
-                self.assertFalse(old.exists())
-                observe.cleanup()
-                self.assertFalse((base / "1").exists())
+    def test_capture_writes_no_file(self):
+        def shot(pid, window_id, out, max_dim=None):
+            self.assertIsInstance(out, io.BytesIO)
+            Image.new("RGB", (400, 300), "white").save(out, "PNG")
+            return {}
+
+        win = {"window_id": 7, "pid": 3, "bounds": {"x": 0, "y": 0, "width": 400, "height": 300}}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(tempfile, "tempdir", tmp), \
+                mock.patch.object(driver, "window_screenshot", side_effect=shot):
+            frame = observe.capture(win)
+            part = observe.crop(frame, [10, 10, 50, 50])
+            self.assertEqual(os.listdir(tmp), [])
+        self.assertTrue(frame.png.startswith(b"\x89PNG"))
+        self.assertTrue(part.startswith(b"\x89PNG"))
+
+    def test_sweep_removes_dead_process_folders_only(self):
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(observe, "BASE", Path(tmp)):
+            for name in (str(dead.pid), str(os.getpid())):
+                (Path(tmp) / name).mkdir()
+                (Path(tmp) / name / "w.png").write_bytes(b"x")
+            observe.sweep_stale()
+            self.assertEqual(os.listdir(tmp), [str(os.getpid())])
+
+
+HELLO = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+    "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
 
 
 class CommandLine(unittest.TestCase):
     """7. --help 와 MCP 종료."""
+
+    def test_every_subcommand_help_prints_and_exits(self):
+        names = ["serve", "devices", "mcp", "run", "voice"] + (["overlay"] if sys.platform == "darwin" else [])
+        for name in names:
+            with self.subTest(name):
+                # 표준 입력을 열어 둔다: 서버가 떠 버리면 끝나지 않고 시간 초과가 난다.
+                p = subprocess.Popen([sys.executable, "-m", "fast_device_use", name, "--help"],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                try:
+                    self.assertEqual(p.wait(timeout=60), 0)
+                    self.assertIn(b"usage:", p.stdout.read())
+                finally:
+                    p.kill()
+                    p.communicate()
+
+    def test_serve_help_lists_every_subcommand(self):
+        out = subprocess.run([sys.executable, "-m", "fast_device_use", "serve", "--help"], capture_output=True,
+                             text=True, encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=60)
+        for word in ("fast-device-use mcp", "fast-device-use run", "fast-device-use voice"):
+            self.assertIn(word, out.stdout)
+
+    @unittest.skipUnless(hasattr(signal, "SIGHUP"), "POSIX 전용")
+    def test_mcp_cleans_up_on_sighup(self):
+        p = subprocess.Popen([sys.executable, "-m", "fast_device_use", "mcp"], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            p.stdin.write(json.dumps(HELLO) + "\n")
+            p.stdin.flush()
+            self.assertIn('"result"', p.stdout.readline())  # 처리기를 건 뒤다
+            p.send_signal(signal.SIGHUP)
+            self.assertEqual(p.wait(timeout=30), 0)  # 처리기가 없으면 -SIGHUP
+        finally:
+            p.kill()
+            p.communicate()
 
     def test_help_lists_every_subcommand(self):
         with mock.patch("builtins.print") as out:
@@ -211,11 +259,9 @@ class CommandLine(unittest.TestCase):
             self.assertIn(f"fast-device-use {word}" if word != "serve" else word, out.call_args.args[0])
 
     def test_mcp_exit_is_quiet_and_leaves_no_frames(self):
-        hello = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
         # 실행 파일의 부트로더처럼, 끝난 뒤 sys.stdout 을 flush 한다.
         code = "import sys; from fast_device_use.__main__ import main; main(['mcp']); sys.stdout.flush()"
-        done = subprocess.run([sys.executable, "-c", code], input=json.dumps(hello) + "\n", capture_output=True,
+        done = subprocess.run([sys.executable, "-c", code], input=json.dumps(HELLO) + "\n", capture_output=True,
                               text=True, encoding="utf-8", timeout=120)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("Traceback", done.stderr)

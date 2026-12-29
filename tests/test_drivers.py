@@ -1,5 +1,6 @@
 """플랫폼 드라이버 시험. 실제 입력·캡처는 하지 않는다(창 목록과 이벤트 전송을 가짜로 바꾼다)."""
 import importlib
+import io
 import sys
 import tempfile
 import types
@@ -196,6 +197,29 @@ class Overlay(unittest.TestCase):
             safety.overlay_stop()
         popen.assert_called_once()
         self.assertEqual(kill.call_args.args, (4242, 15))
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS 드라이버")
+class MacCaptureToMemory(unittest.TestCase):
+    def test_screencapture_fallback_and_android_shrink_into_a_buffer(self):
+        from fast_device_use import android, driver_mac
+
+        def run(cmd, **_):
+            Image.new("RGB", (800, 600)).save(cmd[-1], "PNG")
+            return mock.Mock(returncode=0)
+
+        def adb(serial, out):
+            Image.new("RGB", (800, 600)).save(out, "PNG")
+
+        with mock.patch.object(driver_mac, "_capture_window", return_value=None), \
+                mock.patch.object(driver_mac.subprocess, "run", side_effect=run), \
+                mock.patch.object(driver_mac, "window_title", return_value="doc"), \
+                mock.patch.object(android, "screenshot", side_effect=adb), \
+                mock.patch.object(driver_mac, "serial_of", return_value="emu-1"):
+            for window_id in (7, -1):
+                out = io.BytesIO()
+                driver_mac.window_screenshot(3, window_id, out, max_dim=400)
+                self.assertEqual(Image.open(io.BytesIO(out.getvalue())).size, (400, 300))
 
 
 if __name__ == "__main__":

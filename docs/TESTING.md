@@ -4,7 +4,7 @@
 
 ## 단위 시험
 
-`uv run coverage run -m unittest discover -s tests` 결과 86개가 모두 통과했습니다(v0.1.1). 줄 커버리지는 전체 67%, 화면이 있어야만 도는 세 모듈(`overlay.py`, `_win32.py`, `_x11.py`)을 빼면 80%입니다.
+`uv run coverage run -m unittest discover -s tests` 결과 91개가 모두 통과했습니다(v0.1.2). 줄 커버리지는 전체 68%, 화면이 있어야만 도는 세 모듈(`overlay.py`, `_win32.py`, `_x11.py`)을 빼면 81%입니다.
 
 ## 시나리오
 
@@ -35,6 +35,15 @@
 | MCP 종료 뒤 overlay 프로세스와 캡처 폴더가 남지 않고 트레이스백 없음 | 통과 |
 
 Android 글자 입력은 입력 전후에 화면 구조를 읽어 확인하므로 몇 초가 더 걸립니다. 비밀번호란처럼 읽을 수 없는 곳은 `verified:false`로 표시합니다.
+
+## v0.1.2에서 고친 문제
+
+| 문제 | 바꾼 것 | 재현 시험 |
+|---|---|---|
+| `fast-device-use mcp --help`가 도움말 없이 MCP 서버로 떠서 입력을 기다림 | 모든 하위 명령의 `--help`가 도움말을 출력하고 끝납니다. `serve --help`에 전체 명령이 보입니다. | `CommandLine` |
+| MCP를 SIGKILL·SIGHUP으로 끝내면 캡처 PNG가 임시 폴더에 남음 | 캡처를 메모리에만 둡니다. SIGHUP은 SIGTERM처럼 정리하고 끝냅니다. 시작할 때 이전 버전이 남긴 죽은 프로세스의 폴더를 지웁니다. | `FrameFiles`, `CommandLine` |
+
+macOS의 `CGWindowListCreateImage`를 쓸 수 없어 `screencapture`로 넘어가는 경우와, 시나리오 실행의 `runs/` 기록은 파일을 씁니다. 앞의 것은 캡처 직후 지우며, 그 사이에 SIGKILL을 받으면 파일이 남을 수 있습니다.
 
 ## 아직 확인하지 않은 것
 

@@ -51,7 +51,7 @@ def main() -> None:
         win = next(w for w in driver.list_windows(on_screen_only=False) if w["window_id"] == wid)
         device = f"window:{wid}"
         shot = observe.capture(win)
-        with Image.open(shot.path) as im:
+        with Image.open(io.BytesIO(shot.png)) as im:
             rgb = im.convert("RGB")
         gray = np.asarray(rgb.convert("L").reduce(4), dtype=np.int16)
         with tempfile.TemporaryDirectory() as tmp:

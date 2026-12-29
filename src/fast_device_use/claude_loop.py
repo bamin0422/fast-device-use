@@ -16,6 +16,7 @@ tool_use 블록이 끝나는 즉시 실행(응답 전체를 기다리지 않음)
 from __future__ import annotations
 
 import base64
+import io
 import os
 import time
 
@@ -49,7 +50,7 @@ class Session:
 
     def screenshot_block(self) -> list[dict]:
         self.frame = capture(self.win)
-        data = base64.b64encode(open(self.frame.path, "rb").read()).decode()
+        data = base64.b64encode(self.frame.png).decode()
         return [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}]
 
     def _pt(self, xy):
@@ -63,9 +64,9 @@ class Session:
         if name == "zoom":
             from PIL import Image
             x0, y0, x1, y1 = inp["region"]
-            out = self.frame.path.replace(".png", "_zoom.png")
-            Image.open(self.frame.path).crop((x0, y0, x1, y1)).save(out)
-            data = base64.b64encode(open(out, "rb").read()).decode()
+            out = io.BytesIO()
+            Image.open(io.BytesIO(self.frame.png)).crop((x0, y0, x1, y1)).save(out, "PNG")
+            data = base64.b64encode(out.getvalue()).decode()
             return [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}]
         if name in ("left_click", "double_click", "triple_click", "right_click"):
             if "coordinate" not in inp:

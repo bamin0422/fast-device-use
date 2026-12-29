@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import math
 import os
@@ -51,7 +52,7 @@ def measure(n: int) -> dict:
             raise SystemExit("시험 창이 뜨지 않았습니다")
         time.sleep(1)
         shot = observe.capture(win)
-        with Image.open(shot.path) as im:
+        with Image.open(io.BytesIO(shot.png)) as im:
             width, height = im.size
         return {
             "capture_ms": median_ms(lambda: observe.capture(win), n),

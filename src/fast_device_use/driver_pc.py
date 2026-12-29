@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import io
 import sys
 import time
 from dataclasses import dataclass
@@ -69,11 +70,13 @@ def serial_of(window_id: int) -> str:
     return dev["serial"]
 
 
-def window_screenshot(pid: int, window_id: int, out: str, max_dim: int | None = None) -> dict:
+def window_screenshot(pid: int, window_id: int, out: str | io.BytesIO, max_dim: int | None = None) -> dict:
     t0 = time.perf_counter()
     if window_id < 0:
-        android.screenshot(serial_of(window_id), out)
-        img = Image.open(out)
+        raw = io.BytesIO()
+        android.screenshot(serial_of(window_id), raw)
+        img = Image.open(raw)
+        img.load()
         title = ""
     else:
         try:

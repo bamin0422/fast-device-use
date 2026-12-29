@@ -3,16 +3,18 @@ from __future__ import annotations
 
 import sys
 
-def read_text(png_path: str, languages=("ko-KR", "en-US"), fast: bool = False) -> list[dict]:
+def read_text(png: str | bytes, languages=("ko-KR", "en-US"), fast: bool = False) -> list[dict]:
     """[{text, conf, box:[x0,y0,x1,y1] (이미지 픽셀, 왼쪽 위 원점)}]"""
     if sys.platform != "darwin":
         raise RuntimeError("화면 글자(OCR)로 대상 찾기는 macOS 에서만 됩니다. 좌표를 쓰십시오.")
     import Quartz
     import Vision
-    from Foundation import NSURL
+    from Foundation import NSURL, NSData
 
-    url = NSURL.fileURLWithPath_(png_path)
-    src = Quartz.CGImageSourceCreateWithURL(url, None)
+    if isinstance(png, bytes):
+        src = Quartz.CGImageSourceCreateWithData(NSData.dataWithBytes_length_(png, len(png)), None)
+    else:
+        src = Quartz.CGImageSourceCreateWithURL(NSURL.fileURLWithPath_(png), None)
     if src is None:
         return []
     img = Quartz.CGImageSourceCreateImageAtIndex(src, 0, None)
