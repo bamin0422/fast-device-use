@@ -11,12 +11,12 @@ from dataclasses import dataclass
 
 from PIL import Image
 
-from tapfar import android
+from fast_computer_use import android
 
 if sys.platform == "win32":
-    from tapfar import _win32 as backend
+    from fast_computer_use import _win32 as backend
 else:
-    from tapfar import _x11 as backend
+    from fast_computer_use import _x11 as backend
 
 
 class DriverError(RuntimeError):

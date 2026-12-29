@@ -1,14 +1,14 @@
-<p align="center"><img src="assets/icon.png" width="128" alt="tapfar"></p>
+<p align="center"><img src="assets/icon.png" width="128" alt="fast-computer-use"></p>
 
 <p align="center"><a href="README.md">English</a> | <a href="README.ko.md">한국어</a> | <a href="README.ja.md">日本語</a> | <b>简体中文</b></p>
 
-# tapfar
+# fast-computer-use
 
-**tapfar 是一个快速代你操作其他手机、平板和电脑的工具。** 在桌面应用或浏览器中看着设备画面直接点击，AI 代理通过 MCP 使用同一个引擎。只在画面变化时传输变化的部分，所以很快。
+**fast-computer-use 是一个快速代你操作其他手机、平板和电脑的工具。** 在桌面应用或浏览器中看着设备画面直接点击，AI 代理通过 MCP 使用同一个引擎。只在画面变化时传输变化的部分，所以很快。
 
 各平台的验证程度不同，请先阅读[支持范围](#支持范围)。
 
-![tapfar](docs/media/zh-CN/architecture.gif)
+![fast-computer-use](docs/media/zh-CN/architecture.gif)
 
 ## 快了多少
 
@@ -67,8 +67,8 @@
 ```bash
 uv sync
 sh scripts/build.sh            # Swift
-uv run tapfar devices          # 可操作的窗口和设备列表
-uv run tapfar serve            # 在浏览器中打开输出的地址
+uv run fast-computer-use devices          # 可操作的窗口和设备列表
+uv run fast-computer-use serve            # 在浏览器中打开输出的地址
 ```
 
 ### Windows
@@ -77,8 +77,8 @@ uv run tapfar serve            # 在浏览器中打开输出的地址
 
 ```bash
 uv sync
-uv run tapfar devices          # 可操作的窗口和设备列表
-uv run tapfar serve            # 在浏览器中打开输出的地址
+uv run fast-computer-use devices          # 可操作的窗口和设备列表
+uv run fast-computer-use serve            # 在浏览器中打开输出的地址
 ```
 
 ### Linux
@@ -87,13 +87,13 @@ uv run tapfar serve            # 在浏览器中打开输出的地址
 
 ```bash
 uv sync
-uv run tapfar devices          # 可操作的窗口和设备列表
-uv run tapfar serve            # 在浏览器中打开输出的地址
+uv run fast-computer-use devices          # 可操作的窗口和设备列表
+uv run fast-computer-use serve            # 在浏览器中打开输出的地址
 ```
 
 ### 桌面应用（Tauri 2）
 
-安装包（`msi`、`deb`、`AppImage`）是 [cross-platform 工作流](https://github.com/bamin0422/tapfar/actions/workflows/cross-platform.yml) 的产物。安装包未签名，只包含窗口外壳，还需要引擎：运行 `uv tool install .` 让 `tapfar` 位于 `PATH` 中，或设置 `TAPFAR_BIN`。macOS 需要自行构建。
+安装包（`msi`、`deb`、`AppImage`）是 [cross-platform 工作流](https://github.com/bamin0422/fast-computer-use/actions/workflows/cross-platform.yml) 的产物。安装包未签名，只包含窗口外壳，还需要引擎：运行 `uv tool install .` 让 `fast-computer-use` 位于 `PATH` 中，或设置 `FAST_COMPUTER_USE_BIN`。macOS 需要自行构建。
 
 ```bash
 cd app
@@ -103,7 +103,7 @@ npx -y @tauri-apps/cli@2 build
 ## 引擎 API
 
 ```python
-from tapfar import engine
+from fast_computer_use import engine
 
 dev = engine.devices()[0]                 # id, name, kind(mac|windows|linux|iphone|android), width, height
 for jpeg in engine.frames(dev.id):        # 画面每次变化时给出一张 JPEG
@@ -124,7 +124,7 @@ engine.scroll(dev.id, "down")
 ## 接入 AI 代理（MCP）
 
 ```bash
-claude mcp add tapfar -- uv run --quiet --directory /path/to/tapfar tapfar-mcp
+claude mcp add fast-computer-use -- uv run --quiet --directory /path/to/fast-computer-use fast-computer-use-mcp
 ```
 
 工具包括 `status`、`list_targets`、`observe`、`act`、`stop`、`resume`、`run_scenario` 和语音工具。Windows 和 Linux 暂时没有无障碍树和 OCR，代理需要按坐标点击；组合键中的 `cmd` 会变为 `ctrl`。

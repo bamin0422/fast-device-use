@@ -11,7 +11,7 @@ app.setActivationPolicy(.regular)
 let d = D()
 let win = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 600, height: 400), styleMask: [.titled],
                    backing: .buffered, defer: false)
-win.title = "tapfar-input"
+win.title = "fast-computer-use-input"
 let button = NSButton(title: "OK", target: d, action: #selector(D.tap))
 button.frame = NSRect(x: 200, y: 250, width: 200, height: 80)
 let field = NSTextField(frame: NSRect(x: 150, y: 100, width: 300, height: 40))

@@ -1,6 +1,6 @@
-"""tapfar 엔진의 공개 API: 기기 목록, 바뀐 화면만 받는 스트림, 조작.
+"""fast-computer-use 엔진의 공개 API: 기기 목록, 바뀐 화면만 받는 스트림, 조작.
 
-    from tapfar import engine
+    from fast_computer_use import engine
     dev = engine.devices()[0]
     for frame in engine.frames(dev.id):   # 화면이 바뀔 때만 JPEG 한 장
         ...
@@ -23,9 +23,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from tapfar import android, driver, safety
+from fast_computer_use import android, driver, safety
 
-STREAM_BIN = safety.ROOT / "native" / "bin" / "tapfar_stream"
+STREAM_BIN = safety.ROOT / "native" / "bin" / "fast_computer_use_stream"
 PIX_DELTA = 18
 CHANGE_MIN = 0.001
 DESKTOP_KIND = {"darwin": "mac", "win32": "windows"}.get(sys.platform, "linux")
@@ -42,7 +42,7 @@ class Device:
 
 def _wins(devices: bool = True) -> list[dict]:
     return [w for w in driver.list_windows(devices=devices)
-            if w["layer"] == 0 and not w["app_name"].lower().startswith("tapfar") and w["bounds"]["width"] >= 200 and w["bounds"]["height"] >= 200]
+            if w["layer"] == 0 and not w["app_name"].lower().replace(" ", "-").startswith("fast-computer-use") and w["bounds"]["width"] >= 200 and w["bounds"]["height"] >= 200]
 
 
 def _device(w: dict) -> Device:
@@ -76,7 +76,7 @@ def changed(prev: np.ndarray | None, cur: np.ndarray) -> bool:
 
 
 def read_frame(pipe) -> tuple[dict, bytes] | None:
-    """tapfar_stream 출력에서 프레임 하나를 읽는다. 끝이면 None."""
+    """fast_computer_use_stream 출력에서 프레임 하나를 읽는다. 끝이면 None."""
     line = pipe.readline()
     if not line:
         return None

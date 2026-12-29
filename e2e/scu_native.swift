@@ -1,4 +1,4 @@
-// tapfar 반응 시험용 네이티브 도우미 (별도 macOS VM 안에서 빌드: swiftc -O -swift-version 5 scu_native.swift -o scu_native)
+// fast-computer-use 반응 시험용 네이티브 도우미 (별도 macOS VM 안에서 빌드: swiftc -O -swift-version 5 scu_native.swift -o scu_native)
 // VM 에는 numpy·pyobjc 가 없어, 호스트의 observe/ocr/driver 규칙(차분 게이트·바뀐 영역만 OCR·짧은 커서 이동)을
 // 같은 값으로 옮겨 놓았다. stdin 한 줄 JSON 명령 → stdout 한 줄 JSON 응답.
 //   {"op":"cap","scale":1.0}                          → {w,h,changed,frac,bbox,ms}   (bbox: 화면 포인트)

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>tapfar</title>
+<title>fast-computer-use</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; height: 100vh; display: flex; font: 14px -apple-system, "Apple SD Gothic Neo", sans-serif;
@@ -27,7 +27,7 @@
 </head>
 <body>
 <aside>
-  <h1>tapfar</h1>
+  <h1>fast-computer-use</h1>
   <ul id="list"></ul>
   <button id="refresh" type="button">기기 새로고침</button>
 </aside>
@@ -44,7 +44,7 @@
 </main>
 <script>
 const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
-const headers = { "X-Tapfar-Token": token };
+const headers = { "X-Fast-Computer-Use-Token": token };
 const $ = (id) => document.getElementById(id);
 let device = null;
 

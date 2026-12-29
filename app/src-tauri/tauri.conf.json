@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Tapfar",
+  "productName": "Fast Computer Use",
   "version": "0.1.0",
-  "identifier": "io.github.bamin0422.tapfar",
+  "identifier": "io.github.bamin0422.fast-computer-use",
   "build": { "frontendDist": "../ui" },
   "app": { "windows": [], "security": { "csp": "default-src 'self'" } },
   "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.icns", "icons/icon.png", "icons/icon.ico"] }

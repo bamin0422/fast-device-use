@@ -1,4 +1,4 @@
-"""화면 변화 감지 방식 비교: screencapture 폴링+화소 비교 vs ScreenCaptureKit 스트림(tapfar_stream).
+"""화면 변화 감지 방식 비교: screencapture 폴링+화소 비교 vs ScreenCaptureKit 스트림(fast_computer_use_stream).
 
 자체 시험 창(scripts/testwin.swift)만 캡처하며 포인터·키보드를 쓰지 않는다.
   uv run python scripts/stream_bench.py [--n 20]
@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from tapfar import engine
+from fast_computer_use import engine
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTWIN = ROOT / "native" / "bin" / "testwin"

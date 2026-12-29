@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from tapfar import engine, web
+from fast_computer_use import engine, web
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "native" / "bin" / "testinput"
@@ -19,7 +19,7 @@ BIN = ROOT / "native" / "bin" / "testinput"
 
 def call(base: str, path: str, token: str, body: dict | None = None):
     req = urllib.request.Request(base + path, data=json.dumps(body).encode() if body else None,
-                                 headers={"X-Tapfar-Token": token})
+                                 headers={"X-Fast-Computer-Use-Token": token})
     return urllib.request.urlopen(req, timeout=10)
 
 
@@ -46,7 +46,7 @@ def main() -> None:
     app = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, encoding="utf-8")
     seen: list[str] = []
     first = app.stdout.readline().split()
-    device = "window:" + first[1] if len(first) > 1 else find_window("tapfar testinput")
+    device = "window:" + first[1] if len(first) > 1 else find_window("fast-computer-use testinput")
     threading.Thread(target=lambda: seen.extend(line.strip() for line in app.stdout), daemon=True).start()
     server, url = web.serve()
     threading.Thread(target=server.serve_forever, daemon=True).start()

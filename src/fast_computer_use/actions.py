@@ -18,8 +18,8 @@ from __future__ import annotations
 import json
 import time
 
-from tapfar import driver, fx, ocr, safety
-from tapfar.observe import OBSERVER, capture, window_to_screen
+from fast_computer_use import driver, fx, ocr, safety
+from fast_computer_use.observe import OBSERVER, capture, window_to_screen
 
 LOG = safety.STATE / "actions.jsonl"
 
@@ -128,7 +128,7 @@ def _guard_typing(win: dict, spec: dict, baseline_title: str) -> None:
             raise ActionError(f"확인한 방 이름 '{want}' 이 지금 화면(창 제목 '{title}')에서 보이지 않아 입력하지 않았습니다.")
 
 
-FX_GLIDE_MS = int(__import__("os").environ.get("TAPFAR_FX_GLIDE_MS", "220"))
+FX_GLIDE_MS = int(__import__("os").environ.get("FAST_COMPUTER_USE_FX_GLIDE_MS", "220"))
 _LAST_FOCUS: list = [None]
 
 

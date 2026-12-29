@@ -5,7 +5,7 @@
 
 확인한 값(claude-api 스킬 + 공식 computer use 문서, 2026-12-23)
 - 모델: claude-opus-5-5 (스킬 모델 표와 공식 문서 지원 목록 양쪽에 있음)
-  claude-opus-5-6 은 공식 문서 지원 목록에는 있으나 스킬 모델 표에 없어 기본값으로 쓰지 않는다(TAPFAR_MODEL 로 바꿀 수 있음).
+  claude-opus-5-6 은 공식 문서 지원 목록에는 있으나 스킬 모델 표에 없어 기본값으로 쓰지 않는다(FAST_COMPUTER_USE_MODEL 로 바꿀 수 있음).
 - 도구: {"type": "computer_toolset_20260801"} (이름·화면 크기 없음, 베타 헤더 없음, 결과마다 toolset_name 되돌림)
 - 거부 대비: server-side fallbacks(beta server-side-fallback-2026-07-01, fallbacks="default")
 
@@ -19,10 +19,10 @@ import base64
 import os
 import time
 
-from tapfar import actions, driver, safety
-from tapfar.observe import capture, window_to_screen
+from fast_computer_use import actions, driver, safety
+from fast_computer_use.observe import capture, window_to_screen
 
-MODEL = os.environ.get("TAPFAR_MODEL", "claude-opus-5-5")
+MODEL = os.environ.get("FAST_COMPUTER_USE_MODEL", "claude-opus-5-5")
 SYSTEM = ("당신은 Mac 화면의 창 하나를 조작합니다. 스크린샷 좌표는 받은 이미지의 픽셀입니다. "
           "로그인·비밀번호 입력은 하지 말고 사람에게 넘기십시오. 메신저·메일에서 보내기 전에는 받는 대상을 말로 확인하십시오. "
           "알고 있는 동작은 한 턴에 여러 개를 이어서 요청하십시오.")

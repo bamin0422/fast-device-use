@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "tapfar": {
+    "fast-computer-use": {
       "command": "uv",
-      "args": ["run", "--quiet", "--directory", "${CLAUDE_PLUGIN_ROOT}", "tapfar-mcp"]
+      "args": ["run", "--quiet", "--directory", "${CLAUDE_PLUGIN_ROOT}", "fast-computer-use-mcp"]
     }
   }
 }

@@ -1,7 +1,7 @@
 """조작 효과 오버레이(native/scu_fx) 연결: AI 커서 이동, 클릭 물결, 입력란 테두리, 단계 말풍선.
 
 scu_fx 는 화면마다 투명 창을 띄워 좌표가 들어 있는 화면에 그린다. 이 모듈은 한 줄 JSON 을 써 넣고
-기다리지 않고 돌아간다. 기본은 꺼져 있고 TAPFAR_FX=1 일 때만 켠다(화면 위 배너로 충분해
+기다리지 않고 돌아간다. 기본은 꺼져 있고 FAST_COMPUTER_USE_FX=1 일 때만 켠다(화면 위 배너로 충분해
 커서는 드러내지 않는다). 바이너리가 없거나 죽으면 조용히 건너뛴다.
 """
 from __future__ import annotations
@@ -11,14 +11,14 @@ import os
 import subprocess
 import time
 
-from tapfar import safety
+from fast_computer_use import safety
 
 BIN = safety.ROOT / "native" / "bin" / "scu_fx"
 _proc: subprocess.Popen | None = None
 
 
 def enabled() -> bool:
-    return os.environ.get("TAPFAR_FX", "0") == "1" and BIN.exists()
+    return os.environ.get("FAST_COMPUTER_USE_FX", "0") == "1" and BIN.exists()
 
 
 def _ensure() -> subprocess.Popen | None:

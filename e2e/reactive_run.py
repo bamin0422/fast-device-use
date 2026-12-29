@@ -29,12 +29,12 @@ import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from tapfar import driver
+from fast_computer_use import driver
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
 PROFILE_DIR = HERE.parent / ".browser-profile-e2e"
-BROWSER = os.environ.get("TAPFAR_BROWSER", "Google Chrome")
+BROWSER = os.environ.get("FAST_COMPUTER_USE_BROWSER", "Google Chrome")
 LOGS: list[dict] = []
 LOCK = threading.Lock()
 

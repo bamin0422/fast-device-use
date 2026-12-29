@@ -1,5 +1,5 @@
 [project]
-name = "tapfar"
+name = "fast-computer-use"
 version = "0.1.0"
 description = "Operate other phones, tablets and computers fast: engine, MCP server and desktop app"
 license = "MIT"
@@ -20,14 +20,14 @@ dependencies = [
 api = ["anthropic>=0.70"]
 
 [project.scripts]
-tapfar = "tapfar.web:main"
-tapfar-mcp = "tapfar.server:main"
-tapfar-run = "tapfar.cli:main"
-tapfar-voice = "tapfar.voice:main"
+fast-computer-use = "fast_computer_use.web:main"
+fast-computer-use-mcp = "fast_computer_use.server:main"
+fast-computer-use-run = "fast_computer_use.cli:main"
+fast-computer-use-voice = "fast_computer_use.voice:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/tapfar"]
+packages = ["src/fast_computer_use"]

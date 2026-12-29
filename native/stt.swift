@@ -1,5 +1,5 @@
-// tapfar-stt: WAV 파일을 macOS 기기 내 음성 인식으로 글자로 바꾼다.
-// 사용: tapfar-stt <file.wav> [locale]   |  tapfar-stt --status
+// fast-computer-use-stt: WAV 파일을 macOS 기기 내 음성 인식으로 글자로 바꾼다.
+// 사용: fast-computer-use-stt <file.wav> [locale]   |  fast-computer-use-stt --status
 import Foundation
 import Speech
 

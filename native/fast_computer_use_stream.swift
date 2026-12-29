@@ -1,5 +1,5 @@
-// tapfar_stream: 창 하나를 ScreenCaptureKit 스트림으로 받아, 화면이 바뀐 프레임만 내보낸다.
-//   tapfar_stream <windowID> [maxWidth]
+// fast_computer_use_stream: 창 하나를 ScreenCaptureKit 스트림으로 받아, 화면이 바뀐 프레임만 내보낸다.
+//   fast_computer_use_stream <windowID> [maxWidth]
 // stdout: 프레임마다 JSON 한 줄 {"seq","t","w","h","len","dirty":[[x,y,w,h]...]} 다음에 JPEG len 바이트.
 // 바뀐 것이 없으면 아무것도 쓰지 않는다. 창 캡처는 내용이 같아도 .complete 프레임과 창 전체 dirtyRects 를
 // 보내는 것을 macOS 26 에서 확인해, 4픽셀 간격으로 뽑은 화소를 직전에 보낸 프레임과 직접 비교한다. stdin 이 닫히면 끝난다.
@@ -65,7 +65,7 @@ final class Sink: NSObject, SCStreamOutput, SCStreamDelegate {
 }
 
 let args = CommandLine.arguments
-guard args.count >= 2, let windowID = UInt32(args[1]) else { die("usage: tapfar_stream <windowID> [maxWidth]") }
+guard args.count >= 2, let windowID = UInt32(args[1]) else { die("usage: fast_computer_use_stream <windowID> [maxWidth]") }
 let maxWidth = args.count > 2 ? Double(args[2]) ?? 1280 : 1280
 signal(SIGPIPE, SIG_IGN)
 
@@ -86,7 +86,7 @@ Task {
         cfg.queueDepth = 3
         cfg.pixelFormat = kCVPixelFormatType_32BGRA
         let stream = SCStream(filter: filter, configuration: cfg, delegate: sink)
-        try stream.addStreamOutput(sink, type: .screen, sampleHandlerQueue: DispatchQueue(label: "tapfar.frames"))
+        try stream.addStreamOutput(sink, type: .screen, sampleHandlerQueue: DispatchQueue(label: "fast-computer-use.frames"))
         try await stream.startCapture()
         running = stream
     } catch { die("\(error)") }

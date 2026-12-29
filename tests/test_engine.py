@@ -9,7 +9,7 @@ from unittest import mock
 
 import numpy as np
 
-from tapfar import android, engine, web
+from fast_computer_use import android, engine, web
 
 UI_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <hierarchy rotation="0">
@@ -68,7 +68,7 @@ class WebTests(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
 
     def status(self, path, token="t0ken", host=None, body=None):
-        headers = {"X-Tapfar-Token": token} | ({"Host": host} if host else {})
+        headers = {"X-Fast-Computer-Use-Token": token} | ({"Host": host} if host else {})
         req = urllib.request.Request(self.base + path, headers=headers, data=body)
         try:
             return urllib.request.urlopen(req, timeout=5).status

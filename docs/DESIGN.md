@@ -1,6 +1,6 @@
-# tapfar 설계 (확정, 2026-12-28)
+# fast-computer-use 설계 (확정, 2026-12-28)
 
-tapfar는 **다른 폰·태블릿·컴퓨터를 빠르게 대신 조작하는 도구**입니다. 사람은 데스크톱 앱이나 브라우저에서 기기 화면을 보며 누르고, AI 에이전트는 MCP로 같은 기능을 씁니다. 빠른 이유는 화면이 바뀔 때만 바뀐 것을 주고받기 때문입니다.
+fast-computer-use는 **다른 폰·태블릿·컴퓨터를 빠르게 대신 조작하는 도구**입니다. 사람은 데스크톱 앱이나 브라우저에서 기기 화면을 보며 누르고, AI 에이전트는 MCP로 같은 기능을 씁니다. 빠른 이유는 화면이 바뀔 때만 바뀐 것을 주고받기 때문입니다.
 
 YAML 시나리오 화면 검수는 부가 기능입니다.
 
@@ -14,7 +14,7 @@ flowchart LR
     AI[AI 에이전트<br/>Claude Code 등]
     CODE[다른 프로그램]
   end
-  subgraph 엔진["엔진 (Python 패키지 tapfar)"]
+  subgraph 엔진["엔진 (Python 패키지 fast-computer-use)"]
     HTTP[로컬 HTTP<br/>web.py]
     MCP[MCP 서버<br/>server.py]
     API[공개 API<br/>engine.py]
@@ -41,10 +41,10 @@ flowchart LR
 
 | 층 | 파일 | 하는 일 |
 |---|---|---|
-| 스트림 | `native/tapfar_stream.swift` | ScreenCaptureKit으로 창 하나를 받아 바뀐 프레임만 JPEG으로 내보냅니다. |
-| 드라이버 | `src/tapfar/driver_mac.py`, `driver_pc.py`(`_win32.py`, `_x11.py`), `android.py` | 창 목록, 캡처, 접근성 트리(macOS), 클릭·입력. `driver.py`가 플랫폼에 맞는 것을 고릅니다. |
-| 엔진 API | `src/tapfar/engine.py` | `devices`, `frames`, `tap`, `type_text`, `key`, `scroll` |
-| 서버 | `src/tapfar/web.py`, `server.py` | 사람용 로컬 HTTP, 에이전트용 MCP |
+| 스트림 | `native/fast_computer_use_stream.swift` | ScreenCaptureKit으로 창 하나를 받아 바뀐 프레임만 JPEG으로 내보냅니다. |
+| 드라이버 | `src/fast_computer_use/driver_mac.py`, `driver_pc.py`(`_win32.py`, `_x11.py`), `android.py` | 창 목록, 캡처, 접근성 트리(macOS), 클릭·입력. `driver.py`가 플랫폼에 맞는 것을 고릅니다. |
+| 엔진 API | `src/fast_computer_use/engine.py` | `devices`, `frames`, `tap`, `type_text`, `key`, `scroll` |
+| 서버 | `src/fast_computer_use/web.py`, `server.py` | 사람용 로컬 HTTP, 에이전트용 MCP |
 | 앱 | `app/` | Tauri 2. 엔진을 자식 프로세스로 띄우고 엔진이 주는 화면을 창에 엽니다. |
 
 앱은 조작 화면을 따로 갖지 않습니다. 엔진이 주는 한 페이지(`viewer.html`)를 앱과 브라우저가 함께 씁니다.
@@ -56,7 +56,7 @@ flowchart LR
 | 이 Mac의 창(브라우저 포함) | 스트림 | 클릭, 입력, 키, 스크롤 | 시험 창과 Chrome에서 실기 확인 |
 | Android 기기·에뮬레이터(adb) | 폴링(`screencap`) | 탭, 스와이프, 영문 입력, 키 | **단위 시험만. 실제 기기로는 확인하지 못했습니다.** |
 | iPhone(macOS iPhone 미러링 창) | Mac 창과 같은 경로 | 같은 경로 | **확인하지 못했습니다.** 미러링 창이 합성 입력을 받는지 모릅니다. |
-| 다른 Mac | 그 Mac에서 `tapfar-mcp`를 SSH로 실행 | 같음 | **확인하지 못했습니다.** sshd에서 띄운 프로세스에 화면 기록 권한을 줘야 합니다. |
+| 다른 Mac | 그 Mac에서 `fast-computer-use-mcp`를 SSH로 실행 | 같음 | **확인하지 못했습니다.** sshd에서 띄운 프로세스에 화면 기록 권한을 줘야 합니다. |
 | Windows의 창 | `PrintWindow` 폴링 | `SendInput`(pynput) | GitHub Actions(windows-latest)에서 시험 창 캡처·클릭·한글 입력 확인. 실제 PC는 미확인 |
 | Linux X11의 창 | `GetImage` 폴링 | XTest | GitHub Actions(ubuntu-22.04, Xvfb+Openbox)에서 확인. 실제 데스크톱은 미확인 |
 | iPhone·Android 앱 자체, Linux Wayland | 없음 | 없음 | 지원하지 않습니다. |

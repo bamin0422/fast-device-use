@@ -18,13 +18,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from tapfar import driver
+from fast_computer_use import driver
 
-MAX_DIM = int(os.environ.get("TAPFAR_MAX_DIM", "1280"))
-CHANGE_MIN = float(os.environ.get("TAPFAR_CHANGE_MIN", "0.004"))  # 0.4%
+MAX_DIM = int(os.environ.get("FAST_COMPUTER_USE_MAX_DIM", "1280"))
+CHANGE_MIN = float(os.environ.get("FAST_COMPUTER_USE_CHANGE_MIN", "0.004"))  # 0.4%
 PIX_DELTA = 18
 PAD = 24
-TMP = Path(tempfile.gettempdir()) / "tapfar-frames"
+TMP = Path(tempfile.gettempdir()) / "fast-computer-use-frames"
 TMP.mkdir(exist_ok=True)
 
 

@@ -1,4 +1,4 @@
-# tapfar 조사: 화면 이해 모델과 스트리밍 기술
+# fast-computer-use 조사: 화면 이해 모델과 스트리밍 기술
 
 조사일은 2026-12-28입니다. 웹 페이지, Hugging Face API, IETF Datatracker, 로컬 macOS SDK 헤더를 직접 읽었습니다. 모델은 내려받지 않았고 실행해 보지도 않았습니다.
 
@@ -41,7 +41,7 @@
 
 ## 2. 화면 스트리밍·전송 기술과 2026년 연구
 
-| 항목 (1차 자료) | 상태·날짜 | 요지 | tapfar에서의 의미 |
+| 항목 (1차 자료) | 상태·날짜 | 요지 | fast-computer-use에서의 의미 |
 |---|---|---|---|
 | [ScreenCaptureKit `SCStream`](https://developer.apple.com/documentation/screencapturekit/scstream) | macOS 12.3 이상 | 화면, 앱, 창을 프레임 스트림으로 받음 | 핵심 후보 |
 | [`SCStreamFrameInfo.status`](https://developer.apple.com/documentation/screencapturekit/scstreamframeinfo/status), [`SCFrameStatus`](https://developer.apple.com/documentation/screencapturekit/scframestatus) | SDK 헤더 확인 | `complete`, `idle`, `blank`, `suspended`, `started`, `stopped`. [`idle`](https://developer.apple.com/documentation/screencapturekit/scframestatus/idle)은 화면이 바뀌지 않아 새 프레임이 없다는 뜻 | 변화 없음을 직접 비교하지 않고 알 수 있음 |
@@ -56,7 +56,7 @@
 | [Clicking the Past](https://arxiv.org/abs/2612.33907) | 2026-12-21 | 이전 화면을 함께 넣으면 옮겨진 버튼의 옛 위치를 누르는 문제. 무엇을 누를지는 기록으로, 어디를 누를지는 현재 화면만으로 정하면 완화 | **옛 이미지를 쌓아 보내지 말 것** |
 | [GUI-Geass](https://arxiv.org/abs/2612.08556) | 2026-12-05 | 저해상도 전체 화면과 고해상도 관심 영역을 함께 전달. 토큰 40%, 비용 39% 감소, 성공률 1.1점 하락 | 조각만 보내지 말고 작은 전체 화면도 함께 보낼 것 |
 | [NightWatch](https://arxiv.org/abs/2611.28947) | 2026-11-21 | 0.8B 감시 모델이 화면 흐름을 지켜봄. 추론 외 시간 33% 감소 | 언제 모델을 부를지가 중요 |
-| [AOI](https://arxiv.org/abs/2606.29472) | 2026-06-28 | 동작과 분리된 관찰 층. 단계 사이 핵심 프레임을 잡고, 정지 화면에서는 거의 아무것도 만들지 않음 | tapfar와 가장 가까운 구조 |
+| [AOI](https://arxiv.org/abs/2606.29472) | 2026-06-28 | 동작과 분리된 관찰 층. 단계 사이 핵심 프레임을 잡고, 정지 화면에서는 거의 아무것도 만들지 않음 | fast-computer-use와 가장 가까운 구조 |
 | [MiniSkydive](https://arxiv.org/abs/2612.35593), [DuplexOne](https://arxiv.org/abs/2612.40869) | 2026-12 | 듣기·보기와 조작을 동시에 하는 full-duplex 에이전트 | 음성까지 합칠 때 참고 |
 | [LLaVA-OneVision-2.5](https://arxiv.org/abs/2612.38897) | 2026-12-23 | 영상 코덱의 부호화 비용으로 바뀐 블록을 골라 토큰 감소 | 같은 발상의 모델 쪽 구현. 도입하려면 자체 추론 필요 |
 
@@ -107,7 +107,7 @@ arXiv 논문은 초록만 읽었습니다. 수치는 저자 보고값입니다.
 
 ## 4. 시제품 결과 (2026-12-28, Apple M1)
 
-`native/tapfar_stream.swift`로 3절의 게이트를 만들고, 스크린샷을 반복해 비교하는 방식과 나란히 쟀습니다(`scripts/stream_bench.py`, 화면 변화 20번).
+`native/fast_computer_use_stream.swift`로 3절의 게이트를 만들고, 스크린샷을 반복해 비교하는 방식과 나란히 쟀습니다(`scripts/stream_bench.py`, 화면 변화 20번).
 
 | 방식 | 변화 감지 중앙값 | p90 | 놓친 변화 | 내보낸 프레임 | 전송량 | CPU 시간 |
 |---|---|---|---|---|---|---|

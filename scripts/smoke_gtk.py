@@ -4,16 +4,16 @@ import time
 
 from smoke import find_window
 
-from tapfar import engine
+from fast_computer_use import engine
 
 TEXT = "Hello, 안녕 123!"
 
 
 def main() -> None:
-    app = subprocess.Popen(["zenity", "--entry", "--title=tapfar gtk", "--text=input", "--width=400", "--height=300"],
+    app = subprocess.Popen(["zenity", "--entry", "--title=fast-computer-use gtk", "--text=input", "--width=400", "--height=300"],
                            stdout=subprocess.PIPE, text=True, encoding="utf-8")
     try:
-        device = find_window("tapfar gtk")
+        device = find_window("fast-computer-use gtk")
         time.sleep(1)
         engine.type_text(device, TEXT)
         engine.key(device, "return")

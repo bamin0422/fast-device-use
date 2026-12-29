@@ -14,7 +14,7 @@ import Quartz
 from AppKit import NSApplicationActivateIgnoringOtherApps, NSRunningApplication
 from PIL import Image
 
-from tapfar import android
+from fast_computer_use import android
 
 
 class DriverError(RuntimeError):

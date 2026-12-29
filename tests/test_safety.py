@@ -2,7 +2,7 @@
 import unittest
 from unittest import mock
 
-from tapfar import actions, safety
+from fast_computer_use import actions, safety
 
 # 가짜 키. 배포 묶음의 비밀값 검사에 걸리지 않게 실행 중에 이어 붙인다.
 FAKE_KEY = "sk-" + "ant-abcdefghijklmnop"
@@ -44,7 +44,7 @@ class GuardTests(unittest.TestCase):
         win = {"pid": 1, "window_id": 2, "app_name": "Google Chrome"}
         with mock.patch.object(actions, "current_title", return_value="gemini-bridge"):
             with self.assertRaises(actions.ActionError):
-                actions._guard_typing(win, {"text": "검색어"}, "tapfar probe")
+                actions._guard_typing(win, {"text": "검색어"}, "fast-computer-use probe")
 
     def test_secret_is_refused(self):
         with self.assertRaises(actions.ActionError):
@@ -61,7 +61,7 @@ class StopTests(unittest.TestCase):
             safety.checkpoint()
 
     def test_voice_stop_word(self):
-        from tapfar import voice
+        from fast_computer_use import voice
         with mock.patch.object(voice, "speak"):
             self.assertEqual(voice.handle_text("정지"), "stop")
         self.assertIsNotNone(safety.stop_reason())

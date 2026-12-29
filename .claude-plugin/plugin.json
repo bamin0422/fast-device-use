@@ -1,9 +1,9 @@
 {
-  "name": "tapfar",
+  "name": "fast-computer-use",
   "version": "0.1.0",
   "description": "폰·태블릿·컴퓨터를 빠르게 대신 조작하는 MCP 서버",
   "author": {
-    "name": "tapfar"
+    "name": "fast-computer-use"
   },
   "license": "MIT",
   "keywords": [

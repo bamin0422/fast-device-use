@@ -1,5 +1,5 @@
 {
-  "name": "tapfar-video",
+  "name": "fast-computer-use-video",
   "private": true,
   "scripts": {"render": "sh render.sh"},
   "dependencies": {

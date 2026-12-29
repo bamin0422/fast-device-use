@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 
-ADB = os.environ.get("TAPFAR_ADB") or shutil.which("adb") or ""
+ADB = os.environ.get("FAST_COMPUTER_USE_ADB") or shutil.which("adb") or ""
 KEYS = {"return": 66, "enter": 66, "back": 4, "escape": 4, "tab": 61, "delete": 67, "home": 3,
         "space": 62, "up": 19, "down": 20, "left": 21, "right": 22}
 

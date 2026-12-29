@@ -1,14 +1,14 @@
 {
-  "name": "tapfar-local",
+  "name": "fast-computer-use-local",
   "owner": {
-    "name": "tapfar"
+    "name": "fast-computer-use"
   },
   "metadata": {
-    "description": "tapfar 로컬 플러그인 마켓플레이스"
+    "description": "fast-computer-use 로컬 플러그인 마켓플레이스"
   },
   "plugins": [
     {
-      "name": "tapfar",
+      "name": "fast-computer-use",
       "source": "./",
       "description": "폰·태블릿·컴퓨터를 빠르게 대신 조작하는 MCP 서버",
       "version": "0.1.0"

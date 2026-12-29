@@ -1,14 +1,14 @@
-<p align="center"><img src="assets/icon.png" width="128" alt="tapfar"></p>
+<p align="center"><img src="assets/icon.png" width="128" alt="fast-computer-use"></p>
 
 <p align="center"><a href="README.md">English</a> | <b>한국어</b> | <a href="README.ja.md">日本語</a> | <a href="README.zh-CN.md">简体中文</a></p>
 
-# tapfar
+# fast-computer-use
 
-**tapfar는 다른 폰, 태블릿, 컴퓨터를 빠르게 대신 눌러 주는 원격 조작 도구입니다.** 데스크톱 앱이나 브라우저에서 기기 화면을 보며 조작하고, AI 에이전트는 MCP로 같은 엔진을 씁니다. 화면이 바뀔 때만 바뀐 것을 주고받아서 빠릅니다.
+**fast-computer-use는 다른 폰, 태블릿, 컴퓨터를 빠르게 대신 눌러 주는 원격 조작 도구입니다.** 데스크톱 앱이나 브라우저에서 기기 화면을 보며 조작하고, AI 에이전트는 MCP로 같은 엔진을 씁니다. 화면이 바뀔 때만 바뀐 것을 주고받아서 빠릅니다.
 
 플랫폼마다 확인한 수준이 다릅니다. 먼저 [지원 범위](#지원-범위)를 보십시오.
 
-![tapfar](docs/media/ko/architecture.gif)
+![fast-computer-use](docs/media/ko/architecture.gif)
 
 ## 얼마나 빨라졌나
 
@@ -67,8 +67,8 @@ macOS 15 이상(Apple Silicon에서 확인), Xcode 명령줄 도구, [uv](https:
 ```bash
 uv sync
 sh scripts/build.sh            # Swift
-uv run tapfar devices          # 조작할 수 있는 창과 기기 목록
-uv run tapfar serve            # 출력된 주소를 브라우저로 열기
+uv run fast-computer-use devices          # 조작할 수 있는 창과 기기 목록
+uv run fast-computer-use serve            # 출력된 주소를 브라우저로 열기
 ```
 
 ### Windows
@@ -77,8 +77,8 @@ Windows 10 또는 11과 [uv](https://docs.astral.sh/uv/)가 필요합니다. 따
 
 ```bash
 uv sync
-uv run tapfar devices          # 조작할 수 있는 창과 기기 목록
-uv run tapfar serve            # 출력된 주소를 브라우저로 열기
+uv run fast-computer-use devices          # 조작할 수 있는 창과 기기 목록
+uv run fast-computer-use serve            # 출력된 주소를 브라우저로 열기
 ```
 
 ### Linux
@@ -87,13 +87,13 @@ EWMH를 지원하는 창 관리자(GNOME, KDE, Xfce, Openbox 등)를 쓰는 **X1
 
 ```bash
 uv sync
-uv run tapfar devices          # 조작할 수 있는 창과 기기 목록
-uv run tapfar serve            # 출력된 주소를 브라우저로 열기
+uv run fast-computer-use devices          # 조작할 수 있는 창과 기기 목록
+uv run fast-computer-use serve            # 출력된 주소를 브라우저로 열기
 ```
 
 ### 데스크톱 앱 (Tauri 2)
 
-설치 파일(`msi`, `deb`, `AppImage`)은 [cross-platform 워크플로](https://github.com/bamin0422/tapfar/actions/workflows/cross-platform.yml)의 산출물로 받습니다. 서명하지 않았고 창 껍데기만 들어 있어 엔진이 따로 필요합니다. `uv tool install .`로 `tapfar`를 `PATH`에 두거나 `TAPFAR_BIN`을 지정하십시오. macOS에서는 직접 빌드합니다.
+설치 파일(`msi`, `deb`, `AppImage`)은 [cross-platform 워크플로](https://github.com/bamin0422/fast-computer-use/actions/workflows/cross-platform.yml)의 산출물로 받습니다. 서명하지 않았고 창 껍데기만 들어 있어 엔진이 따로 필요합니다. `uv tool install .`로 `fast-computer-use`를 `PATH`에 두거나 `FAST_COMPUTER_USE_BIN`을 지정하십시오. macOS에서는 직접 빌드합니다.
 
 ```bash
 cd app
@@ -103,7 +103,7 @@ npx -y @tauri-apps/cli@2 build
 ## 엔진 API
 
 ```python
-from tapfar import engine
+from fast_computer_use import engine
 
 dev = engine.devices()[0]                 # id, name, kind(mac|windows|linux|iphone|android), width, height
 for jpeg in engine.frames(dev.id):        # 화면이 바뀔 때만 JPEG 한 장
@@ -124,7 +124,7 @@ engine.scroll(dev.id, "down")
 ## AI 에이전트에 붙이기 (MCP)
 
 ```bash
-claude mcp add tapfar -- uv run --quiet --directory /path/to/tapfar tapfar-mcp
+claude mcp add fast-computer-use -- uv run --quiet --directory /path/to/fast-computer-use fast-computer-use-mcp
 ```
 
 도구는 `status`, `list_targets`, `observe`, `act`, `stop`, `resume`, `run_scenario`와 음성 도구입니다. Windows와 Linux에는 아직 접근성 트리와 OCR이 없어 에이전트가 좌표로 눌러야 하며, 키 조합의 `cmd`는 `ctrl`로 바뀝니다.
