@@ -73,6 +73,8 @@ def main() -> None:
         app.kill()
         server.shutdown()
     print(json.dumps(result))
+    if not all(result.values()):
+        print("시험 창 출력(마지막 5줄):", json.dumps(seen[-5:], ensure_ascii=False))
     raise SystemExit(0 if all(result.values()) else 1)
 
 
