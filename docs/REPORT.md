@@ -1,3 +1,47 @@
+# tapfar 작업 보고 (2026-12-29): 다국어 README, 성능 개선, Windows·Linux
+
+## 다국어 README
+
+언어는 4개입니다. [영어](../README.md)(기본), [한국어](../README.ko.md), [일본어](../README.ja.md), [중국어 간체](../README.zh-CN.md). 도표와 영상 5종도 언어별로 따로 렌더했습니다(`docs/media/<언어>/`).
+
+참고한 저장소는 다음과 같습니다.
+
+- [farion1231/cc-switch](https://github.com/farion1231/cc-switch): 맨 위 언어 전환 줄, 루트에 언어별 README 파일.
+- [lobehub/lobe-chat](https://github.com/lobehub/lobe-chat): `README.zh-CN.md`식 파일 이름.
+- [ChatGPTNextWeb/NextChat](https://github.com/ChatGPTNextWeb/NextChat): 영어를 `README.md`로 두고 언어별 파일 분리.
+
+## 성능
+
+자세한 내용은 [PERFORMANCE.md](PERFORMANCE.md)에 있습니다. 부하가 높은 Mac에서 옛 코드와 새 코드를 번갈아 3회씩 잰 중앙값입니다.
+
+| 항목 (macOS) | 전 | 후 |
+|---|---|---|
+| 탭 왕복 | 791ms | 172ms |
+| 가림 확인 `pid_at` | 246ms | 21ms |
+| 앱 활성화 | 235ms | 25ms |
+| 화면 변화 감지 (스트림) | 31ms | 36ms (변경 없는 경로, 잡음) |
+| 이미지 토큰 / 모델 호출 | 2,852 / 2회 | 2,852 / 2회 |
+
+반응 시험(토스트, 자동완성, 버튼)은 부하 때문에 전날 값과 비교할 수 없었습니다. 자동완성 놓침은 옛 코드 2·4·6건, 새 코드 8·7·7건(10회 중)으로 새 코드가 더 많았습니다. 클릭 앞에 0.18초를 넣어도 줄지 않아 원인을 확인하지 못했습니다. 한가할 때 다시 재야 합니다. 화면 중계 3방식은 코드가 저장소에 없어 다시 재지 않았습니다.
+
+## Windows·Linux
+
+CI 결과: https://github.com/bamin0422/tapfar/actions/runs/52462163590 (커밋 `56d46ab`, 두 작업 모두 성공). 산출물은 `tapfar-Windows`(msi), `tapfar-Linux`(deb, AppImage)이며 7일 뒤 지워집니다.
+
+| 확인 수준 | 항목 |
+|---|---|
+| CI에서 동작 확인 | Windows: 단위 시험, 시험 창의 목록·캡처·클릭·한글 입력. Linux X11(Xvfb+Openbox): 같은 항목과 GTK 창의 한글 입력·Enter |
+| CI에서 빌드만 | 데스크톱 앱과 설치 파일(msi, deb, AppImage). 설치하거나 실행하지 않았습니다 |
+| CI에서 불러오기만 | MCP 서버 |
+| 미확인 | 실제 Windows·Linux PC, GPU로 그리는 창(브라우저 등), 배율 100%가 아닌 화면, 다중 모니터, 스크롤, Windows의 특수 키 |
+| 지원하지 않음 | Wayland, 접근성·OCR 대상 찾기, 조작 표시창과 Esc 중지, 음성, YAML 시나리오 |
+
+설치 파일에는 창 껍데기만 들어 있어 엔진(`uv tool install .` 또는 `TAPFAR_BIN`)이 따로 필요합니다. 서명하지 않았습니다. CI에는 macOS를 넣지 않았습니다(private 저장소의 사용 시간 절약).
+
+macOS는 이 Mac에서 단위 시험 19개, `scripts/smoke.py`, 앱 빌드, MCP `list_targets` 호출을 다시 확인했습니다.
+
+---
+
 # tapfar 완성 보고 (2026-12-28)
 
 ## 결과
