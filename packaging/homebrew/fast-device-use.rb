@@ -7,18 +7,18 @@ class FastDeviceUse < Formula
   on_macos do
     on_arm do
       url "https://github.com/bamin0422/fast-device-use/releases/download/v0.1.1/fast-device-use-macos-arm64.tar.gz"
-      sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+      sha256 "3a82c1f5dcdb114a0969e9a79ec86f7b4bae7dffda5e8e951f25f23f6303b7ec"
     end
     on_intel do
       url "https://github.com/bamin0422/fast-device-use/releases/download/v0.1.1/fast-device-use-macos-x64.tar.gz"
-      sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+      sha256 "74716957ef118d46908b8195550417342bcdf4376dcc1fb5f5e3b1ea77e7c216"
     end
   end
 
   on_linux do
     on_intel do
       url "https://github.com/bamin0422/fast-device-use/releases/download/v0.1.1/fast-device-use-linux-x64.tar.gz"
-      sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+      sha256 "f4a5c7971283e399a8d2e21b4571d1b14f7f6ecb426585164f48d938294baf24"
     end
   end
 
