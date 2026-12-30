@@ -67,7 +67,7 @@ In the table, Verified means it has been run on real hardware. CI means it passe
 | Find targets by accessibility or OCR | Verified | — | — |
 | Indicator and Esc stop, voice | Unverified | — | — |
 | YAML scenarios | Verified | — | — |
-| Android over adb | Unverified | Unverified | Unverified |
+| Android over adb | Verified (Android 15, USB) | Unverified | Unverified |
 | iPhone Mirroring | Unverified | — | — |
 
 ## Install and run
