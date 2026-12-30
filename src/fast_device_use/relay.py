@@ -91,7 +91,7 @@ class Relay:
         self.checked = float("-inf")     # 폴링: 마지막으로 끝난 캡처의 시작 시각
         self.seq = 0                     # 바뀐 프레임 수
         self.first_at = float("inf")     # 첫 프레임의 캡처 시각. 조작보다 늦으면 조작 전 기준이 없다
-        self.started = time.monotonic()
+        self.started = time.perf_counter()
         self.last_used = self.started
         self.reason: str | None = None   # 멈춘 이유. None 이면 돌고 있다
         self._cond = threading.Condition()
@@ -120,7 +120,7 @@ class Relay:
         return self.reason is None and not self._stop.is_set()
 
     def touch(self) -> None:
-        self.last_used = time.monotonic()
+        self.last_used = time.perf_counter()
 
     def close(self, reason: str) -> None:
         with self._cond:
@@ -148,7 +148,7 @@ class Relay:
     def _idle_or_stopped(self) -> str | None:
         if safety.STOP.exists():
             return "중지 요청"
-        if time.monotonic() - self.last_used > IDLE_S:
+        if time.perf_counter() - self.last_used > IDLE_S:
             return IDLE_REASON
         return None
 
@@ -165,7 +165,7 @@ class Relay:
             if self.live_since == float("inf"):
                 self.live_since = frame.mono
             first = self.latest is None
-            self.latest, self.latest_at = frame, time.monotonic()
+            self.latest, self.latest_at = frame, time.perf_counter()
             if first:
                 self.first_at = frame.mono  # 첫 프레임은 비교 기준이지 변화가 아니다
             if changed:
@@ -183,7 +183,7 @@ class Relay:
                 if why:
                     self.close(why)
                     break
-                self._inflight = time.monotonic()
+                self._inflight = time.perf_counter()
                 f = capture(self.win)
                 self._publish(f, None, f.mono)
                 self._stop.wait(POLL_S)
@@ -200,7 +200,7 @@ class Relay:
             if self._stop.is_set():
                 p.kill()
             while (frame := engine.read_frame(p.stdout)) is not None:
-                now = time.monotonic()
+                now = time.perf_counter()
                 self._publish(_jpeg_frame(frame[1], self.win, now), True, now)
             self.close("화면 스트림이 끝났습니다(창이 닫혔거나 캡처가 멈춤)")
         except Exception as e:  # noqa: BLE001
@@ -243,13 +243,13 @@ class Relay:
         """기기의 screenrecord H.264 흐름을 디코더 도우미로 풀어 받는다. 시간 제한으로 끝나면 이어 붙인다."""
         try:
             while not self._stop.is_set():
-                t0 = time.monotonic()
+                t0 = time.perf_counter()
                 got = self._android_stream_once()
                 if self._stop.is_set():
                     break
                 if not got:
                     raise RuntimeError("screenrecord 가 화면을 보내지 않았습니다")
-                if time.monotonic() - t0 < ANDROID_TIME_LIMIT - 10:
+                if time.perf_counter() - t0 < ANDROID_TIME_LIMIT - 10:
                     raise RuntimeError("화면 흐름이 끊겼습니다")
         except Exception as e:  # noqa: BLE001 - 부른 쪽이 폴링·단발 캡처로 돌아간다
             gone = not self._stop.is_set() and self.win["serial"] not in {
@@ -266,7 +266,7 @@ class Relay:
         cmd = (f"echo $$; exec screenrecord --output-format=h264 --size={ew}x{eh} "
                f"--time-limit={ANDROID_TIME_LIMIT} -")
         self.live_since = float("inf")
-        self._stream_started = time.monotonic()
+        self._stream_started = time.perf_counter()
         adb_path = android.ADB
         adb = subprocess.Popen([adb_path, "-s", serial, "exec-out", cmd], stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -290,7 +290,7 @@ class Relay:
                 return False
             while (frame := engine.read_frame(dec.stdout)) is not None:
                 head, body = frame
-                now = time.monotonic()
+                now = time.perf_counter()
                 # 도착 시각이 아니라 '늦어도 이때부터의 화면'으로 적는다(기기 인코딩·USB·디코딩 지연 lag 를 뺀다).
                 # 그래야 조작 직전에 찍혀 조작 뒤에 도착한 프레임을 조작 결과로 쓰지 않는다.
                 self._publish(_raw_frame(body, head["w"], head["h"], self.win, now - self.lag), None, now)
@@ -323,14 +323,14 @@ class Relay:
 
     def _watch(self) -> None:
         """스트림은 화면이 그대로면 읽기에서 막혀 있으므로, 유휴·중지·창 닫힘·기기 분리는 따로 본다."""
-        last_check = time.monotonic()
+        last_check = time.perf_counter()
         while not self._stop.wait(0.5):
             why = self._idle_or_stopped()
             if (not why and self.mode == "android_stream" and self.live_since == float("inf")
-                    and time.monotonic() - self._stream_started > FIRST_S):
+                    and time.perf_counter() - self._stream_started > FIRST_S):
                 why = f"{FIRST_S:g}초 안에 첫 화면이 오지 않았습니다"  # 화면이 꺼졌거나 screenrecord 가 멈춤
-            if not why and time.monotonic() - last_check >= WINDOW_CHECK_S:
-                last_check = time.monotonic()
+            if not why and time.perf_counter() - last_check >= WINDOW_CHECK_S:
+                last_check = time.perf_counter()
                 try:
                     if self.mode == "android_stream":
                         if self.win["serial"] not in {d["serial"] for d in android.list_devices()}:
@@ -371,10 +371,10 @@ class Relay:
         return self._ready(f), state
 
     def _current(self, since: float, timeout: float) -> tuple[Frame | None, str]:
-        deadline = time.monotonic() + timeout
+        deadline = time.perf_counter() + timeout
         with self._cond:
             while True:
-                now = time.monotonic()
+                now = time.perf_counter()
                 f = self.latest
                 if f is not None and (f.mono >= since or self._stream_quiet_since(since, now)):
                     return f, "current"
@@ -398,7 +398,7 @@ class Relay:
         deadline = end + max(0.0, timeout)
         with self._cond:
             while True:
-                now = time.monotonic()
+                now = time.perf_counter()
                 f = self.latest
                 after_end = f is not None and (f.mono >= end or self._stream_quiet_since(end, now))
                 changed = self.changed_at >= start
@@ -425,10 +425,10 @@ class Relay:
 
     def wait_change(self, seq: int, timeout: float) -> int:
         """seq 보다 새 프레임이 오거나 timeout 이 지나면 지금 seq 를 돌려준다."""
-        deadline = time.monotonic() + timeout
+        deadline = time.perf_counter() + timeout
         with self._cond:
             while self.seq == seq and self.alive:
-                left = deadline - time.monotonic()
+                left = deadline - time.perf_counter()
                 if left <= 0:
                     break
                 self._cond.wait(min(0.1, left))
@@ -468,7 +468,7 @@ def use(win: dict) -> tuple[Relay | None, str | None]:
     if not win.get("serial") and "window_id" not in win:
         return None, "대상 창 번호가 없습니다"
     k = key_of(win)
-    now = time.monotonic()
+    now = time.perf_counter()
     with _LOCK:
         r = _RELAYS.get(k)
         if r and r.alive:
@@ -504,7 +504,7 @@ _ACTIONS: dict[tuple, tuple[float, float]] = {}  # 대상 → (이번 조작 묶
 
 def begin_action(win: dict) -> float:
     """조작 묶음을 시작한다. 이 시각 뒤에 바뀐 화면을 '조작으로 바뀐 것'으로 센다."""
-    t = time.monotonic()
+    t = time.perf_counter()
     with _LOCK:
         _ACTIONS[key_of(win)] = (t, _ACTIONS.get(key_of(win), (t, t))[1])
     return t
@@ -512,7 +512,7 @@ def begin_action(win: dict) -> float:
 
 def note_action(win: dict) -> float:
     """조작 단계 하나가 끝난 시각을 남긴다. 이후 관찰·글자 찾기는 이 시각 뒤의 화면만 쓴다."""
-    t = time.monotonic()
+    t = time.perf_counter()
     with _LOCK:
         start = _ACTIONS.get(key_of(win), (t, t))[0]
         _ACTIONS[key_of(win)] = (start, t)
@@ -570,7 +570,7 @@ def active() -> list[dict]:
     with _LOCK:
         relays = list(_RELAYS.values())
     return [{"target": ":".join(map(str, r.key)), "mode": r.mode, "frames": r.seq,
-             "idle_s": round(time.monotonic() - r.last_used, 1)} for r in relays if r.alive]
+             "idle_s": round(time.perf_counter() - r.last_used, 1)} for r in relays if r.alive]
 
 
 atexit.register(stop_all)

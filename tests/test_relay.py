@@ -384,7 +384,7 @@ esac
         f, state = r.settled(start, end, 2.0)
         self.assertEqual(state, "changed")
         self.assertEqual(color_of(f), (255, 255, 255))  # 조작 뒤 늦게 온 화면
-        self.assertGreaterEqual(time.monotonic() - r.latest_at, relay.QUIET_S)  # 멈춘 것을 보고 돌려준다
+        self.assertGreaterEqual(time.perf_counter() - r.latest_at, relay.QUIET_S)  # 멈춘 것을 보고 돌려준다
 
     def test_failed_stream_falls_back_to_single_capture_then_polling(self):
         self.decoder("exit 3\n")
@@ -431,7 +431,7 @@ esac
 
 class ModeChoice(unittest.TestCase):
     def test_android_uses_the_stream_only_where_it_can(self):
-        now = time.monotonic()
+        now = time.perf_counter()
         with mock.patch.object(relay, "IS_MAC", True), mock.patch.object(relay, "ANDROID_STREAM", True), \
                 mock.patch.object(engine, "H264_BIN", Path(__file__)):
             self.assertEqual(relay._mode_for(AWIN, now), ("android_stream", None))

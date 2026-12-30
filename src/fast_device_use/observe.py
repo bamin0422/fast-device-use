@@ -77,7 +77,7 @@ class Frame:
     gray: np.ndarray          # 1/4 축소 흑백
     t: float = field(default_factory=time.time)
     capture_ms: float = 0.0
-    mono: float = field(default_factory=time.monotonic)  # 캡처를 시작한 단조 시각. 조작 시각과 비교한다
+    mono: float = field(default_factory=time.perf_counter)  # 캡처를 시작한 단조 시각. 조작 시각과 비교한다
     fmt: str = "png"          # "png" | "jpeg"(Mac 스트림) | "raw"(Android 연속 화면: pixels 만 있고 png 는 relay 가 꺼낼 때 만든다)
     size: tuple[int, int] = (0, 0)  # 이미지 너비, 높이
     pixels: object = None     # fmt 가 "raw" 일 때의 PIL 이미지
@@ -89,7 +89,7 @@ def window_to_screen(win: dict, scale: float, x: float, y: float) -> tuple[float
 
 
 def capture(win: dict, max_dim: int = MAX_DIM) -> Frame:
-    mono, t0 = time.monotonic(), time.perf_counter()
+    mono = t0 = time.perf_counter()
     out = io.BytesIO()
     meta = driver.window_screenshot(win["pid"], win["window_id"], out, max_dim=max_dim)
     png = out.getvalue()
@@ -199,7 +199,7 @@ class Observer:
                     info["recaptured"] = True
                 fitted = relay.fit(f, win)
                 if fitted:
-                    info["frame_age_ms"] = round((time.monotonic() - fitted.mono) * 1000)
+                    info["frame_age_ms"] = round((time.perf_counter() - fitted.mono) * 1000)
                     return fitted, info
                 if r.mode == "stream":
                     r.close(relay.RESIZED_REASON)  # 스트림 크기는 시작 때 정해진다. 다음 호출에서 새로 띄운다
