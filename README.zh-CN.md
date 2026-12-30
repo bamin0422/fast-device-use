@@ -30,7 +30,7 @@ fast-device-use 是一个远程操作手机和电脑的工具。你可以在浏�
 | Linux | x86_64，glibc 2.35 及以上，X11 会话（不支持 Wayland） | 仅 CI |
 | Android | 5.0 及以上，通过 adb 连接 | 已在 Android 15 真机上验证（macOS，USB） |
 | iPhone | Mac 上的 iPhone 镜像 | 未验证 |
-| iPhone | 数据线连接（WebDriverAgent），装有 Xcode 的 macOS | 仅在 iOS 模拟器上验证 |
+| iPhone | 数据线连接（WebDriverAgent），装有 Xcode 的 macOS | 仅在 iOS 模拟器上验证 ([docs/IOS.md](docs/IOS.md)) |
 
 “已验证”表示在真实设备上运行过；“仅 CI”表示只在 GitHub Actions 运行器上测试过。Windows 和 Linux 不能按名称或文字查找目标，代理需要指定坐标点击。各功能的验证情况和最低版本的依据见 [docs/INSTALL.md](docs/INSTALL.md#简体中文)。
 

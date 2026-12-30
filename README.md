@@ -30,7 +30,7 @@ Image tokens are the units a model counts when it reads an image. Larger images 
 | Linux | x86_64, glibc 2.35 or later, X11 session (no Wayland) | CI only |
 | Android | 5.0 or later, connected over adb | Verified on an Android 15 phone (macOS, USB) |
 | iPhone | iPhone Mirroring on a Mac | Not verified |
-| iPhone | USB cable (WebDriverAgent), macOS with Xcode | iOS Simulator only |
+| iPhone | USB cable (WebDriverAgent), macOS with Xcode | iOS Simulator only ([docs/IOS.md](docs/IOS.md)) |
 
 Verified means it has been run on real hardware. CI only means it has been tested on GitHub Actions runners and nowhere else. Windows and Linux cannot find targets by name or text, so an agent has to tap by coordinates there. Feature-by-feature status and the reasons for each minimum version are in [docs/INSTALL.md](docs/INSTALL.md#english).
 

@@ -30,7 +30,7 @@ fast-device-use는 폰과 컴퓨터를 원격으로 조작하는 도구입니다
 | Linux | x86_64, glibc 2.35 이상, X11 세션 (Wayland 미지원) | CI만 |
 | Android | 5.0 이상, adb로 연결 | Android 15 실기 확인 (macOS, USB) |
 | iPhone | Mac의 iPhone 미러링 | 확인 안 함 |
-| iPhone | 케이블 연결(WebDriverAgent), Xcode가 있는 macOS | iOS 시뮬레이터에서만 확인 |
+| iPhone | 케이블 연결(WebDriverAgent), Xcode가 있는 macOS | iOS 시뮬레이터에서만 확인 ([docs/IOS.md](docs/IOS.md)) |
 
 실기 확인은 실제 장비에서 돌려 봤다는 뜻입니다. CI만으로 적은 대상은 GitHub Actions 러너에서만 시험했습니다. Windows와 Linux에서는 이름이나 글자로 대상을 찾지 못하므로 에이전트가 좌표를 지정해 눌러야 합니다. 기능별 확인 상황과 최소 버전의 근거는 [docs/INSTALL.md](docs/INSTALL.md#한국어)에 있습니다.
 

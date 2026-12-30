@@ -30,7 +30,7 @@ fast-device-use は、スマートフォンやコンピューターを遠隔操�
 | Linux | x86_64、glibc 2.35 以降、X11 セッション（Wayland は非対応） | CI のみ |
 | Android | 5.0 以降、adb で接続 | Android 15 の実機で確認済み（macOS、USB） |
 | iPhone | Mac の iPhone ミラーリング | 未確認 |
-| iPhone | ケーブル接続（WebDriverAgent）、Xcode のある macOS | iOS シミュレーターでのみ確認 |
+| iPhone | ケーブル接続（WebDriverAgent）、Xcode のある macOS | iOS シミュレーターでのみ確認 ([docs/IOS.md](docs/IOS.md)) |
 
 「確認済み」は実機で動かしたという意味です。「CI のみ」は GitHub Actions のランナーでしか試していないという意味です。Windows と Linux では名前や文字で対象を探せないため、エージェントは座標を指定してタップする必要があります。機能ごとの確認状況と最低バージョンの根拠は [docs/INSTALL.md](docs/INSTALL.md#日本語) にあります。
 
