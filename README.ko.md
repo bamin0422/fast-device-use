@@ -70,11 +70,11 @@ fast-device-use는 다른 폰, 태블릿, 컴퓨터를 대신 빠르게 눌러 �
 | macOS, Intel | 15.0 이상 | — | 15 (릴리스 빌드) | 실제 Intel Mac |
 | Windows | 10, 11 (x64) | — | Windows Server 2025, x64 | Windows 10·11 데스크톱. Arm64용 빌드는 없고, Arm64의 x64 에뮬레이션도 확인하지 않았습니다 |
 | Linux | x86_64, glibc 2.35 이상, X11 세션 | — | Ubuntu 22.04(glibc 2.35), Xvfb | 실제 데스크톱. Wayland는 지원하지 않습니다. arm64용 빌드는 없습니다 |
-| Android 기기 | 5.0(API 21) 이상 | — | — | 버전별 동작 |
+| Android 기기 | 5.0(API 21) 이상 | 15 (USB, adb) | — | 14 이하. 연속 화면을 180초마다 이어 붙이는 동작(13 이하의 `screenrecord` 최대 길이)은 가짜 도우미로만 시험했습니다 |
 | iPhone | Mac의 iPhone 미러링을 거치므로 Apple의 조건을 따릅니다(macOS 15 이상, iOS 18 이상, Apple Silicon 또는 T2 칩 Mac, 일부 지역 미제공) | — | — | 전체 |
 | Python (소스 설치) | 3.12 이상 | 3.13 (macOS 단위 시험) | 3.12 | 3.14 |
 
-최소 버전의 근거는 다음과 같습니다. macOS용 도우미(`fast_device_use_stream`, `scu_fx`)는 macOS 15.0용으로 빌드됩니다(`vtool -show-build`). Linux 묶음의 `libgcc_s`는 `GLIBC_2.35`가 필요합니다. Android는 5.0부터 생긴 `adb exec-out`을 씁니다. 시스템이 이보다 오래되면 설치 스크립트는 아무것도 받지 않고 멈춥니다.
+최소 버전의 근거는 다음과 같습니다. macOS용 도우미(`fast_device_use_stream`, `fast_device_use_h264`, `scu_fx`)는 macOS 15.0용으로 빌드됩니다(`vtool -show-build`). Linux 묶음의 `libgcc_s`는 `GLIBC_2.35`가 필요합니다. Android는 5.0부터 생긴 `adb exec-out`을 씁니다. Android 연속 화면은 기기에 들어 있는 `screenrecord`의 H.264 출력을 쓰며 macOS에서만 켜집니다. 쓸 수 없는 기기는 폴링 캡처로 돌아갑니다. 시스템이 이보다 오래되면 설치 스크립트는 아무것도 받지 않고 멈춥니다.
 
 Python이나 uv를 미리 설치할 필요는 없습니다. 설치 스크립트는 sudo나 관리자 권한을 쓰지 않으며 사용자 폴더 안에만 설치합니다. 받은 파일은 SHA-256이 맞아야 설치합니다. 설치가 끝나면 터미널을 새로 열어 주세요.
 
@@ -189,10 +189,11 @@ claude mcp add fast-device-use -- fast-device-use mcp
 
 `observe`와 `act`가 화면을 보는 방식(0.1.2 다음 판부터)은 다음과 같습니다.
 
-- 대상마다 relay 하나가 계속 돌며 화면이 바뀔 때만 프레임을 넘깁니다. Mac 창은 ScreenCaptureKit 스트림, Android·Windows·Linux는 폴링 캡처입니다. `observe`, `act(observe=true)`, `wait_for`, 시나리오, `agent_task`가 이것을 함께 쓰고, 최신 프레임과 바뀐 영역을 돌려줍니다.
+- 대상마다 relay 하나가 계속 돌며 화면이 바뀔 때만 프레임을 넘깁니다. Mac 창은 ScreenCaptureKit 스트림입니다. Android는 macOS에서 연속 화면을 씁니다. 기기의 `screenrecord` H.264 출력을 VideoToolbox로 풀며, 기기에 앱을 설치하지 않고 화면을 파일로 남기지 않습니다. 연속 화면을 쓸 수 없는 기기와 Windows·Linux는 폴링 캡처입니다(`FAST_DEVICE_USE_ANDROID_STREAM=0`이면 Android도 폴링). `observe`, `act(observe=true)`, `wait_for`, 시나리오, `agent_task`가 이것을 함께 쓰고, 최신 프레임과 바뀐 영역을 돌려줍니다.
 - `act(observe=true)`는 조작이 끝난 뒤에 받은 프레임만 씁니다. 화면이 바뀌면 멈출 때까지 기다리고, `settle_timeout`초(기본 2초) 안에 바뀌지 않으면 `changed_after_action: false`로 답합니다.
 - 접근성 트리와 OCR은 요청할 때(`observe(include_ax=true)`, 0.1.2까지는 기본값이 `true`)나 이름·글자로 대상을 찾을 때(`click`의 `element`·`text`, `wait_for`, 입력 확인)만 읽습니다.
 - relay가 실패하거나 끊기면 단발 캡처로 돌아가고 `relay: {"used": false, "reason": ...}`로 알립니다. 쓰지 않는 relay는 60초 뒤 멈춥니다(`FAST_DEVICE_USE_RELAY_IDLE_S`). `FAST_DEVICE_USE_RELAY=0`이면 쓰지 않습니다.
+- 실제 Android 15에서 잰 `act(observe=true)` 4단계 시간(5회 중앙값)은 0.1.2가 4.88초, 폴링 relay만 넣은 판이 6.47초였습니다. 폴링 relay는 조작 전에 시작한 캡처가 끝나기를 기다리고 화면이 멈췄는지 한 번 더 찍느라 느려졌습니다. 연속 화면을 넣은 판은 아직 재지 않았습니다. 잰 방법과 구간별 값은 [docs/TESTING.md](docs/TESTING.md)에 있습니다.
 
 ## 보안
 

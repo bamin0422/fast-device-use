@@ -70,11 +70,11 @@ fast-device-use 是一个替你快速操作其他手机、平板和电脑的工�
 | macOS（Intel） | 15.0 及以上 | — | 15（发布构建） | 真机 Intel Mac |
 | Windows | 10、11（x64） | — | Windows Server 2025，x64 | Windows 10、11 桌面版。没有 Arm64 构建，也未验证 Arm64 上的 x64 模拟 |
 | Linux | x86_64，glibc 2.35 及以上，X11 会话 | — | Ubuntu 22.04（glibc 2.35），Xvfb | 真实桌面。不支持 Wayland。没有 arm64 构建 |
-| Android 设备 | 5.0（API 21）及以上 | — | — | 各个版本 |
+| Android 设备 | 5.0（API 21）及以上 | 15（USB，adb） | — | 14 及以下。每 180 秒接续连续画面（13 及以下 `screenrecord` 的上限）只用假辅助程序测试过 |
 | iPhone | 通过 Mac 的 iPhone 镜像操作，因此须满足 Apple 的条件（macOS 15 及以上、iOS 18 及以上、Apple 芯片或配备 T2 芯片的 Mac，部分地区不提供） | — | — | 全部 |
 | Python（源码安装） | 3.12 及以上 | 3.13（macOS 单元测试） | 3.12 | 3.14 |
 
-最低版本的依据：随附的 macOS 辅助程序（`fast_device_use_stream`、`scu_fx`）按 macOS 15.0 构建（`vtool -show-build`）。Linux 包中随附的 `libgcc_s` 需要 `GLIBC_2.35`。Android 使用 5.0 起才有的 `adb exec-out`。系统低于这些版本时，安装脚本不会下载任何文件并直接停止。
+最低版本的依据：随附的 macOS 辅助程序（`fast_device_use_stream`、`fast_device_use_h264`、`scu_fx`）按 macOS 15.0 构建（`vtool -show-build`）。Linux 包中随附的 `libgcc_s` 需要 `GLIBC_2.35`。Android 使用 5.0 起才有的 `adb exec-out`。Android 连续画面使用设备自带 `screenrecord` 的 H.264 输出，只在 macOS 上启用。无法使用的设备退回轮询截图。系统低于这些版本时，安装脚本不会下载任何文件并直接停止。
 
 不用事先安装 Python 或 uv。安装脚本不需要 sudo 或管理员权限，只安装到当前用户目录，并且要 SHA-256 校验通过才会安装。装好后请重新打开一个终端。
 
@@ -189,10 +189,11 @@ claude mcp add fast-device-use -- fast-device-use mcp
 
 `observe` 和 `act` 查看画面的方式（0.1.2 之后的版本起）：
 
-- 每个目标有一个持续运行的 relay，只在画面变化时交出帧。Mac 窗口用 ScreenCaptureKit 流，Android、Windows、Linux 用轮询截图。`observe`、`act(observe=true)`、`wait_for`、场景和 `agent_task` 共用它，返回最新的帧和变化区域。
+- 每个目标有一个持续运行的 relay，只在画面变化时交出帧。Mac 窗口用 ScreenCaptureKit 流。Android 在 macOS 上用连续画面：用 VideoToolbox 解码设备 `screenrecord` 的 H.264 输出，不在设备上安装应用，也不把画面写入文件。无法使用连续画面的设备以及 Windows、Linux 用轮询截图（设置 `FAST_DEVICE_USE_ANDROID_STREAM=0` 时 Android 也轮询）。`observe`、`act(observe=true)`、`wait_for`、场景和 `agent_task` 共用它，返回最新的帧和变化区域。
 - `act(observe=true)` 只使用操作结束之后取得的帧。画面变化时会等到它停止变化；如果 `settle_timeout` 秒（默认 2 秒）内没有变化，就返回 `changed_after_action: false`。
 - 无障碍树和 OCR 只在请求时（`observe(include_ax=true)`，0.1.2 及以前默认是 `true`）或按名称、文字查找目标时（`click` 的 `element`/`text`、`wait_for`、输入确认）读取。
 - relay 失败或断开时退回单次截图，并在 `relay: {"used": false, "reason": ...}` 中说明。不用的 relay 60 秒后停止（`FAST_DEVICE_USE_RELAY_IDLE_S`）。设置 `FAST_DEVICE_USE_RELAY=0` 即不使用。
+- 在真实 Android 15 设备上测得的 `act(observe=true)` 4 步耗时（5 次中位数）：0.1.2 为 4.88 秒，只加入轮询 relay 的版本为 6.47 秒。轮询 relay 要等操作前开始的截图结束，并再截一次确认画面已停止，因此变慢。加入连续画面的版本尚未测量。测量方法和分段数值见 [docs/TESTING.md](docs/TESTING.md)。
 
 ## 安全
 

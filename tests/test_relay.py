@@ -17,6 +17,8 @@ from PIL import Image
 
 from fast_device_use import actions, android, driver, engine, observe, relay, safety, server
 
+REAL_MODE_FOR = relay._mode_for
+
 WIN = {"window_id": 7, "pid": 3, "app_name": "Editor", "title": "doc", "layer": 0, "z_index": 0,
        "bounds": {"x": 10.0, "y": 20.0, "width": 400.0, "height": 300.0}}
 WIN2 = {**WIN, "window_id": 8, "title": "other"}
@@ -63,7 +65,8 @@ class Base(unittest.TestCase):
         safety.clear_stop()
         self.screen = Screen()
         self.patch(relay, "ENABLED", new=True)
-        self.patch(relay, "_use_stream", return_value=False)
+        self.patch(relay, "_mode_for", return_value=("poll", None))
+        self.patch(relay, "ANDROID_STREAM", new=False)  # 진짜 기기에 screenrecord 를 띄우지 않는다
         self.patch(driver, "window_screenshot", side_effect=self.screen.shot)
         self.patch(driver, "window_title", return_value="doc")
         self.patch(driver, "list_windows", return_value=[WIN, WIN2])
@@ -116,7 +119,8 @@ class StaleAndUnchanged(Base):
         r, _ = relay.use(WIN)
         r.current(float("-inf"))
         relay.begin_action(WIN)
-        self.screen.change(7, "red")
+        with self.screen.lock:
+            self.screen.color[7] = "red"  # 1단계가 끝나기 전에 화면이 바뀌었다
         end = relay.note_action(WIN)  # 1단계가 끝남
         f = relay.frame_now(WIN, png_only=True)  # 2단계의 글자 찾기가 쓰는 프레임
         self.assertGreaterEqual(f.mono, end)
@@ -275,7 +279,7 @@ class Stream(Base):
         helper.write_text(f"#!/bin/sh\ncat '{frame}'\nwhile read -r line; do :; done\n")
         helper.chmod(helper.stat().st_mode | stat.S_IEXEC)
         self.patch(engine, "STREAM_BIN", new=helper)
-        relay._use_stream.return_value = True
+        relay._mode_for.return_value = ("stream", None)
 
     def test_stream_frames_and_cleanup(self):
         r, _ = relay.use(WIN)
@@ -302,6 +306,168 @@ class Stream(Base):
         self.assertEqual(r.reason, "대상 창이 닫혔습니다")
         r.join()
         self.assertIsNotNone(r._proc.poll())
+
+
+AWIN = {"window_id": -1, "pid": 0, "serial": "S1", "app_name": "Android", "title": "S1", "layer": 0, "z_index": 0,
+        "bounds": {"x": 0.0, "y": 0.0, "width": 80, "height": 160}}
+
+
+def raw_frame(color, seq=1):
+    body = Image.new("RGB", (80, 160), color).convert("RGBA").tobytes("raw", "BGRA")
+    return json.dumps({"seq": seq, "w": 80, "h": 160, "len": len(body)}).encode() + b"\n" + body
+
+
+@unittest.skipIf(sys.platform == "win32", "가짜 adb·디코더를 셸 스크립트로 띄운다")
+class AndroidStream(Base):
+    """Android 연속 화면: 가짜 adb(screenrecord 흐름 대신 잠자기)와 가짜 디코더(원시 프레임을 씀)로 돈다."""
+
+    def setUp(self):
+        super().setUp()
+        self.screen.color[-1] = "white"
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.log = self.dir / "adb.log"
+        adb = self.dir / "adb"
+        adb.write_text(f"""#!/bin/sh
+echo "$*" >> '{self.log}'
+case "$1" in devices) printf 'List of devices attached\\nS1\\tdevice\\n'; exit 0;; esac
+case "$3" in
+  exec-out) echo 4242; exec sleep 30;;
+  shell) case "$4" in wm) echo 'Physical size: 80x160';; esac; exit 0;;
+esac
+""")
+        adb.chmod(adb.stat().st_mode | stat.S_IEXEC)
+        self.patch(android, "ADB", new=str(adb))
+        android.reset_cache()
+        self.addCleanup(android.reset_cache)
+        (self.dir / "f1").write_bytes(raw_frame("green"))
+        (self.dir / "f2").write_bytes(raw_frame("white", 2))  # 흑백으로도 다른 색
+        self.patch(relay, "ANDROID_STREAM", new=True)
+        self.patch(relay, "IS_MAC", new=True)
+        relay._mode_for.side_effect = REAL_MODE_FOR
+
+    def decoder(self, body: str):
+        dec = self.dir / "dec"
+        dec.write_text("#!/bin/sh\n" + body)
+        dec.chmod(dec.stat().st_mode | stat.S_IEXEC)
+        self.patch(engine, "H264_BIN", new=dec)
+
+    def calls(self, word):
+        return [line for line in self.log.read_text().splitlines() if word in line] if self.log.exists() else []
+
+    def test_frames_without_change_mean_the_screen_is_the_same_and_cleanup_kills_screenrecord(self):
+        self.decoder(f"cat '{self.dir / 'f1'}'\nwhile read -r line; do :; done\n")
+        r, _ = relay.use(AWIN)
+        f, _ = r.current(float("-inf"))
+        self.assertEqual((r.mode, f.fmt), ("android_stream", "png"))  # 꺼낼 때 PNG 로 만든다
+        self.assertEqual(color_of(f)[1], 128)
+        start = relay.begin_action(AWIN)
+        end = relay.note_action(AWIN)
+        f2, state = r.settled(start, end, 0.4)
+        self.assertEqual(state, "unchanged")
+        self.assertIs(relay.frame_now(AWIN).png, f2.png)  # 프레임이 없으면 그대로인 것이라 다시 캡처하지 않는다
+        self.assertEqual(self.screen.calls, 0)
+        self.assertIn("screenrecord --output-format=h264", self.calls("exec-out")[0])
+        procs = list(r._procs)
+        relay.stop_all()
+        self.assertTrue(all(p.poll() is not None for p in procs))
+        self.assertEqual(self.calls("shell kill -INT 4242"), ["-s S1 shell kill -INT 4242"])  # 기기 쪽도 끝낸다
+        self.assertEqual(self.relay_threads(), [])
+
+    def test_change_after_the_action_is_waited_for(self):
+        self.decoder(f"cat '{self.dir / 'f1'}'\nsleep 0.5\ncat '{self.dir / 'f2'}'\nwhile read -r line; do :; done\n")
+        r, _ = relay.use(AWIN)
+        r.current(float("-inf"))
+        start = relay.begin_action(AWIN)
+        end = relay.note_action(AWIN)
+        f, state = r.settled(start, end, 2.0)
+        self.assertEqual(state, "changed")
+        self.assertEqual(color_of(f), (255, 255, 255))  # 조작 뒤 늦게 온 화면
+        self.assertGreaterEqual(time.monotonic() - r.latest_at, relay.QUIET_S)  # 멈춘 것을 보고 돌려준다
+
+    def test_failed_stream_falls_back_to_single_capture_then_polling(self):
+        self.decoder("exit 3\n")
+        res = observe.OBSERVER.observe(AWIN)
+        self.assertFalse(res["relay"]["used"])  # 이번 호출은 단발 캡처
+        self.assertEqual(self.screen.calls, 1)
+        res = observe.OBSERVER.observe(AWIN)
+        self.assertTrue(res["relay"]["used"])  # 다음 호출부터 폴링 relay
+        self.assertEqual(res["relay"]["mode"], "poll")
+        self.assertIn("폴링", res["relay"]["note"])
+
+    def test_no_first_frame_gives_up_and_polls(self):
+        self.patch(relay, "FIRST_S", new=0.3)
+        self.decoder("while read -r line; do :; done\n")  # 화면이 꺼진 기기처럼 아무것도 보내지 않음
+        r, _ = relay.use(AWIN)
+        f, why = r.current(float("-inf"), timeout=2)
+        self.assertIsNone(f)
+        self.assertIn("첫 화면", r.reason)
+        r2, _ = relay.use(AWIN)
+        self.assertEqual((r2.mode, "폴링" in (r2.note or "")), ("poll", True))
+
+    def test_stream_that_dies_after_a_change_does_not_hand_over_its_last_frame(self):
+        self.decoder(f"cat '{self.dir / 'f1'}'\nsleep 0.3\ncat '{self.dir / 'f2'}'\nexit 2\n")
+        r, _ = relay.use(AWIN)
+        r.current(float("-inf"))
+        start = relay.begin_action(AWIN)
+        end = relay.note_action(AWIN)
+        f, why = r.settled(start, end, 2.0)
+        self.assertIsNone(f)  # 끊긴 흐름의 마지막 프레임 대신 단발 캡처로 넘긴다
+        self.assertIn("멈췄습니다", why)
+
+    def test_time_limit_end_is_spliced(self):
+        self.patch(relay, "ANDROID_TIME_LIMIT", new=5)  # 끝나면 늘 시간 제한으로 본다
+        self.decoder(f"cat '{self.dir / 'f1'}'\nexit 0\n")
+        r, _ = relay.use(AWIN)
+        r.current(float("-inf"))
+        deadline = time.monotonic() + 3
+        while len(self.calls("exec-out")) < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertGreaterEqual(len(self.calls("exec-out")), 2)  # 이어 붙였다
+        self.assertTrue(r.alive)
+        self.assertGreaterEqual(len(self.calls("shell kill -INT 4242")), 1)
+
+
+class ModeChoice(unittest.TestCase):
+    def test_android_uses_the_stream_only_where_it_can(self):
+        now = time.monotonic()
+        with mock.patch.object(relay, "IS_MAC", True), mock.patch.object(relay, "ANDROID_STREAM", True), \
+                mock.patch.object(engine, "H264_BIN", Path(__file__)):
+            self.assertEqual(relay._mode_for(AWIN, now), ("android_stream", None))
+            with mock.patch.dict(relay._NO_STREAM, {"S1": (now, "screenrecord 없음")}):
+                mode, note = relay._mode_for(AWIN, now)
+                self.assertEqual(mode, "poll")
+                self.assertIn("screenrecord 없음", note)
+                self.assertEqual(relay._mode_for(AWIN, now + relay.STREAM_RETRY_S + 1)[0], "android_stream")
+        with mock.patch.object(relay, "IS_MAC", False):
+            self.assertEqual(relay._mode_for(AWIN, now)[0], "poll")  # 디코더 도우미는 macOS 만
+        with mock.patch.object(relay, "IS_MAC", True), mock.patch.object(relay, "ANDROID_STREAM", False):
+            self.assertEqual(relay._mode_for(AWIN, now)[0], "poll")
+        with mock.patch.object(relay, "IS_MAC", True), mock.patch.object(engine, "H264_BIN", Path("/nonexistent")):
+            self.assertEqual(relay._mode_for(AWIN, now)[0], "poll")
+
+
+class PollKick(Base):
+    def test_capture_starts_right_after_the_action_instead_of_waiting_for_the_old_one(self):
+        slow = self.screen.shot
+
+        def shot(*a, **kw):
+            time.sleep(0.6)
+            return slow(*a, **kw)
+        driver.window_screenshot.side_effect = shot
+        r, _ = relay.use(WIN)
+        r.current(float("-inf"))
+        seen = r._inflight
+        while r._inflight == seen:  # 폴링 캡처 하나가 막 시작한 때를 고른다
+            time.sleep(0.005)
+        start = relay.begin_action(WIN)
+        end = relay.note_action(WIN)
+        t = time.monotonic()
+        f, _ = r.current(end, timeout=2)
+        self.assertGreaterEqual(f.mono, end)
+        self.assertLess(time.monotonic() - t, 1.0)  # 도는 캡처(0.6초)를 기다린 뒤 새로 찍으면 1.2초 넘게 걸린다
+        del start
 
 
 class AndroidListCache(unittest.TestCase):

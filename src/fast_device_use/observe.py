@@ -78,8 +78,9 @@ class Frame:
     t: float = field(default_factory=time.time)
     capture_ms: float = 0.0
     mono: float = field(default_factory=time.monotonic)  # 캡처를 시작한 단조 시각. 조작 시각과 비교한다
-    fmt: str = "png"
+    fmt: str = "png"          # "png" | "jpeg"(Mac 스트림) | "raw"(Android 연속 화면: pixels 만 있고 png 는 relay 가 꺼낼 때 만든다)
     size: tuple[int, int] = (0, 0)  # 이미지 너비, 높이
+    pixels: object = None     # fmt 가 "raw" 일 때의 PIL 이미지
 
 
 def window_to_screen(win: dict, scale: float, x: float, y: float) -> tuple[float, float]:
@@ -191,7 +192,9 @@ class Observer:
                 f, state = r.current(end)
             if f is not None:
                 info = {"used": True, "mode": r.mode, "state": state}
-                if f.mono < end:  # 스트림이 조작 뒤 새 프레임을 보내지 않음: 바뀐 양이 문턱 아래일 수 있어 새로 찍는다
+                if r.note:
+                    info["note"] = r.note
+                if f.mono < end and not r.complete:  # Mac 스트림이 조작 뒤 새 프레임을 보내지 않음: 바뀐 양이 문턱 아래일 수 있어 새로 찍는다
                     f = capture(win)
                     info["recaptured"] = True
                 fitted = relay.fit(f, win)

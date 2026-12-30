@@ -70,11 +70,11 @@ In the table, Verified means it has been run on real hardware. CI means it passe
 | macOS, Intel | 15.0 or later | — | 15 (release build) | Real Intel Macs |
 | Windows | 10 or 11, x64 | — | Windows Server 2025, x64 | Windows 10 and 11 desktops. There is no Arm64 build, and x64 emulation on Arm64 has not been checked |
 | Linux | x86_64, glibc 2.35 or later, X11 session | — | Ubuntu 22.04 (glibc 2.35) under Xvfb | Real desktops. Wayland is not supported. There is no arm64 build |
-| Android device | 5.0 (API 21) or later | — | — | Each Android version |
+| Android device | 5.0 (API 21) or later | 15 (USB, adb) | — | 14 and earlier. Splicing the continuous screen every 180 seconds (the `screenrecord` limit on 13 and earlier) was tested only with a fake helper |
 | iPhone | Through iPhone Mirroring on a Mac, so Apple's requirements apply (macOS 15 or later, iOS 18 or later, Apple silicon or a Mac with the T2 chip, not offered in every region) | — | — | All |
 | Python (source install) | 3.12 or later | 3.13 (unit tests on macOS) | 3.12 | 3.14 |
 
-Where the minimums come from: the bundled macOS helpers (`fast_device_use_stream`, `scu_fx`) are built for macOS 15.0 (`vtool -show-build`). The bundled `libgcc_s` on Linux needs `GLIBC_2.35`. Android needs `adb exec-out`, which arrived in Android 5.0. The installers stop before downloading anything when the system is older.
+Where the minimums come from: the bundled macOS helpers (`fast_device_use_stream`, `fast_device_use_h264`, `scu_fx`) are built for macOS 15.0 (`vtool -show-build`). The bundled `libgcc_s` on Linux needs `GLIBC_2.35`. Android needs `adb exec-out`, which arrived in Android 5.0. The Android continuous screen uses the H.264 output of the device's own `screenrecord` and is turned on only on macOS. Devices that cannot provide it fall back to polling capture. The installers stop before downloading anything when the system is older.
 
 You don't need Python or uv. The installer puts one self-contained folder in your user directory, without sudo or admin rights, and only installs it if the SHA-256 matches. Open a new terminal once it finishes.
 
@@ -189,10 +189,11 @@ The tools are `status`, `list_targets`, `observe`, `act`, `stop`, `resume`, `run
 
 How `observe` and `act` see the screen (since the version after 0.1.2):
 
-- Each target gets one relay that keeps running and hands over a frame only when the screen changes: the ScreenCaptureKit stream for Mac windows, a polling capture for Android, Windows and Linux. `observe`, `act(observe=true)`, `wait_for`, scenarios and `agent_task` share it, and return the latest frame and the changed region.
+- Each target gets one relay that keeps running and hands over a frame only when the screen changes: the ScreenCaptureKit stream for Mac windows. On macOS, Android uses a continuous screen: the H.264 output of the device's `screenrecord`, decoded with VideoToolbox, without installing an app on the device or writing the screen to a file. Devices without it, and Windows and Linux, use a polling capture (`FAST_DEVICE_USE_ANDROID_STREAM=0` makes Android poll too). `observe`, `act(observe=true)`, `wait_for`, scenarios and `agent_task` share it, and return the latest frame and the changed region.
 - `act(observe=true)` uses only frames captured after the action finished. When the screen changes it waits until it stops changing; when it does not change within `settle_timeout` seconds (default 2) it answers `changed_after_action: false`.
 - The accessibility tree and OCR are read only when asked for (`observe(include_ax=true)`, which defaulted to `true` up to 0.1.2) or when a target is found by name or text (`click` with `element`/`text`, `wait_for`, typing checks).
 - If the relay fails or disconnects, the call falls back to a single capture and says so in `relay: {"used": false, "reason": ...}`. An unused relay stops after 60 seconds (`FAST_DEVICE_USE_RELAY_IDLE_S`); `FAST_DEVICE_USE_RELAY=0` turns it off.
+- On a real Android 15 device, four `act(observe=true)` steps took 4.88 seconds with 0.1.2 and 6.47 seconds with the polling relay alone (median of 5). The polling relay waited for a capture started before the action and took one more capture to see that the screen had stopped. The build with the continuous screen has not been measured yet. Method and per-phase numbers are in [docs/TESTING.md](docs/TESTING.md).
 
 ## Security
 

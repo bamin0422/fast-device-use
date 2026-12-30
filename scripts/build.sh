@@ -1,9 +1,10 @@
 #!/bin/sh
-# 네이티브 도우미(스트림, 커서 효과, 음성 인식)를 빌드한다. 산출물은 native/bin/ 에 두며 커밋하지 않는다.
+# 네이티브 도우미(Mac 창 스트림, Android 연속 화면 디코더, 커서 효과, 음성 인식)를 빌드한다. 산출물은 native/bin/ 에 두며 커밋하지 않는다.
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p native/bin
 swiftc -O -swift-version 5 native/fast_device_use_stream.swift -o native/bin/fast_device_use_stream
+swiftc -O -swift-version 5 native/fast_device_use_h264.swift -o native/bin/fast_device_use_h264
 swiftc -O -swift-version 5 native/fx/scu_fx.swift -o native/bin/scu_fx
 app=native/bin/FastDeviceUseSTT.app/Contents
 mkdir -p "$app/MacOS"

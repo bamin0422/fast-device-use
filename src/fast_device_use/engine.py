@@ -24,6 +24,7 @@ from PIL import Image
 from fast_device_use import android, driver, safety
 
 STREAM_BIN = safety.ROOT / "native" / "bin" / "fast_device_use_stream"
+H264_BIN = safety.ROOT / "native" / "bin" / "fast_device_use_h264"  # Android 연속 화면(screenrecord H.264) 디코더, macOS 만
 PIX_DELTA = 18
 CHANGE_MIN = 0.001
 DESKTOP_KIND = {"darwin": "mac", "win32": "windows"}.get(sys.platform, "linux")

@@ -1,12 +1,14 @@
 """대상마다 하나씩 도는 relay(화면이 바뀔 때만 프레임을 넘기는 흐름)를 관찰·조작이 함께 쓴다.
 
 브라우저 화면(serve)이 쓰는 engine.frames 와 같은 경로다. Mac 창은 ScreenCaptureKit 스트림
-(native/bin/fast_device_use_stream), Android·Windows·Linux 는 폴링 캡처다.
+(native/bin/fast_device_use_stream), Android 는 macOS 에서 기기의 screenrecord H.264 흐름을 VideoToolbox 로 푸는
+연속 화면(native/bin/fast_device_use_h264, 기기에 앱을 설치하지 않는다), 그 밖은 폴링 캡처다.
+연속 화면을 쓸 수 없는 기기(screenrecord 가 없거나 형식을 지원하지 않음, 디코더 없음)는 폴링으로 돌아간다.
 
 - observe, act(observe=true), wait_for, 시나리오, agent_task 가 대상 하나당 relay 하나를 같이 쓴다.
 - 조작 뒤 결과는 조작이 끝난 뒤에 시작한 캡처(또는 도착한 스트림 프레임)만 쓴다. 조작 전 프레임을 결과로 내지 않는다.
 - relay 가 실패하거나 끊기면 부른 쪽이 단발 캡처로 돌아가고, 결과의 "relay" 항목에 그 사실을 적는다.
-- 프레임은 메모리에만 둔다. 쓰지 않으면 IDLE_S 초 뒤, 그리고 중지 요청·창 닫힘·기기 분리·프로세스 종료 때 멈추며
+- 프레임은 메모리에만 둔다. screenrecord 는 파일 대신 표준 출력("-")으로만 보낸다. 쓰지 않으면 IDLE_S 초 뒤, 그리고 중지 요청·창 닫힘·기기 분리·프로세스 종료 때 멈추며
   도우미 프로세스를 끝낸다.
 """
 from __future__ import annotations
@@ -14,6 +16,7 @@ from __future__ import annotations
 import atexit
 import io
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -23,7 +26,7 @@ from dataclasses import replace
 import numpy as np
 from PIL import Image
 
-from fast_device_use import driver, engine, safety
+from fast_device_use import android, driver, engine, safety
 from fast_device_use.observe import MAX_DIM, Frame, capture
 
 ENABLED = os.environ.get("FAST_DEVICE_USE_RELAY", "1") != "0"
@@ -33,15 +36,34 @@ FIRST_S = 5.0          # relay 를 막 띄웠을 때 첫 프레임을 기다리�
 POLL_S = 0.03          # 폴링 캡처 사이의 쉼
 QUIET_S = 0.3          # 스트림: 마지막 프레임 뒤 이만큼 새 프레임이 없으면 화면이 멈췄다고 본다
 STREAM_LAG_S = 0.15    # 스트림: 기준 시각 뒤 이만큼 지나도록 프레임이 없으면 그 사이 바뀐 것이 없다고 본다
+ANDROID_STREAM = os.environ.get("FAST_DEVICE_USE_ANDROID_STREAM", "1") != "0"
+ANDROID_LAG_S = 0.25   # Android 연속 화면: 기기 인코딩·USB·디코딩 지연을 넉넉히 잡은 값
+ANDROID_TIME_LIMIT = 180  # screenrecord 한 번의 길이(Android 13 이하는 180초가 최대). 끝나면 이어 붙인다
+STREAM_RETRY_S = 60.0  # Android 연속 화면이 실패한 기기는 이 시간 동안 폴링한다
 RETRY_S = 5.0          # 끊긴 relay 를 다시 띄우기 전에 단발 캡처로 지내는 시간
 WINDOW_CHECK_S = 2.0   # 스트림: 대상 창이 아직 있는지 보는 간격
 IDLE_REASON = "쓰지 않아 멈춤"
+UNPLUGGED = "기기가 분리되었습니다"
 RESIZED_REASON = "창 크기가 바뀌어 다시 띄움"
 QUIET_REASONS = (IDLE_REASON, RESIZED_REASON)  # 실패가 아니므로 다음 호출에서 바로 다시 띄운다
 
 
 def key_of(win: dict) -> tuple:
     return ("android", win["serial"]) if win.get("serial") else ("window", win["window_id"])
+
+
+def out_size(width: float, height: float) -> tuple[int, int]:
+    """폴링 캡처(observe.capture 의 thumbnail)와 같은 크기."""
+    img = Image.new("L", (int(width), int(height)))
+    img.thumbnail((MAX_DIM, MAX_DIM))
+    return img.size
+
+
+def _raw_frame(body: bytes, w: int, h: int, win: dict, mono: float) -> Frame:
+    img = Image.frombuffer("RGBA", (w, h), body, "raw", "BGRA", 0, 1)
+    gray = np.asarray(img.convert("L").reduce(4), dtype=np.int16)
+    return Frame(png=b"", win=win, scale=w / win["bounds"]["width"], gray=gray, mono=mono,
+                 fmt="raw", size=(w, h), pixels=img)
 
 
 def _jpeg_frame(jpeg: bytes, win: dict, mono: float) -> Frame:
@@ -54,10 +76,15 @@ def _jpeg_frame(jpeg: bytes, win: dict, mono: float) -> Frame:
 class Relay:
     """대상 하나의 최신 프레임을 계속 받아 둔다."""
 
-    def __init__(self, win: dict, *, stream: bool):
+    def __init__(self, win: dict, *, mode: str):
         self.win = dict(win)
         self.key = key_of(win)
-        self.mode = "stream" if stream else "poll"
+        self.mode = mode                 # "poll" | "stream"(Mac 창) | "android_stream"
+        # complete: 화면이 조금이라도 바뀌면 프레임이 온다(H.264 인코더). 프레임이 없으면 그대로인 것이다.
+        self.complete = mode == "android_stream"
+        self.lag = ANDROID_LAG_S if mode == "android_stream" else STREAM_LAG_S
+        self.live_since = float("inf")   # 스트림: 지금 흐름의 첫 프레임이 온 시각. 다시 띄우는 동안 inf
+        self.note: str | None = None     # 결과에 덧붙일 안내(예: 연속 화면을 못 써 폴링함)
         self.latest: Frame | None = None    # 가장 최근 프레임. 폴링은 바뀌지 않았어도 캡처마다 바꾼다(작은 변화도 담기게)
         self.latest_at = float("-inf")   # 최신 프레임이 들어온 단조 시각
         self.changed_at = float("-inf")  # 화면이 바뀐 것을 본 프레임의 캡처 시각
@@ -70,11 +97,18 @@ class Relay:
         self._cond = threading.Condition()
         self._stop = threading.Event()
         self._proc: subprocess.Popen | None = None
+        self._procs: list[subprocess.Popen] = []  # Android 연속 화면: adb, 디코더
         self._threads: list[threading.Thread] = []
+        self._prev_gray = None           # 마지막으로 '바뀐' 프레임의 축소 흑백(변화 판정 기준)
+        self._inflight = float("-inf")   # 폴링: 지금 도는 캡처의 시작 시각
+        self._kicking = False
+        self._ready_cache: tuple | None = None
+        self._stream_started = float("inf")  # Android 연속 화면: 지금 screenrecord 를 띄운 시각
 
     # -- 수명 --
     def start(self) -> Relay:
-        targets = [self._run_stream, self._watch] if self.mode == "stream" else [self._run_poll]
+        targets = {"stream": [self._run_stream, self._watch], "android_stream": [self._run_android_stream, self._watch],
+                   "poll": [self._run_poll]}[self.mode]
         for target in targets:
             t = threading.Thread(target=target, name=f"relay-{self.key}", daemon=True)
             self._threads.append(t)
@@ -94,20 +128,22 @@ class Relay:
                 self.reason = reason
             self._stop.set()
             self._cond.notify_all()
-        p = self._proc
-        if p and p.poll() is None:
-            p.kill()
+        for p in (self._proc, *self._procs):
+            if p and p.poll() is None:
+                p.kill()
 
     def join(self, timeout: float = 3.0) -> None:
+        if self.mode == "android_stream":
+            timeout = max(timeout, 7.0)  # 기기의 screenrecord 를 끝내는 adb 호출(최대 3초)과 기다림이 끝나도록
         for t in self._threads:
             if t is not threading.current_thread():
                 t.join(timeout)
-        p = self._proc
-        if p:
-            try:
-                p.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                pass
+        for p in (self._proc, *self._procs):
+            if p:
+                try:
+                    p.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    pass
 
     def _idle_or_stopped(self) -> str | None:
         if safety.STOP.exists():
@@ -117,32 +153,39 @@ class Relay:
         return None
 
     # -- 받기 --
-    def _publish(self, frame: Frame, changed: bool, checked_at: float) -> None:
+    def _publish(self, frame: Frame, changed: bool | None, checked_at: float) -> None:
+        """changed 가 None 이면 마지막으로 바뀐 프레임과 비교해 정한다."""
         with self._cond:
+            if self.latest is not None and frame.mono < self.latest.mono:
+                return  # 늦게 끝난 옛 캡처(조작 직후 따로 띄운 캡처와 겹친 경우)
+            if changed is None:
+                changed = engine.changed(self._prev_gray, frame.gray)
+                if changed:
+                    self._prev_gray = frame.gray
+            if self.live_since == float("inf"):
+                self.live_since = frame.mono
             first = self.latest is None
             self.latest, self.latest_at = frame, time.monotonic()
             if first:
                 self.first_at = frame.mono  # 첫 프레임은 비교 기준이지 변화가 아니다
             if changed:
                 if not first:
-                    self.changed_at = frame.mono
+                    # Android 연속 화면은 도착 시각으로 센다: 조작 뒤 도착한 변화를 조작으로 바뀐 것으로 본다
+                    self.changed_at = checked_at if self.complete else frame.mono
                 self.seq += 1
             self.checked = max(self.checked, checked_at)
             self._cond.notify_all()
 
     def _run_poll(self) -> None:
-        prev = None
         try:
             while not self._stop.is_set():
                 why = self._idle_or_stopped()
                 if why:
                     self.close(why)
                     break
+                self._inflight = time.monotonic()
                 f = capture(self.win)
-                changed = engine.changed(prev, f.gray)
-                if changed:
-                    prev = f.gray
-                self._publish(f, changed, f.mono)
+                self._publish(f, None, f.mono)
                 self._stop.wait(POLL_S)
         except Exception as e:  # noqa: BLE001 - 창 닫힘, 기기 분리, adb 멈춤 등. 부른 쪽이 단발 캡처로 돌아간다
             self.close(f"{type(e).__name__}: {e}"[:200])
@@ -179,17 +222,123 @@ class Relay:
                         except OSError:
                             pass
 
+    def kick(self, end: float) -> None:
+        """폴링: 조작이 끝났는데 도는 캡처가 조작 전에 시작했으면, 기다리지 않고 캡처 하나를 따로 시작한다."""
+        with self._cond:
+            if self.mode != "poll" or not self.alive or self._kicking or self._inflight >= end:
+                return
+            self._kicking = True
+
+        def run():
+            try:
+                f = capture(self.win)
+                self._publish(f, None, f.mono)
+            except Exception:  # noqa: BLE001 - 도는 폴링이 다음 캡처를 한다
+                pass
+            finally:
+                self._kicking = False
+        threading.Thread(target=run, name=f"relay-kick-{self.key}", daemon=True).start()
+
+    def _run_android_stream(self) -> None:
+        """기기의 screenrecord H.264 흐름을 디코더 도우미로 풀어 받는다. 시간 제한으로 끝나면 이어 붙인다."""
+        try:
+            while not self._stop.is_set():
+                t0 = time.monotonic()
+                got = self._android_stream_once()
+                if self._stop.is_set():
+                    break
+                if not got:
+                    raise RuntimeError("screenrecord 가 화면을 보내지 않았습니다")
+                if time.monotonic() - t0 < ANDROID_TIME_LIMIT - 10:
+                    raise RuntimeError("화면 흐름이 끊겼습니다")
+        except Exception as e:  # noqa: BLE001 - 부른 쪽이 폴링·단발 캡처로 돌아간다
+            gone = not self._stop.is_set() and self.win["serial"] not in {
+                d["serial"] for d in android.list_devices(fresh=True)}
+            self.close(UNPLUGGED if gone else f"{type(e).__name__}: {e}"[:200])
+        finally:
+            self.close("멈춤")
+
+    def _android_stream_once(self) -> bool:
+        serial = self.win["serial"]
+        b = self.win["bounds"]
+        w, h = out_size(b["width"], b["height"])
+        ew, eh = (w + 15) // 16 * 16, (h + 15) // 16 * 16  # 인코더가 받는 크기. 디코더가 w×h 로 맞춘다
+        cmd = (f"echo $$; exec screenrecord --output-format=h264 --size={ew}x{eh} "
+               f"--time-limit={ANDROID_TIME_LIMIT} -")
+        self.live_since = float("inf")
+        self._stream_started = time.monotonic()
+        adb_path = android.ADB
+        adb = subprocess.Popen([adb_path, "-s", serial, "exec-out", cmd], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self._procs = [adb]
+        remote = None
+        got = False
+        try:
+            line = b""
+            while len(line) < 16 and not line.endswith(b"\n"):  # 한 바이트씩: 뒤따르는 화면 바이트를 버퍼에 삼키지 않게
+                c = os.read(adb.stdout.fileno(), 1)
+                if not c:
+                    break
+                line += c
+            if not line.strip().isdigit():
+                return False
+            remote = line.strip().decode()
+            dec = subprocess.Popen([str(engine.H264_BIN), str(w), str(h)], stdin=adb.stdout,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            self._procs = [adb, dec]
+            if self._stop.is_set():
+                return False
+            while (frame := engine.read_frame(dec.stdout)) is not None:
+                head, body = frame
+                now = time.monotonic()
+                # 도착 시각이 아니라 '늦어도 이때부터의 화면'으로 적는다(기기 인코딩·USB·디코딩 지연 lag 를 뺀다).
+                # 그래야 조작 직전에 찍혀 조작 뒤에 도착한 프레임을 조작 결과로 쓰지 않는다.
+                self._publish(_raw_frame(body, head["w"], head["h"], self.win, now - self.lag), None, now)
+                got = True
+            return got
+        finally:
+            self.live_since = float("inf")
+            # 시간 제한으로 스스로 끝남(우리가 끝낸 것은 음수 코드): 같은 PID 를 다른 프로세스가 받았을 수 있어 신호를 보내지 않는다
+            ended_by_itself = adb.poll() is not None and adb.returncode >= 0
+            for p in self._procs:
+                if p.poll() is None:
+                    p.kill()
+            if remote and not ended_by_itself:  # adb 를 끊어도 기기의 screenrecord 는 화면이 바뀔 때까지 남으므로 직접 끝낸다
+                try:
+                    subprocess.run([adb_path, "-s", serial, "shell", "kill", "-INT", shlex.quote(remote)],
+                                   capture_output=True, timeout=3)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            for p in self._procs:
+                try:
+                    p.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    pass
+                for pipe in (p.stdout,):
+                    if pipe:
+                        try:
+                            pipe.close()
+                        except OSError:
+                            pass
+
     def _watch(self) -> None:
-        """스트림은 화면이 그대로면 읽기에서 막혀 있으므로, 유휴·중지·창 닫힘은 따로 본다."""
+        """스트림은 화면이 그대로면 읽기에서 막혀 있으므로, 유휴·중지·창 닫힘·기기 분리는 따로 본다."""
         last_check = time.monotonic()
         while not self._stop.wait(0.5):
             why = self._idle_or_stopped()
+            if (not why and self.mode == "android_stream" and self.live_since == float("inf")
+                    and time.monotonic() - self._stream_started > FIRST_S):
+                why = f"{FIRST_S:g}초 안에 첫 화면이 오지 않았습니다"  # 화면이 꺼졌거나 screenrecord 가 멈춤
             if not why and time.monotonic() - last_check >= WINDOW_CHECK_S:
                 last_check = time.monotonic()
                 try:
-                    ids = {w["window_id"] for w in driver.list_windows(on_screen_only=False, devices=False)}
-                    if self.win["window_id"] not in ids:
-                        why = "대상 창이 닫혔습니다"
+                    if self.mode == "android_stream":
+                        if self.win["serial"] not in {d["serial"] for d in android.list_devices()}:
+                            why = UNPLUGGED
+                    else:
+                        ids = {w["window_id"] for w in driver.list_windows(on_screen_only=False, devices=False)}
+                        if self.win["window_id"] not in ids:
+                            why = "대상 창이 닫혔습니다"
                 except Exception:  # noqa: BLE001 - 목록을 못 읽으면 다음에 다시 본다
                     pass
             if why:
@@ -197,15 +346,37 @@ class Relay:
                 break
 
     # -- 꺼내기 --
-    # 폴링 프레임은 늘 마지막 캡처다. 스트림은 바뀔 때만 오므로, 기준 시각보다 먼저 온 프레임은 부른 쪽이 새로 캡처한다.
+    # 폴링 프레임은 늘 마지막 캡처다. 스트림은 바뀔 때만 오므로, 흐름이 since 전부터 이어졌고 since 뒤 lag 가
+    # 지나도록 새 프레임이 없으면 마지막 프레임이 지금 화면이다. Mac 스트림은 작은 변화를 보내지 않으므로
+    # (complete=False) 기준 시각보다 먼저 온 프레임은 부른 쪽이 새로 캡처한다.
+    def _stream_quiet_since(self, t: float, now: float) -> bool:
+        return self.mode != "poll" and self.live_since <= t and now >= t + self.lag
+
+    def _ready(self, f: Frame | None) -> Frame | None:
+        """Android 연속 화면 프레임은 꺼낼 때 PNG 로 만든다(전환 중 프레임마다 만들지 않도록)."""
+        if f is None or f.fmt != "raw":
+            return f
+        cached = self._ready_cache
+        if cached and cached[0] is f:
+            return cached[1]
+        out = io.BytesIO()
+        f.pixels.convert("RGB").save(out, "PNG", compress_level=1)
+        done = replace(f, png=out.getvalue(), fmt="png", pixels=None)
+        self._ready_cache = (f, done)
+        return done
+
     def current(self, since: float, timeout: float = FIRST_S) -> tuple[Frame | None, str]:
         """since 시각 이후의 화면. 폴링은 since 뒤에 시작한 캡처를 기다린다."""
+        f, state = self._current(since, timeout)
+        return self._ready(f), state
+
+    def _current(self, since: float, timeout: float) -> tuple[Frame | None, str]:
         deadline = time.monotonic() + timeout
         with self._cond:
             while True:
                 now = time.monotonic()
                 f = self.latest
-                if f is not None and (f.mono >= since or (self.mode == "stream" and now >= since + STREAM_LAG_S)):
+                if f is not None and (f.mono >= since or self._stream_quiet_since(since, now)):
                     return f, "current"
                 if not self.alive:
                     return None, f"relay 가 멈췄습니다: {self.reason}"
@@ -220,18 +391,24 @@ class Relay:
         no_baseline(조작 전 프레임이 없어 바뀌었는지 모름. 부른 쪽이 이전 보고 화면과 비교한다).
         조작이 진행되는 동안 바뀐 것도 바뀐 것으로 센다. 조작 뒤 화면을 보지 못했으면 (None, 이유).
         """
+        f, state = self._settled(start, end, timeout)
+        return self._ready(f), state
+
+    def _settled(self, start: float, end: float, timeout: float) -> tuple[Frame | None, str]:
         deadline = end + max(0.0, timeout)
         with self._cond:
             while True:
                 now = time.monotonic()
                 f = self.latest
-                after_end = f is not None and (f.mono >= end if self.mode == "poll" else now >= end + STREAM_LAG_S)
+                after_end = f is not None and (f.mono >= end or self._stream_quiet_since(end, now))
                 changed = self.changed_at >= start
                 if changed and after_end:
                     stable = self.checked > self.changed_at if self.mode == "poll" else now - self.latest_at >= QUIET_S
                     if stable:
                         return f, "changed"
-                    if now >= deadline or not self.alive:
+                    if not self.alive:  # 끊긴 흐름의 마지막 프레임은 믿지 않는다. 부른 쪽이 단발 캡처한다
+                        return None, f"relay 가 멈췄습니다: {self.reason}"
+                    if now >= deadline:
                         return f, "changed_unsettled"
                 elif not self.alive:
                     return None, f"relay 가 멈췄습니다: {self.reason}"
@@ -262,11 +439,24 @@ class Relay:
 
 _RELAYS: dict[tuple, Relay] = {}
 _FAILED: dict[tuple, tuple[float, str]] = {}
+IS_MAC = sys.platform == "darwin"
+_NO_STREAM: dict[str, tuple[float, str]] = {}  # 일련번호 → (실패 시각, 이유): Android 연속 화면을 쓰지 못한 기기
 _LOCK = threading.Lock()
 
 
-def _use_stream(win: dict) -> bool:
-    return not win.get("serial") and sys.platform == "darwin" and engine.STREAM_BIN.exists()
+def _mode_for(win: dict, now: float) -> tuple[str, str | None]:
+    """(방식, 안내). 연속 화면을 쓸 수 없으면 폴링한다."""
+    serial = win.get("serial")
+    if not serial:
+        return ("stream" if IS_MAC and engine.STREAM_BIN.exists() else "poll"), None
+    if not ANDROID_STREAM:
+        return "poll", None
+    if not (IS_MAC and engine.H264_BIN.exists()):
+        return "poll", None
+    failed = _NO_STREAM.get(serial)
+    if failed and now - failed[0] < STREAM_RETRY_S:
+        return "poll", f"Android 연속 화면을 쓸 수 없어 폴링합니다: {failed[1]}"
+    return "android_stream", None
 
 
 def use(win: dict) -> tuple[Relay | None, str | None]:
@@ -287,12 +477,18 @@ def use(win: dict) -> tuple[Relay | None, str | None]:
         if r:
             _RELAYS.pop(k)
             if r.reason not in QUIET_REASONS:
-                _FAILED[k] = (now, r.reason or "멈춤")
+                if r.mode == "android_stream" and r.reason != UNPLUGGED:
+                    _NO_STREAM[win["serial"]] = (now, r.reason or "멈춤")  # 같은 기기는 폴링 relay 로 바로 다시 띄운다
+                else:
+                    _FAILED[k] = (now, r.reason or "멈춤")
         failed = _FAILED.get(k)
         if failed and now - failed[0] < RETRY_S:
             return None, f"relay 가 끊겨 단발 캡처로 바꿨습니다: {failed[1]}"
         _FAILED.pop(k, None)
-        r = _RELAYS[k] = Relay(win, stream=_use_stream(win)).start()
+        mode, note = _mode_for(win, now)
+        r = Relay(win, mode=mode)
+        r.note = note
+        _RELAYS[k] = r.start()
         return r, None
 
 
@@ -323,6 +519,7 @@ def note_action(win: dict) -> float:
     r = get(win)
     if r:
         r.touch()
+        r.kick(t)
     return t
 
 
@@ -350,7 +547,7 @@ def frame_now(win: dict, *, png_only: bool = False) -> Frame | None:
         return None
     end = action_times(win)[1]
     f, _ = r.current(end)
-    if f is None or f.mono < end or (png_only and f.fmt != "png"):
+    if f is None or (f.mono < end and not r.complete) or (png_only and f.fmt != "png"):
         return None  # 스트림이 조작 뒤 프레임을 아직 안 보냈으면 부른 쪽이 새로 캡처한다
     return fit(f, win)
 
@@ -361,6 +558,7 @@ def stop_all(reason: str = "종료") -> None:
         relays = list(_RELAYS.values())
         _RELAYS.clear()
         _FAILED.clear()
+        _NO_STREAM.clear()
         _ACTIONS.clear()
     for r in relays:
         r.close(reason)

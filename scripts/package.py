@@ -33,7 +33,7 @@ def main() -> None:
             "--add-data", f"{ROOT / 'LICENSE'}{os.pathsep}.",
             "--add-data", f"{ROOT / 'docs' / 'THIRD_PARTY.md'}{os.pathsep}."]
     if sys.platform == "darwin":
-        for helper in ("fast_device_use_stream", "scu_fx"):
+        for helper in ("fast_device_use_stream", "fast_device_use_h264", "scu_fx"):
             path = ROOT / "native" / "bin" / helper
             if not path.exists():
                 raise SystemExit(f"{path} 가 없습니다. 먼저 sh scripts/build.sh 를 실행하십시오.")
