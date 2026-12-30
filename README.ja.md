@@ -136,6 +136,20 @@ curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download
 $env:FAST_DEVICE_USE_UNINSTALL=1; irm https://github.com/bamin0422/fast-device-use/releases/latest/download/install.ps1 | iex
 ```
 
+### 自動アップデート
+
+`install.sh` か `install.ps1` でインストールした場合は、自動で新しいバージョンに更新されます。既定で有効です。
+
+- `serve` か `mcp` の起動から約 5 秒後に、バックグラウンドで 1 日 1 回このリポジトリの最新リリースを確認します。接続先は `https://api.github.com/repos/bamin0422/fast-device-use/releases/latest` と `https://github.com/bamin0422/fast-device-use/releases/download/` 以下のリリースファイルだけで、リクエストに端末やユーザーの情報は含めません。
+- 新しいバージョンは、下書きでもプレリリースでもない、より新しい正式リリースで、アーカイブが同じリリースの `.sha256` と一致し、新しいプログラムが起動してそのバージョンを返したときだけ使います。次回の起動から反映されます。どこかで失敗すると、インストール済みのバージョンがそのまま残ります。
+- バージョンごとにフォルダー（`versions/<バージョン>`）があり、`current` が使用中のものを指します。すでに動いているサーバーのファイルはそのまま残り、どこからも使われなくなった古いバージョンは後で削除します。
+- Windows では実行中のプログラムのファイルを置き換えられないため、新しいバージョンをダウンロードしておき、fast-device-use が 1 つも動いていないときに切り替えます。実機の Windows PC では確認していません。
+- Homebrew、pip、uv、ソースからの実行は変更しません。更新コマンド（例: `brew upgrade fast-device-use`）を stderr と `~/.fast-device-use/update.log` に書くだけで、MCP が使う stdout には何も書きません。
+- 0.2.0 以前のインストールには更新機能がありません。インストールコマンドをもう一度実行してください。動いているサーバーはそのまま動き続けます。
+- すぐに更新: `fast-device-use update`。確認だけ: `fast-device-use update --check`。
+- 自動確認を止めるには `FAST_DEVICE_USE_AUTO_UPDATE=0` を設定します（MCP ではサーバー設定の `env` に入れます）。
+- 限界: チェックサムはアーカイブと同じリリースから取得します。壊れたダウンロードや途中で切れたダウンロードは防げますが、リポジトリのアカウントを乗っ取った人がリリースを差し替えた場合は防げません。
+
 ### インストール時のエラー
 
 | メッセージ | 対処 |

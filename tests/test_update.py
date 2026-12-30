@@ -107,7 +107,8 @@ class Base(unittest.TestCase):
         self.home = self.tmp / "home"
         self.home.mkdir()
         self.srv = Server()
-        for p in (mock.patch.dict(os.environ, {"HOME": str(self.home), update.ENV_URL: self.srv.url}),
+        for p in (mock.patch.dict(os.environ, {"HOME": str(self.home), update.ENV_URL: self.srv.url,
+                                             update.ENV_OFF: "1"}),
                   mock.patch.object(update, "__version__", "0.2.0"),
                   mock.patch.object(update, "_LEASE", None)):
             p.start()
