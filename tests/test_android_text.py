@@ -56,6 +56,22 @@ class Locate(unittest.TestCase):
         self.assertTrue(screen_text.dimmed(f.gray, (20, 100, 200, 140), f.png))
         self.assertFalse(screen_text.dimmed(f.gray, (20, 700, 200, 740), f.png))
 
+    def test_faded_behind_white_veil(self):
+        # 흰 막 59% 뒤의 검은 글자(대비 약 2.6:1)는 넘기고, 막 없는 같은 글자(약 17:1)는 쓴다
+        img = white()
+        d = ImageDraw.Draw(img)
+        d.rectangle((20, 100, 200, 140), fill=(28, 28, 28))
+        d.rectangle((20, 700, 200, 740), fill=(28, 28, 28))
+        veiled = Image.new("RGB", (540, 600), (255, 255, 255))
+        img.paste(Image.blend(img.crop((0, 0, 540, 600)), veiled, 0.59), (0, 0))
+        rgb = np.asarray(img)
+        self.assertTrue(screen_text.faded(rgb, (10, 90, 210, 150)))
+        self.assertFalse(screen_text.faded(rgb, (10, 690, 210, 750)))
+        f = Frame(img)
+        items = [line("거래 내역", (10, 90, 210, 150)), line("카드 관리", (10, 690, 210, 750))]
+        self.assertEqual(screen_text.locate(items, "거래 내역", gray=f.gray, png=f.png)[0], "faded")
+        self.assertEqual(screen_text.locate(items, "카드 관리", gray=f.gray, png=f.png)[0], "unique")
+
     def test_repeated_button_drawn_twice(self):
         img = white()
         d = ImageDraw.Draw(img)
@@ -101,7 +117,9 @@ class ReadCache(unittest.TestCase):
 class AndroidFind(unittest.TestCase):
     def setUp(self):
         screen_text.forget()
-        self.f = Frame(white())
+        img = white()
+        ImageDraw.Draw(img).rectangle((110, 210, 190, 230), fill=(30, 30, 30))   # 「배터리」 자리의 글자 획
+        self.f = Frame(img)
         self.p = [mock.patch.object(actions, "_android_frame", return_value=self.f),
                   mock.patch.object(actions.sys, "platform", "darwin")]
         for p in self.p:

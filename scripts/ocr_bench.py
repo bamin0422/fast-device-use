@@ -298,6 +298,94 @@ def held2_white_veil():
 HELD_OUT_2 = [held2_follow, held2_chips, held2_dark_sheet, held2_white_veil]
 
 
+# ---- 확인용 장면 3: 대비 규칙(faded, 3:1)을 정한 뒤에 만들었고 한 번만 쟀다. 확인용 2 는 이제 개발용이다 ----
+# 막 6 종: 흰 막, 검은 막, 색 막, 흐림, 아래에서 올라온 창, 막 없이 원래 연한 글자.
+
+def _veil(im, rgba):
+    return Image.alpha_composite(im.convert("RGBA"), Image.new("RGBA", im.size, rgba)).convert("RGB")
+
+
+def held3_white_dialog():
+    im, d = base((250, 250, 252))
+    for i, n in enumerate(["프로필 편집", "비밀번호 변경", "로그아웃"]):
+        row(d, 150 + i * 100, n)
+    im = _veil(im, (255, 255, 255, 110))   # 43% 흰 막
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((40, 560, W - 40, 800), radius=20, fill=(255, 255, 255), outline=(225, 225, 230), width=1)
+    d.text((72, 596), "변경 사항을 저장할까요?", font=font(28), fill=(25, 25, 25))
+    save = button(d, (W - 250, 710, W - 72, 772), "저장", fill=(25, 110, 60))
+    return "흰 막 43%와 대화상자", im, [Q("비밀번호 변경", None, "흰 막 뒤 글자"), Q("저장", save, "대화상자 버튼")]
+
+
+def held3_black_dialog():
+    im, d = base()
+    d.text((32, 64), "일정", font=font(36), fill=(20, 20, 20))
+    for i, n in enumerate(["팀 회의 10:00", "점심 약속 12:30", "코드 리뷰 15:00"]):
+        row(d, 140 + i * 100, n)
+    im = _veil(im, (0, 0, 0, 150))   # 59% 검은 막
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((60, 520, W - 60, 760), radius=28, fill=(248, 248, 250))
+    d.text((92, 556), "일정을 삭제합니다", font=font(28), fill=(20, 20, 20))
+    keep = button(d, (92, 676, 262, 736), "유지", fill=(225, 225, 230), fg=(20, 20, 20))
+    return "검은 막 59%와 대화상자", im, [Q("코드 리뷰", None, "검은 막 뒤 글자"), Q("유지", keep, "대화상자 버튼")]
+
+
+def held3_color_veil():
+    im, d = base()
+    for i, n in enumerate(["거래처 목록", "견적서 작성", "세금계산서"]):
+        row(d, 150 + i * 100, n, "최근 7일")
+    im = _veil(im, (40, 70, 160, 120))   # 47% 파란 막
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((24, H - 220, W - 24, H - 40), radius=22, fill=(255, 255, 255))
+    d.text((56, H - 190), "새 문서 만들기", font=font(28), fill=(20, 20, 20))
+    blank = row(d, H - 140, "빈 문서", h=80)
+    return "파란 막 47%와 메뉴", im, [Q("견적서 작성", None, "색 막 뒤 글자"), Q("빈 문서", blank, "메뉴 항목")]
+
+
+def held3_blur():
+    from PIL import ImageFilter
+    im, d = base()
+    d.text((32, 64), "사진첩", font=font(36), fill=(20, 20, 20))
+    for i, n in enumerate(["여행 2026", "가족", "스크린샷"]):
+        row(d, 150 + i * 100, n)
+    im = _veil(im.filter(ImageFilter.GaussianBlur(3)), (255, 255, 255, 60))   # 흐림 + 24% 흰 막
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((0, H - 360, W, H), radius=30, fill=(255, 255, 255))
+    d.rounded_rectangle((W / 2 - 30, H - 344, W / 2 + 30, H - 338), radius=3, fill=(200, 200, 200))
+    move = row(d, H - 300, "앨범으로 이동")
+    return "흐림과 시트", im, [Q("가족", None, "흐린 뒤 글자"), Q("앨범으로 이동", move, "시트 항목")]
+
+
+def held3_tall_sheet():
+    im, d = base()
+    d.text((32, 64), "지도", font=font(36), fill=(20, 20, 20))
+    d.text((32, 160), "근처 카페 12곳", font=font(28), fill=(30, 30, 30))
+    d.text((32, 220), "길찾기", font=font(28), fill=(8, 100, 200))
+    im = _veil(im, (0, 0, 0, 82))   # 32% 막
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((0, 420, W, H), radius=30, fill=(255, 255, 255))   # 화면 2/3 를 덮은 시트
+    d.text((32, 470), "카페 온도", font=font(32), fill=(20, 20, 20))
+    d.text((32, 520), "영업 중 · 350m", font=font(22), fill=(110, 110, 110))
+    call = button(d, (32, 580, 280, 650), "전화", fill=(240, 240, 244), fg=(20, 20, 20))
+    return "아래에서 올라온 큰 시트", im, [Q("근처 카페", None, "시트 위쪽 막 뒤 글자"), Q("전화", call, "시트 버튼"),
+                                       Q("영업 중", (0, 500, W, 560), "시트의 회색 보조 글자")]
+
+
+def held3_faint():
+    im, d = base()
+    d.text((32, 64), "회원 가입", font=font(36), fill=(20, 20, 20))
+    d.rounded_rectangle((32, 160, W - 32, 230), radius=12, outline=(210, 210, 210), width=2)
+    d.text((52, 178), "이메일 주소", font=font(26), fill=(175, 175, 175))   # 원래 연한 안내문(막 없음)
+    later = (W / 2 - 80, 1120, W / 2 + 80, 1170)
+    d.text((W / 2 - 50, 1128), "나중에 하기", font=font(24), fill=(140, 140, 145))
+    nxt = button(d, (32, 1020, W - 32, 1096), "다음", fill=(110, 90, 220))
+    return "막 없는 연한 글자", im, [Q("이메일 주소", (32, 160, W - 32, 230), "입력란 안내문(연함)"),
+                                 Q("나중에 하기", later, "회색 글 링크"), Q("다음", nxt, "보라 버튼")]
+
+
+HELD_OUT_3 = [held3_white_dialog, held3_black_dialog, held3_color_veil, held3_blur, held3_tall_sheet, held3_faint]
+
+
 class F:
     """screen_text.read 가 쓰는 Frame 의 필요한 부분."""
     def __init__(self, im: Image.Image, mono: float):
@@ -326,7 +414,7 @@ def accuracy(scenes=None) -> list[dict]:
         for q in qs:
             status, hit, cands = screen_text.locate(items, q.needle, gray=f.gray, png=f.png)
             rows.append({"scene": name, "needle": q.needle, "status": status, "result": classify(q, status, hit),
-                         "should_tap": q.target is not None, "why": q.why, "conf": [c.get("conf") for c in cands]})
+                         "should_tap": q.target is not None, "why": q.why, "contrast": [round(screen_text.contrast(np.asarray(im.convert("RGB")), c["box"]) or 0, 1) for c in cands], "conf": [c.get("conf") for c in cands]})
     return rows
 
 
@@ -369,9 +457,9 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--json", action="store_true")
-    ap.add_argument("--held-out", type=int, choices=(1, 2), help="조정에 쓰지 않은 확인용 장면 1 또는 2")
+    ap.add_argument("--held-out", type=int, choices=(1, 2, 3), help="확인용 장면 1·2(이제 개발용) 또는 3")
     a = ap.parse_args()
-    rows = accuracy({None: SCENES, 1: HELD_OUT, 2: HELD_OUT_2}[a.held_out])
+    rows = accuracy({None: SCENES, 1: HELD_OUT, 2: HELD_OUT_2, 3: HELD_OUT_3}[a.held_out])
     tm = timing(a.reps)
     if a.json:
         print(json.dumps({"accuracy": rows, "timing": tm}, ensure_ascii=False, indent=1))
@@ -379,9 +467,14 @@ def main() -> None:
     from collections import Counter
     c = Counter(r["result"] for r in rows)
     print(f"질의 {len(rows)}개: 맞음 {c['맞음']} · 넘김 {c['넘김']} · 잘못 누름 {c['잘못 누름']}")
+    nf = sum(r["status"] == "faded" for r in rows)
+    est = (len(rows) * tm["full_ms"] + c["넘김"] * tm["uiautomator_ms"]) / len(rows)
+    est_nf = (len(rows) * tm["full_ms"] + (c["넘김"] - nf) * tm["uiautomator_ms"]) / len(rows)
+    print(f"대비 3:1 미만으로 넘김 {nf}개 · 질의당 추정 {est:.0f}ms(대비 검사 없으면 {est_nf:.0f}ms, "
+          f"OCR 끔 {tm['uiautomator_ms']:.0f}ms)")
     for r in rows:
         mark = {"맞음": "  ", "넘김": "→ ", "잘못 누름": "!!"}[r["result"]]
-        print(f" {mark}{r['scene'][:14]:14} {r['needle'][:16]:16} {r['status']:9} {r['result']:5} {r['why']} conf={r['conf']}")
+        print(f" {mark}{r['scene'][:14]:14} {r['needle'][:16]:16} {r['status']:9} {r['result']:5} {r['why']} 대비={r['contrast']} conf={r['conf']}")
     print(f"전체 읽기 {tm['full_ms']:.0f}ms(빠른 인식 {tm['fast_ms']:.0f}ms) · 같은 화면 {tm['cached_ms']:.2f}ms · "
           f"바뀐 띠만 {tm['partial_ms']:.0f}ms({tm['partial_how']}, 띠 {tm['partial_band']}, "
           f"전체 읽기와 같음={tm['partial_same_as_full']}) · uiautomator {tm['uiautomator_ms']:.0f}ms(실기)")

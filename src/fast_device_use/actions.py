@@ -145,7 +145,7 @@ def find_text_on_screen(win: dict, text: str) -> tuple[float, float] | None:
 
 # ---- Android: OCR 먼저, 확실하지 않을 때만 uiautomator --------------------------------
 # uiautomator 덤프는 실기 2.30초, 연속 화면 프레임 OCR 은 0.1초 안팎이다. OCR 이 한 자리를 확실히 찾았을 때만
-# 그 자리를 쓰고(screen_text.locate 의 unique), 못 찾음·후보 둘 이상·신뢰도 낮음·어둡게 덮임·같은 그림 반복이면
+# 그 자리를 쓰고(screen_text.locate 의 unique), 못 찾음·후보 둘 이상·신뢰도 낮음·어둡게 덮임·대비 3:1 미만·같은 그림 반복이면
 # uiautomator 로 넘어간다. 근거와 합성 화면 측정: docs/PERFORMANCE_RESEARCH.md 6.4절.
 
 ANDROID_OCR = os.environ.get("FAST_DEVICE_USE_ANDROID_OCR", "1") != "0"

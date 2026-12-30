@@ -193,6 +193,42 @@ def dimmed(gray: np.ndarray | None, box, png: bytes | None = None) -> bool:
     return ref > 0 and float(np.percentile(part, 98)) < ref * DIM_RATIO
 
 
+MIN_CONTRAST = float(os.environ.get("FAST_DEVICE_USE_OCR_MIN_CONTRAST", "3.0"))
+
+
+def _luminance(rgb: np.ndarray) -> float:
+    c = np.asarray(rgb, dtype=np.float64) / 255.0
+    c = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    return float(c @ np.array([0.2126, 0.7152, 0.0722]))
+
+
+def contrast(rgb: np.ndarray | None, box) -> float | None:
+    """글자 상자 안 획과 바탕의 WCAG 대비비(1~21). 바탕은 상자 화소의 중앙값, 획은 바탕에서 가장 먼 3% 화소의 평균이다."""
+    if rgb is None:
+        return None
+    x0, y0, x1, y1 = (int(v) for v in box)
+    p = rgb[max(0, y0):max(y0 + 1, y1), max(0, x0):max(x0 + 1, x1)].reshape(-1, 3).astype(np.float32)
+    if p.shape[0] < 4:
+        return None
+    bg = np.median(p, axis=0)
+    d = np.linalg.norm(p - bg, axis=1)
+    fg = p[d >= np.percentile(d, 97)].mean(axis=0)
+    a, b = _luminance(bg), _luminance(fg)
+    return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+
+
+def faded(rgb: np.ndarray | None, box) -> bool:
+    """획과 바탕의 대비비가 MIN_CONTRAST(3:1) 보다 낮으면 True.
+
+    반투명 막(흰색·검은색·색)은 획과 바탕을 같은 색 쪽으로 섞어 대비를 줄이고, 흐림은 획 끝을 바탕과 섞는다.
+    3:1 은 WCAG 2.2 가 큰 글자(1.4.3)와 UI 부품(1.4.11)에 요구하는 최소 대비다. 이보다 흐린 글자는
+    막 뒤에 있거나 원래 흐린 안내문(입력란 힌트 등)이므로 OCR 로 누르지 않고 uiautomator 로 넘긴다.
+    화면의 다른 글자와 비교하지 않는다. 화면 전체가 막에 덮이면 비교할 기준 글자가 없다(6.4절).
+    """
+    r = contrast(rgb, box)
+    return r is not None and r < MIN_CONTRAST
+
+
 REPEAT_DIFF = 6.0   # 같은 그림으로 보는 평균 밝기 차(0~255)
 
 
@@ -230,7 +266,7 @@ def locate(items: list[dict], needle: str, min_conf: float = MIN_CONF,
     """needle 이 나오는 자리를 찾는다. (상태, 고른 자리, 후보들)
 
     상태: "unique"(한 자리, 신뢰도 충분, 어둡게 덮이지 않음) / "none" / "ambiguous"(두 자리 이상) /
-    "low_conf" / "dimmed"(어둡게 덮임) / "repeated"(같은 그림이 또 있음). unique 가 아니면 부른 쪽은 uiautomator 로 넘어간다.
+    "low_conf" / "dimmed"(어둡게 덮임) / "faded"(대비 3:1 미만, 막·흐림 뒤) / "repeated"(같은 그림이 또 있음). unique 가 아니면 부른 쪽은 uiautomator 로 넘어간다.
     같은 글자가 버튼과 문장에 함께 있으면("보내기" 와 "보내기 버튼을 눌러 주세요") 어느 쪽인지 모르므로 넘긴다.
     """
     n = norm(needle)
@@ -246,6 +282,11 @@ def locate(items: list[dict], needle: str, min_conf: float = MIN_CONF,
         return "low_conf", None, cands
     if dimmed(gray, c["box"], png):
         return "dimmed", None, cands
+    if png is not None:
+        with Image.open(io.BytesIO(png)) as im:
+            rgb = np.asarray(im.convert("RGB"))
+        if faded(rgb, c["box"]):
+            return "faded", None, cands
     if repeated(gray, c["box"]):
         return "repeated", None, cands
     return "unique", c, cands
