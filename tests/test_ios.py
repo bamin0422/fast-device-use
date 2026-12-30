@@ -269,14 +269,20 @@ class Input(Base):
             with self.assertRaises(ios.IosError):
                 ios.type_text(UDID, "hello")
 
+    def test_same_text_over_selection_is_not_an_error(self):
+        with mock.patch.object(ios.time, "sleep"), \
+                mock.patch.object(ios, "focused", return_value={"type": "t", "value": "hello"}):
+            self.assertIs(ios.type_text(UDID, "hello"), False)
+
     def test_keys(self):
         ios.press_key(UDID, "home")
         ios.press_key(UDID, "Enter")
         ios.press_key(UDID, "back")
         self.assertEqual(self.wda.posted("/wda/pressButton"), [{"name": "home"}])
         self.assertEqual(self.wda.posted("/wda/keys"), [{"value": ["\n"]}])
-        drag = self.wda.posted("/actions")[0]["actions"][0]["actions"]
-        self.assertLess(drag[0]["x"], 5)  # 왼쪽 끝에서 민다
+        drag = self.wda.posted("/wda/dragfromtoforduration")[0]  # 실기는 W3C 밀기를 뒤로 가기로 받지 않는다
+        self.assertEqual(drag["fromX"], 0)  # 왼쪽 끝에서 민다
+        self.assertGreaterEqual(drag["toX"], 80)  # 가짜 화면 폭 100
         with self.assertRaises(ios.IosError):
             ios.press_key(UDID, "f13")
 
@@ -443,6 +449,17 @@ class Setup(unittest.TestCase):
         dev = ios_setup.build_command(sim=False, team="T1", derived=Path("/tmp/x"), prefix="io.x")
         self.assertIn("DEVELOPMENT_TEAM=T1", dev)
         self.assertIn("PRODUCT_BUNDLE_IDENTIFIER=io.x.WebDriverAgentRunner", dev)
+        one = ios_setup.build_command(sim=False, team="T1", derived=Path("/tmp/x"), prefix="io.x", udid=UDID)
+        self.assertEqual(one[one.index("-destination") + 1], f"id={UDID}")  # generic 이면 새 기기에 설치되지 않는다
+        self.assertIn("-allowProvisioningDeviceRegistration", one)
+
+    def test_device_build_needs_exactly_one_iphone(self):
+        for usb in ([], [{"udid": "a"}, {"udid": "b"}]):
+            with mock.patch.object(ios_setup.shutil, "which", return_value="/x"), \
+                    mock.patch.object(ios_setup, "setup_source"), \
+                    mock.patch.object(ios_setup.ios, "usb_devices", return_value=usb):
+                with self.assertRaises(ios_setup.SetupError):
+                    ios_setup.build(sim=False, team="T1")
 
     def test_build_waits_for_load(self):
         with mock.patch.object(ios_setup.os, "getloadavg", return_value=(80.0, 80.0, 80.0)):

@@ -523,6 +523,8 @@ def type_text(udid: str, text: str, seen=None) -> bool:
         if after["value"].replace("\xa0", " ").casefold().count(want) > before["value"].casefold().count(want):
             return True
         time.sleep(0.2)
+    if after["value"].replace("\xa0", " ").strip("\u200e ").casefold() == want.strip():
+        return False  # 선택된 글자를 같은 글자로 바꾼 경우. 값은 맞지만 새로 들어간 것인지는 가릴 수 없다
     raise IosError(_TYPE_MISMATCH)
 
 
@@ -535,7 +537,10 @@ def press_key(udid: str, key: str) -> None:
         c.call("POST", "/wda/keys", {"value": [KEYS[k]]}, session=True)
     elif k in ("back", "escape"):
         size = c.screen_info()["screenSize"]
-        swipe(udid, 2, size["height"] * 0.45, size["width"] * 0.75, size["height"] * 0.45, ms=180)
+        # 실기(iOS 18.7)는 W3C 포인터로 만든 밀기를 가장자리 제스처로 받지 않는다. XCTest 의 끌기는 받는다.
+        y = round(size["height"] * 0.45)
+        c.call("POST", "/wda/dragfromtoforduration",
+               {"fromX": 0, "fromY": y, "toX": round(size["width"] * 0.8), "toY": y, "duration": 0.05}, session=True)
     else:
         raise IosError(f"모르는 키: {key}. iPhone 은 {', '.join(sorted([*BUTTONS, *KEYS, 'back']))} 만 됩니다.")
 

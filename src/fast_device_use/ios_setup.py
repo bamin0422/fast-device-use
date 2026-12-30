@@ -228,14 +228,17 @@ def wait_for_load(limit: float = LOAD_LIMIT, max_wait_s: float = 1800) -> None:
         time.sleep(30)
 
 
-def build_command(*, sim: bool, team: str | None, derived: Path, prefix: str | None = None) -> list[str]:
+def build_command(*, sim: bool, team: str | None, derived: Path, prefix: str | None = None,
+                  udid: str | None = None) -> list[str]:
     cmd = ["nice", "-n", "15", "xcodebuild", "build-for-testing", "-project", str(SRC / "WebDriverAgent.xcodeproj"),
            "-scheme", "WebDriverAgentRunner", "-derivedDataPath", str(derived), "-jobs", "4", "-quiet"]
     if sim:
         return [*cmd, "-destination", "generic/platform=iOS Simulator", "CODE_SIGNING_ALLOWED=NO"]
     if not team:
         raise SetupError("서명 팀을 고르지 않았습니다. fast-device-use ios teams 로 목록을 보고 --team 으로 하나를 고르십시오.")
-    return [*cmd, "-destination", "generic/platform=iOS", "-allowProvisioningUpdates",
+    # 기기를 지정해야 그 iPhone 이 팀의 기기 목록과 프로파일에 들어간다. generic 이면 새 기기에는 설치되지 않는다.
+    return [*cmd, "-destination", f"id={udid}" if udid else "generic/platform=iOS", "-allowProvisioningUpdates",
+            *(["-allowProvisioningDeviceRegistration"] if udid else []),
             f"DEVELOPMENT_TEAM={team}", "CODE_SIGN_STYLE=Automatic",
             f"PRODUCT_BUNDLE_IDENTIFIER={prefix or _bundle_prefix()}.WebDriverAgentRunner"]
 
@@ -246,7 +249,18 @@ def build(*, sim: bool, team: str | None) -> Path:
         raise SetupError("xcodebuild 가 없습니다. App Store 에서 Xcode 를 설치하십시오.")
     setup_source()
     derived = BUILD / ("sim" if sim else "device")
-    cmd = build_command(sim=sim, team=team, derived=derived)
+    udid = None
+    if not sim and team:
+        try:
+            usb = [d["udid"] for d in ios.usb_devices()]
+        except ios.IosError:
+            usb = []
+        if len(usb) != 1:
+            raise SetupError("케이블로 연결한 iPhone 이 " + ("여럿입니다. 한 대만 꽂고" if usb else "없습니다. 꽂고 잠금을 푼 뒤")
+                             + " 다시 빌드하십시오. 빌드할 때 그 iPhone 을 서명 팀에 등록합니다.")
+        udid = usb[0]
+        _say("이 iPhone 을 고른 팀의 개발 기기로 등록합니다(유료 팀은 한 해 기기 수 제한에 1대가 들어갑니다).")
+    cmd = build_command(sim=sim, team=team, derived=derived, udid=udid)
     wait_for_load()
     _say("빌드합니다(nice 15, -jobs 4). 몇 분 걸립니다.")
     r = subprocess.run(cmd, capture_output=True, text=True)

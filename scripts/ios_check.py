@@ -82,7 +82,11 @@ def main() -> int:
     r = json.loads(server.act([{"wait_for": {"text": "정보" if name == "일반" else "About", "timeout": 8}}], window_id=wid))
     ok &= line(r["ok"], "act wait_for", r.get("error") or "")
     r = json.loads(server.act([{"key": "back"}], window_id=wid))
-    ok &= line(r["ok"], "act key back", r.get("error") or "")
+    time.sleep(1)
+    ios.invalidate()
+    here = "정보" if name == "일반" else "About"
+    left = not any(e["role"] in ("Cell", "Button") and e["label"].split("   ")[0] == here for e in ios.elements(udid))
+    ok &= line(r["ok"] and left, "act key back(앞 화면으로 돌아감)", r.get("error") or ("" if left else "화면이 그대로입니다"))
     times = []
     for _ in range(5):
         t0 = time.perf_counter()
