@@ -17,11 +17,13 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import sys
 import time
 
 from PIL import Image
 
-from fast_device_use import driver, fx, ocr, relay, safety
+from fast_device_use import driver, fx, ocr, relay, safety, screen_text
 from fast_device_use.observe import OBSERVER, capture, window_to_screen
 
 LOG = safety.STATE / "actions.jsonl"
@@ -82,6 +84,10 @@ def _label(el: dict) -> str:
 
 def find_element(win: dict, name: str, role: str | None = None) -> dict | None:
     _, els, _ = driver.window_elements(win["pid"], win["window_id"], query=name, max_elements=300)
+    return match_element(els, name, role)
+
+
+def match_element(els: list[dict], name: str, role: str | None = None) -> dict | None:
     n = name.replace(" ", "").lower()
     cands = []
     for el in els:
@@ -137,8 +143,92 @@ def find_text_on_screen(win: dict, text: str) -> tuple[float, float] | None:
     return window_to_screen(f.win, f.scale, (x0 + x1) / 2, (y0 + y1) / 2)
 
 
+# ---- Android: OCR 먼저, 확실하지 않을 때만 uiautomator --------------------------------
+# uiautomator 덤프는 실기 2.30초, 연속 화면 프레임 OCR 은 0.1초 안팎이다. OCR 이 한 자리를 확실히 찾았을 때만
+# 그 자리를 쓰고(screen_text.locate 의 unique), 못 찾음·후보 둘 이상·신뢰도 낮음·어둡게 덮임·같은 그림 반복이면
+# uiautomator 로 넘어간다. 근거와 합성 화면 측정: docs/PERFORMANCE_RESEARCH.md 6.4절.
+
+ANDROID_OCR = os.environ.get("FAST_DEVICE_USE_ANDROID_OCR", "1") != "0"
+
+
+def android_ocr(win: dict) -> bool:
+    return bool(win.get("serial")) and ANDROID_OCR and sys.platform == "darwin"
+
+
+def _text_key(win: dict) -> tuple:
+    return ("android", win.get("window_id"))
+
+
+def _android_frame(win: dict):
+    return relay.frame_now(win, png_only=True) or capture(win)
+
+
+def _uia_elements(win: dict, f) -> list[dict]:
+    """같은 프레임이면 uiautomator 결과를 다시 쓴다(화면이 그대로인데 2.30초를 또 쓰지 않도록)."""
+    slot = screen_text.extra(_text_key(win), f)
+    if "uia" not in slot:
+        _, els, _ = driver.window_elements(win["pid"], win["window_id"], max_elements=300)
+        slot["uia"] = els
+    return slot["uia"]
+
+
+def android_find(win: dict, text: str, role: str | None = None) -> tuple[tuple[float, float] | None, dict]:
+    """Android 화면에서 text 를 누를 자리. (화면 좌표 또는 None, 정보)"""
+    f = _android_frame(win)
+    info: dict = {}
+    if role is None:  # OCR 은 역할을 모른다
+        r = screen_text.read(_text_key(win), f)
+        status, hit, cands = screen_text.locate(r.items, text, gray=f.gray, png=f.png)
+        info.update(ocr=status, ocr_ms=round(r.ms), ocr_read=r.how)
+        if status == "unique":
+            x0, y0, x1, y1 = hit["box"]
+            info["via"] = "ocr"
+            return window_to_screen(f.win, f.scale, (x0 + x1) / 2, (y0 + y1) / 2), info
+    t = time.perf_counter()
+    el = match_element(_uia_elements(win, f), text, role)
+    info.update(via="uiautomator", uia_ms=round((time.perf_counter() - t) * 1000))
+    if not el:
+        return None, info
+    fr = el["frame"]
+    info["element"] = {"role": el.get("role"), "label": _label(el).strip()[:60]}
+    return (fr["x"] + fr["w"] / 2, fr["y"] + fr["h"] / 2), info
+
+
+def android_text_visible(win: dict, text: str) -> str | None:
+    f = _android_frame(win)
+    r = screen_text.read(_text_key(win), f)
+    status, _, _ = screen_text.locate(r.items, text, gray=f.gray, png=f.png)
+    if status in ("unique", "ambiguous", "repeated"):  # 보이기만 하면 된다(어느 자리인지는 묻지 않는다)
+        return "ocr"
+    n = text.replace(" ", "").lower()
+    els = _uia_elements(win, f)
+    return "uiautomator" if any(n in _label(e).replace(" ", "").lower() for e in els) else None
+
+
+def android_seen(win: dict, text: str):
+    """입력 확인용: 화면에 text 가 몇 번 보이는지 센다. since 를 주면 그 뒤에 멈춘 화면을 본다. 못 보면 None."""
+    def seen(since: float | None = None) -> int | None:
+        r, _ = relay.use(win)
+        if r is None:
+            return None
+        if since is None:
+            f = relay.frame_now(win, png_only=True)
+        else:
+            f, _ = r.settled(since, time.perf_counter(), timeout=1.0)
+            f = relay.fit(f, win) if f is not None else None
+        if f is None or f.fmt != "png":
+            return None
+        return screen_text.count(screen_text.read(_text_key(win), f).items, text)
+    return seen
+
+
 def text_visible(win: dict, text: str) -> str | None:
-    """접근성 트리 → OCR 순으로 글자가 보이는지 확인한다. 찾은 경로를 돌려준다."""
+    """접근성 트리 → OCR 순으로 글자가 보이는지 확인한다. 찾은 경로를 돌려준다.
+
+    Android 는 순서가 반대다(OCR → uiautomator, android_text_visible).
+    """
+    if android_ocr(win):
+        return android_text_visible(win, text)
     try:
         _, els, _ = driver.window_elements(win["pid"], win["window_id"], query=text, max_elements=200)
         n = text.replace(" ", "").lower()
@@ -211,7 +301,13 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
     info: dict = {"kind": kind}
     if kind == "click":
         spec = spec if isinstance(spec, dict) else {"text": str(spec)}
-        if "element" in spec:
+        if android_ocr(win) and ("element" in spec or "text" in spec):
+            name = spec.get("element") or spec["text"]
+            pt, found = android_find(win, name, spec.get("role"))
+            if not pt:
+                raise ActionError(f"화면에서 '{name}' 을 찾지 못했습니다(OCR·uiautomator 모두).")
+            info.update(found)
+        elif "element" in spec:
             el = find_element(win, spec["element"], spec.get("role"))
             if not el:
                 if spec.get("fallback_ocr", True):
@@ -251,7 +347,8 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
         if fx.enabled():
             fx.step("입력: " + safety.redact(spec["text"])[:24])
             fx.focus(*(_LAST_FOCUS[0] or _win_rect(win)))
-        if driver.type_text(win, spec["text"]) is False:
+        seen = android_seen(win, spec["text"]) if android_ocr(win) else None
+        if driver.type_text(win, spec["text"], seen=seen) is False:
             info["verified"] = False  # 입력란을 읽을 수 없어(비밀번호란·게임 화면 등) 결과를 확인하지 못했다
         info["text"] = safety.redact(spec["text"])
     elif kind == "key":

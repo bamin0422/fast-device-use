@@ -289,9 +289,9 @@ def _require_front(win: dict) -> None:
         raise DriverError("대상 앱이 맨 앞이 아니어서 입력하지 않았습니다.")
 
 
-def type_text(win: dict, text: str) -> bool | None:
+def type_text(win: dict, text: str, seen=None) -> bool | None:
     if win.get("serial"):
-        return android.type_text(win["serial"], text)
+        return android.type_text(win["serial"], text, seen=seen)
     _require_front(win)
     for ch in text:
         for down in (True, False):

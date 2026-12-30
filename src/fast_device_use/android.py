@@ -274,13 +274,34 @@ def focused_text(serial: str) -> str | None:
     return None
 
 
-def type_text(serial: str, text: str) -> bool:
+_TYPE_MISMATCH = ("입력한 글자가 입력란에 그대로 들어가지 않았습니다. 기기 키보드를 영문으로 바꾸거나 "
+                  "ADBKeyboard 를 기본 키보드로 설정한 뒤, 입력란을 지우고 다시 시도하십시오.")
+
+
+def type_text(serial: str, text: str, seen=None) -> bool:
     """입력하고 입력란에 그대로 들어갔는지 확인한다. 확인할 수 없었으면 False, 다르게 들어갔으면 예외.
 
     `input text` 는 키 입력이라 한글 자판이 켜져 있으면 영문이 한글로 조합된다.
+    seen(since=None) 이 있으면 화면 OCR 로 먼저 확인한다: 입력 뒤 화면에 그 글자가 전보다 많이 보이면 통과.
+    늘지 않았으면(비밀번호 칸·한글로 조합됨·OCR 이 못 읽음) 입력 뒤 접근성 트리로 한 번 확인한다.
+    이때는 입력 전 트리를 읽지 않았으므로, 입력란에 같은 글자가 원래 있었으면 실패를 놓칠 수 있다.
     """
     args = input_text_args(text)
     want = text.replace("%s", " ").casefold()  # 자동 대문자는 넘어간다
+    if seen is not None:
+        before_n = seen()
+        if before_n is not None:
+            t = time.perf_counter()
+            _input(serial, "text", args)
+            after_n = seen(t)
+            if after_n is not None and after_n > before_n:
+                return True
+            after = focused_text(serial)
+            if after is None:
+                return False
+            if want in after.casefold():
+                return True
+            raise AdbError(_TYPE_MISMATCH)
     before = focused_text(serial)
     _input(serial, "text", args)
     if before is None:
@@ -292,8 +313,7 @@ def type_text(serial: str, text: str) -> bool:
             return False
         if after.casefold().count(want) > before.casefold().count(want):
             return True
-    raise AdbError("입력한 글자가 입력란에 그대로 들어가지 않았습니다. 기기 키보드를 영문으로 바꾸거나 "
-                   "ADBKeyboard 를 기본 키보드로 설정한 뒤, 입력란을 지우고 다시 시도하십시오.")
+    raise AdbError(_TYPE_MISMATCH)
 
 
 def press_key(serial: str, key: str) -> None:
