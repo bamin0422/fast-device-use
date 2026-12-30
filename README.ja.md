@@ -40,7 +40,7 @@ fast-device-use は、ほかのスマートフォンやタブレット、パソ�
 
 3 回目の改善は 2026-12-30 に、負荷平均が 200 を超える状態で交互に 5 組ずつ測り、中央値を取りました。同じ韓国語の対象をもう一度探す時間は 6,679ms から 442ms になりました。ウィンドウのキャプチャは 20 組測定して 1,571ms から 1,057ms です。操作して結果を確認するには、以前はツールを 2 回呼び出して 2,866ms かかっていましたが、今は 1 回の呼び出しで 1,563ms です。
 
-次の版に向けて、Android の 1 ステップ（タップして、落ち着いた結果画面を受け取るまで。実機で 0.97 秒）にかかる時間を区間ごとに分けました。画面が止まったと判断するまでの待ちが約 3 分の 1 を占めていました。そこで、その待ちが終わる時刻にすぐ判定し直すようにし、合成画面では 1 ステップあたり 11〜27ms 短くなりました。入力は端末ごとに開いたままの `adb shell` 1 本で送ります。`FAST_DEVICE_USE_ADB_PERSIST=0` にすると従来どおりコマンドごとに起動します。フレーム間隔に合わせて待ちを縮める判定（`FAST_DEVICE_USE_SETTLE_POLICY=adaptive`）も入れましたが、合成画面 11 種のうち 3 種で描画途中の画面を返したため、既定では無効です。実機での前後比較はまだ測っていません。区間の内訳、調査、数値は [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)（韓国語）に、根拠資料は[参考文献](#参考文献)にあります。
+次の版に向けて、Android の 1 ステップ（タップして、落ち着いた結果画面を受け取るまで。実機で 0.97 秒）にかかる時間を区間ごとに分けました。画面が止まったと判断するまでの待ちが約 3 分の 1 を占めていました。そこで、その待ちが終わる時刻にすぐ判定し直すようにし、合成画面では 1 ステップあたり 11〜27ms 短くなりました。入力は端末ごとに開いたままの `adb shell` 1 本で送ります。`FAST_DEVICE_USE_ADB_PERSIST=0` にすると従来どおりコマンドごとに起動します。フレーム間隔に合わせて待ちを縮める判定（`FAST_DEVICE_USE_SETTLE_POLICY=adaptive`）も入れましたが、既定では無効です。読み込み表示が続くときは固定の待ちに戻る安全装置を入れた後も、合成画面 11 種のうち 2 種と、調整に使っていない新しい画面 6 種のうち 2 種で描画途中の画面を返したためです。Android で文字から対象を探すとき（`click` の text、`wait_for`、入力の確認）は、連続画面の最新フレームを先に Vision OCR で読みます。合成画面では全体の読み取りが約 80ms でした。`uiautomator dump`（実機で 2.30 秒）は、文字が見つからない、2 か所以上にある、信頼度が低い、暗い幕の後ろにある、のいずれかのときだけ使います。合成画面の問い合わせ 46 件で押し間違えたのは、白い半透明の幕の後ろの文字 1 件でした。`FAST_DEVICE_USE_ANDROID_OCR=0` にすると従来どおり uiautomator だけを使います。実機での前後比較はまだ測っていません。区間の内訳、調査、数値は [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)（韓国語）に、根拠資料は[参考文献](#参考文献)にあります。
 
 ## 速い理由
 
@@ -222,6 +222,7 @@ uv run python -m unittest discover -s tests     # 単体テスト
 uv run python scripts/smoke.py                  # テスト用ウィンドウでエンジン全体を確認（実際のポインターが動きます）
 uv run python scripts/latency_bench.py          # 区間ごとの遅延（macOS）
 uv run python scripts/settle_bench.py           # Android の静止判定、合成画面（端末なしで約 25 秒）
+uv run python scripts/ocr_bench.py              # Android の文字探し（OCR）、合成画面（端末なしで約 5 秒）
 ```
 
 設計は [docs/DESIGN.md](docs/DESIGN.md)、モデルとストリーミングの調査は [docs/RESEARCH.md](docs/RESEARCH.md) にまとめています（どちらも韓国語です）。
@@ -248,6 +249,9 @@ flowchart LR
 | 変わった領域だけ送る | 1/4 サイズのグレースケールでフレームを比べます。変わった画素が 0.4% 未満なら画像なしで「変化なし」だけを返し、そうでなければ長辺 1280 ピクセルのキャプチャから変わった枠（余白 24 ピクセル）だけを切り出して送ります | モデルに送る画像トークン | `src/fast_device_use/observe.py`、`engine.py` |
 | 1 回で複数の手順 | `act` は手順の一覧を途中の観察なしで実行し、`act(observe=true)` は同じ呼び出しで結果画面を返します | モデルの呼び出し回数 | `src/fast_device_use/actions.py`、`server.py` |
 | 画像なしで対象を探す | 名前は macOS のアクセシビリティツリー（`AXUIElement`）か Android の `uiautomator dump` から、文字は Vision OCR で探します。英数字の対象は高速な OCR を先に使い、以前に見つけた対象は前回の位置から読み直します | ボタンを探すためにスクリーンショットを送ること | `src/fast_device_use/driver_mac.py`、`android.py`、`ocr.py`、`actions.py` |
+| 停止判定をちょうどの時刻に（次の版） | 0.05 秒ごとに起きて確かめるのをやめ、0.3 秒の待ちが終わる時刻にすぐ判定し直します | 1 ステップあたり 11〜27ms（合成画面） | `relay.py` |
+| 常駐 adb シェル（次の版） | タップや入力を端末ごとに開いたままの `adb shell` 1 本で送り、コマンドの後の目印で終わりと終了コードを読みます。シェルが切れたら、そのコマンドだけ新しい adb プロセスで送ります | コマンドごとに adb プロセスとシェルセッションを開く時間 | `android.py` |
+| Android の文字探しを OCR で先に（次の版） | 最新フレームを Vision で読み、単語の枠を使います。同じフレームは読み直さず、変わった帯だけを読みます。確かでなければ `uiautomator dump` に回します | 文字探し 1 回が 2.30 秒 → 約 0.08 秒（見つかった場合） | `src/fast_device_use/screen_text.py`、`actions.py` |
 
 測定値は次のとおりです。詳しい条件はリンク先の文書にあり、モデルの応答時間は含みません。
 
@@ -260,7 +264,7 @@ flowchart LR
 
 ## 参考文献
 
-上の技術の根拠です。文書と論文は 2026-12-30 に直接開きました。論文のタイトル、著者、年、arXiv 番号は arXiv のページで、内容は要旨で確認しました。
+上の技術の根拠です。文書と論文は 2026-12-30 に直接開きました。論文のタイトル、著者、年、arXiv 番号は arXiv のページで、内容は要旨で確認しました。ただし AdaT と WaitLens（20、21 番）は公開 PDF の本文を読み、引用した数値を表と節で確かめました。
 
 **そのまま実装したもの**
 
@@ -282,6 +286,21 @@ flowchart LR
 
 11. B. Li, N. Shi. "Agent-Computer Observation Interfaces Enable Dynamic Computer Use". arXiv:2606.29472, 2026. <https://arxiv.org/abs/2606.29472>（操作と切り離した観察の層。relay に最も近い構造）
 12. Z. Zhu, J. Jiang, Y. Xia. "GUI-Geass: Reducing the Cost of GUI Agents via Region-of-Interest Observation". arXiv:2612.08556, 2026. <https://arxiv.org/abs/2612.08556>（低解像度の全画面と高解像度の注目領域を一緒に送る）
+
+**次の版でそのまま実装したもの**
+
+13. Android Open Source Project. `input.sh`. frameworks/base, main ブランチ. <https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/cmds/input/input.sh>（`input` は `cmd input` を呼ぶだけで、コマンドごとの費用は adb プロセスとシェルセッションにある。常駐シェル）
+14. Android Open Source Project. "services.md". packages/modules/adb, main ブランチ. <https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/dev/services.md>（`shell:` のセッション 1 つにコマンドを続けて送る）
+15. Android Open Source Project. `InputShellCommand.java`. frameworks/base, main ブランチ. <https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/input/InputShellCommand.java>（タップの時間にアプリの処理完了待ちが含まれる根拠）
+16. Apple. "boundingBox(for:)". Vision ドキュメント, `VNRecognizedText`. <https://developer.apple.com/documentation/vision/vnrecognizedtext/boundingbox(for:)>（OCR の行の中で単語の枠を得る）
+17. Material Components for Android. dialog `tokens.xml`. master ブランチ. <https://github.com/material-components/material-components-android/blob/master/lib/java/com/google/android/material/dialog/res/values/tokens.xml>（`m3_comp_scrim_container_opacity` 0.32。幕の後ろの文字を判定する基準）
+
+**次の版で比較したもの**
+
+18. Android Developers. "UiAutomation". <https://developer.android.com/reference/android/app/UiAutomation>（`waitForIdle`: 静かな時間で idle を判定する。停止判定と同じ原理）
+19. mobile.dev. Maestro `ScreenshotUtils.kt`. <https://github.com/mobile-dev-inc/maestro/blob/main/maestro-client/src/main/java/maestro/utils/ScreenshotUtils.kt>（スクリーンショットの差が 0.5% 以下なら静止とみなす基準。適応型の判定と比較）
+20. S. Feng, M. Xie, C. Chen. "Efficiency Matters: Speeding Up Automated Testing with GUI Rendering Inference". ICSE 2023. arXiv:2212.05203. <https://arxiv.org/abs/2212.05203>（描画状態を学習モデルで判定する。推論 43.02ms のため、フレーム判定の代わりには使わない）
+21. S. Ikeura ほか 8 名. "WaitLens: Temporal VLM-Based Adaptive Waiting for Industrial GUI Testing Agents". arXiv:2610.32482, 2026. <https://arxiv.org/abs/2610.32482>（産業データで固定の待ちが測定時間の 42.3%。VLM で待ちを縮めると早すぎる返却の率が 0.13% から 15.64% に増える。適応型を既定で有効にしない根拠の 1 つ）
 
 ## ライセンス
 

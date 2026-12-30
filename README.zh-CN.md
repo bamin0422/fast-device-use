@@ -40,7 +40,7 @@ fast-device-use 是一个替你快速操作其他手机、平板和电脑的工�
 
 第三轮改进是在 2026-12-30、平均负载超过 200 的情况下测的，交替测量 5 组取中位数。再次查找同一个韩文目标的时间从 6,679ms 降到 442ms。窗口截图测了 20 组，从 1,571ms 降到 1,057ms。执行操作再确认结果，原来要调用 2 次工具、耗时 2,866ms，现在调用 1 次、耗时 1,563ms。
 
-为下一个版本，我们把 Android 的一步（点击后拿到已稳定的结果画面，真机上 0.97 秒）按阶段拆开计时。判断画面已经停下之前的等待约占三分之一。因此现在在这段等待结束的时刻立即重新判断，合成画面中每步少用 11–27ms。输入通过每台设备保持打开的一个 `adb shell` 发送；设置 `FAST_DEVICE_USE_ADB_PERSIST=0` 时和以前一样每条命令新开一个。按帧间隔缩短等待的判定（`FAST_DEVICE_USE_SETTLE_POLICY=adaptive`）也已加入，但在 11 个合成场景中有 3 个返回了尚未画完的画面，所以默认关闭。真机上的前后对比还没有测。阶段拆分、调研和数据见 [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)（韩文），依据资料见[参考文献](#参考文献)。
+为下一个版本，我们把 Android 的一步（点击后拿到已稳定的结果画面，真机上 0.97 秒）按阶段拆开计时。判断画面已经停下之前的等待约占三分之一。因此现在在这段等待结束的时刻立即重新判断，合成画面中每步少用 11–27ms。输入通过每台设备保持打开的一个 `adb shell` 发送；设置 `FAST_DEVICE_USE_ADB_PERSIST=0` 时和以前一样每条命令新开一个。按帧间隔缩短等待的判定（`FAST_DEVICE_USE_SETTLE_POLICY=adaptive`）也已加入，但默认关闭。原因是加入“加载指示持续时退回固定等待”的安全措施后，它仍在 11 个合成场景中的 2 个、以及未用于调参的 6 个新场景中的 2 个里返回了尚未画完的画面。在 Android 上按文字找目标时（`click` 的 text、`wait_for`、输入确认），先用 Vision OCR 读取连续画面的最新一帧。合成画面上整屏读取约 80ms。只有文字找不到、出现在两处以上、置信度低或位于暗色遮罩后面时，才使用 `uiautomator dump`（真机 2.30 秒）。在合成画面的 46 次查询中，点错 1 次，是白色半透明遮罩后面的文字。设置 `FAST_DEVICE_USE_ANDROID_OCR=0` 时和以前一样只用 uiautomator。真机上的前后对比还没有测。阶段拆分、调研和数据见 [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)（韩文），依据资料见[参考文献](#参考文献)。
 
 ## 为什么快
 
@@ -222,6 +222,7 @@ uv run python -m unittest discover -s tests     # 单元测试
 uv run python scripts/smoke.py                  # 用测试窗口检查整个引擎流程（会移动真实指针）
 uv run python scripts/latency_bench.py          # 各阶段延迟（macOS）
 uv run python scripts/settle_bench.py           # Android 静止判定，合成画面（无需设备，约 25 秒）
+uv run python scripts/ocr_bench.py              # Android 按文字找目标（OCR），合成画面（无需设备，约 5 秒）
 ```
 
 设计文档见 [docs/DESIGN.md](docs/DESIGN.md)，模型和流传输方面的调研见 [docs/RESEARCH.md](docs/RESEARCH.md)，两份都是韩文。
@@ -248,6 +249,9 @@ flowchart LR
 | 只发变化区域 | 用 1/4 大小的灰度图比较帧。变化像素不到 0.4% 时只返回“没有变化”，不带图片；否则从长边 1280 像素的截图中只裁出变化框（外加 24 像素）发送 | 发给模型的图片 token | `src/fast_device_use/observe.py`、`engine.py` |
 | 一次调用多步 | `act` 依次执行步骤列表，中间不观察；`act(observe=true)` 在同一次调用里返回结果画面 | 模型调用次数 | `src/fast_device_use/actions.py`、`server.py` |
 | 不用图片找目标 | 名称从 macOS 无障碍树（`AXUIElement`）或 Android `uiautomator dump` 中找，文字用 Vision OCR 找。英文和数字目标先用快速 OCR，之前找到过的目标先从上次的位置重读 | 为了找按钮而发送截图 | `src/fast_device_use/driver_mac.py`、`android.py`、`ocr.py`、`actions.py` |
+| 在准确时刻重新判定停稳（下一个版本） | 不再每 0.05 秒醒来检查，而是在 0.3 秒等待结束的时刻立即重新判定 | 每步 11–27ms（合成画面） | `relay.py` |
+| 常驻 adb shell（下一个版本） | 点击和输入通过每台设备保持打开的一个 `adb shell` 发送，用命令后的标记读取结束和退出码。shell 断开时，只把这条命令用新的 adb 进程发送 | 每条命令打开 adb 进程和 shell 会话的时间 | `android.py` |
+| Android 先用 OCR 按文字找目标（下一个版本） | 用 Vision 读取最新一帧并使用单词框。同一帧不重复读取，只读变化的横条。不确定时交给 `uiautomator dump` | 一次文字查找从 2.30 秒 → 约 0.08 秒（找到时） | `src/fast_device_use/screen_text.py`、`actions.py` |
 
 测得的数值如下。详细条件见链接的文档，不包含模型的响应时间。
 
@@ -260,7 +264,7 @@ flowchart LR
 
 ## 参考文献
 
-以上技术的依据。文档和论文都在 2026-12-30 直接打开过。论文的标题、作者、年份和 arXiv 编号在 arXiv 页面上核对过，内容依据摘要核对。
+以上技术的依据。文档和论文都在 2026-12-30 直接打开过。论文的标题、作者、年份和 arXiv 编号在 arXiv 页面上核对过，内容依据摘要核对。其中 AdaT 和 WaitLens（第 20、21 条）读了公开 PDF 的正文，引用的数字已在对应的表和章节中核对。
 
 **照着实现的**
 
@@ -282,6 +286,21 @@ flowchart LR
 
 11. B. Li, N. Shi. "Agent-Computer Observation Interfaces Enable Dynamic Computer Use". arXiv:2606.29472, 2026. <https://arxiv.org/abs/2606.29472>（与操作分开的观察层，和 relay 最接近的结构）
 12. Z. Zhu, J. Jiang, Y. Xia. "GUI-Geass: Reducing the Cost of GUI Agents via Region-of-Interest Observation". arXiv:2612.08556, 2026. <https://arxiv.org/abs/2612.08556>（同时发送低分辨率全屏和高分辨率关注区域）
+
+**下一个版本中照着实现的**
+
+13. Android Open Source Project. `input.sh`. frameworks/base, main 分支. <https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/cmds/input/input.sh>（`input` 只是调用 `cmd input`，每条命令的开销在 adb 进程和 shell 会话上。常驻 shell）
+14. Android Open Source Project. "services.md". packages/modules/adb, main 分支. <https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/dev/services.md>（在一个 `shell:` 会话中连续发送命令）
+15. Android Open Source Project. `InputShellCommand.java`. frameworks/base, main 分支. <https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/input/InputShellCommand.java>（点击时间中包含等待应用处理完成的依据）
+16. Apple. "boundingBox(for:)". Vision 文档, `VNRecognizedText`. <https://developer.apple.com/documentation/vision/vnrecognizedtext/boundingbox(for:)>（在 OCR 的一行中取得单词框）
+17. Material Components for Android. dialog `tokens.xml`. master 分支. <https://github.com/material-components/material-components-android/blob/master/lib/java/com/google/android/material/dialog/res/values/tokens.xml>（`m3_comp_scrim_container_opacity` 0.32，判定遮罩后文字的依据）
+
+**下一个版本中做了比较的**
+
+18. Android Developers. "UiAutomation". <https://developer.android.com/reference/android/app/UiAutomation>（`waitForIdle`：用安静时间判定 idle，与停稳判定原理相同）
+19. mobile.dev. Maestro `ScreenshotUtils.kt`. <https://github.com/mobile-dev-inc/maestro/blob/main/maestro-client/src/main/java/maestro/utils/ScreenshotUtils.kt>（截图差异在 0.5% 以下即视为静止，与自适应判定比较）
+20. S. Feng, M. Xie, C. Chen. "Efficiency Matters: Speeding Up Automated Testing with GUI Rendering Inference". ICSE 2023. arXiv:2212.05203. <https://arxiv.org/abs/2212.05203>（用学习模型判定渲染状态。推理 43.02ms，所以不用它代替帧判定）
+21. S. Ikeura 等 9 人. "WaitLens: Temporal VLM-Based Adaptive Waiting for Industrial GUI Testing Agents". arXiv:2610.32482, 2026. <https://arxiv.org/abs/2610.32482>（工业数据中固定等待占测量时间的 42.3%。用 VLM 缩短等待后，过早返回率从 0.13% 升到 15.64%。这是自适应判定默认关闭的依据之一）
 
 ## 许可证
 

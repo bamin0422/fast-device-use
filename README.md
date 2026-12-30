@@ -40,7 +40,7 @@ A second round brought window capture down from 512 ms to 102 ms, and finding an
 
 The third round was measured on 2026-12-30 with a load average above 200, taking the median of 5 alternating pairs. Finding the same Korean target a second time went from 6,679 ms to 442 ms. Window capture, measured over 20 pairs, went from 1,571 ms to 1,057 ms. Acting and then checking the result used to take 2 tool calls and 2,866 ms; it now takes 1 call and 1,563 ms.
 
-For the next version, one Android step (tap, then get the settled result screen; 0.97 s on a real phone) was broken down into stages. About a third of it is the wait before the screen counts as settled. The settle check now runs again at the exact moment that wait ends, which saves 11–27 ms per step on synthetic screens. Input goes through one `adb shell` kept open per device; `FAST_DEVICE_USE_ADB_PERSIST=0` starts a new one per command as before. An adaptive settle rule that shortens the wait based on frame gaps (`FAST_DEVICE_USE_SETTLE_POLICY=adaptive`) is included but off by default, because it returned a partly drawn screen in 3 of 11 synthetic scenes. Before/after values on a real phone have not been measured yet. The breakdown, survey and numbers are in [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md) (Korean), and the sources are listed under [References](#references).
+For the next version, one Android step (tap, then get the settled result screen; 0.97 s on a real phone) was broken down into stages. About a third of it is the wait before the screen counts as settled. The settle check now runs again at the exact moment that wait ends, which saves 11–27 ms per step on synthetic screens. Input goes through one `adb shell` kept open per device; `FAST_DEVICE_USE_ADB_PERSIST=0` starts a new one per command as before. An adaptive settle rule that shortens the wait based on frame gaps (`FAST_DEVICE_USE_SETTLE_POLICY=adaptive`) is included but off by default. Even with a safety fallback that returns to the fixed wait while a loading indicator keeps moving, it returned a partly drawn screen in 2 of 11 synthetic scenes and in 2 of 6 new scenes that were not used for tuning. When an Android target is found by text (`click` with text, `wait_for`, typing checks), the latest frame of the continuous screen is read with Vision OCR first; a full read took about 80 ms on synthetic screens. `uiautomator dump` (2.30 s on the phone) is used only when the text is missing, appears in more than one place, has low confidence or sits behind a dark scrim. Across 46 queries on synthetic screens it tapped the wrong place once, on text behind a white translucent overlay. `FAST_DEVICE_USE_ANDROID_OCR=0` goes back to uiautomator only. Before/after values on a real phone have not been measured yet. The breakdown, survey and numbers are in [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md) (Korean), and the sources are listed under [References](#references).
 
 ## Why it is fast
 
@@ -222,6 +222,7 @@ uv run python -m unittest discover -s tests     # unit tests
 uv run python scripts/smoke.py                  # whole engine flow with a test window (moves the real pointer)
 uv run python scripts/latency_bench.py          # latency per stage (macOS)
 uv run python scripts/settle_bench.py           # Android settle rule on synthetic screens (no device, about 25 s)
+uv run python scripts/ocr_bench.py              # Android text lookup (OCR) on synthetic screens (no device, about 5 s)
 ```
 
 The design is described in [docs/DESIGN.md](docs/DESIGN.md), and the research on models and streaming is in [docs/RESEARCH.md](docs/RESEARCH.md). Both are written in Korean.
@@ -248,6 +249,9 @@ flowchart LR
 | Changed region only | Frames are compared in 1/4-size grayscale. Below 0.4% changed pixels the result is "no change" with no image; otherwise only the changed box (plus 24 px) is cropped from a capture with a long edge of 1280 px | Image tokens sent to the model | `src/fast_device_use/observe.py`, `engine.py` |
 | Several steps per call | `act` runs a list of steps without observing in between, and `act(observe=true)` returns the result screen in the same call | Model calls | `src/fast_device_use/actions.py`, `server.py` |
 | Find targets without an image | Names come from the macOS accessibility tree (`AXUIElement`) or Android `uiautomator dump`; text comes from Vision OCR. ASCII targets are tried with the fast OCR mode first, and a target found before is looked for at its last position first | Sending screenshots to find a button | `src/fast_device_use/driver_mac.py`, `android.py`, `ocr.py`, `actions.py` |
+| Settle re-check at the exact time (next version) | Instead of waking every 0.05 s, the settle check runs again at the moment the 0.3 s wait ends | 11–27 ms per step (synthetic screens) | `relay.py` |
+| Persistent adb shell (next version) | Taps and typing go through one `adb shell` kept open per device, and a marker after each command gives its end and exit code. If the shell drops, only that command is sent with a new adb process | Starting an adb process and shell session per command | `android.py` |
+| Android text lookup with OCR first (next version) | The latest frame is read with Vision and word boxes are used. The same frame is not read twice, and only the changed band is read again. When unsure it hands over to `uiautomator dump` | One text lookup: 2.30 s → about 0.08 s (when found) | `src/fast_device_use/screen_text.py`, `actions.py` |
 
 Measured values (the linked documents give the full conditions; model response time is not included):
 
@@ -260,7 +264,7 @@ Measured values (the linked documents give the full conditions; model response t
 
 ## References
 
-These are the sources behind the techniques above. The documentation pages and papers were opened on 2026-12-30. Each paper's title, authors, year and arXiv number were checked on its arXiv page, and its content was checked from the abstract.
+These are the sources behind the techniques above. The documentation pages and papers were opened on 2026-12-30. Each paper's title, authors, year and arXiv number were checked on its arXiv page, and its content was checked from the abstract. For AdaT and WaitLens (20 and 21) the public PDF was read in full, and each quoted number was matched to its table or section.
 
 **Implemented as described**
 
@@ -282,6 +286,21 @@ These are the sources behind the techniques above. The documentation pages and p
 
 11. B. Li, N. Shi. "Agent-Computer Observation Interfaces Enable Dynamic Computer Use". arXiv:2606.29472, 2026. <https://arxiv.org/abs/2606.29472> (an observation layer separate from actions; the closest design to the relay)
 12. Z. Zhu, J. Jiang, Y. Xia. "GUI-Geass: Reducing the Cost of GUI Agents via Region-of-Interest Observation". arXiv:2612.08556, 2026. <https://arxiv.org/abs/2612.08556> (sending a low-resolution full screen with a high-resolution region)
+
+**Implemented in the next version**
+
+13. Android Open Source Project. `input.sh`. frameworks/base, main branch. <https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/cmds/input/input.sh> (`input` only calls `cmd input`, so the per-command cost is the adb process and shell session; persistent shell)
+14. Android Open Source Project. "services.md". packages/modules/adb, main branch. <https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/dev/services.md> (sending commands one after another through one `shell:` session)
+15. Android Open Source Project. `InputShellCommand.java`. frameworks/base, main branch. <https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/input/InputShellCommand.java> (why tap time includes waiting for the app to finish handling the event)
+16. Apple. "boundingBox(for:)". Vision documentation, `VNRecognizedText`. <https://developer.apple.com/documentation/vision/vnrecognizedtext/boundingbox(for:)> (word boxes inside an OCR line)
+17. Material Components for Android. dialog `tokens.xml`. master branch. <https://github.com/material-components/material-components-android/blob/master/lib/java/com/google/android/material/dialog/res/values/tokens.xml> (`m3_comp_scrim_container_opacity` 0.32; the basis for telling text behind a scrim)
+
+**Compared in the next version**
+
+18. Android Developers. "UiAutomation". <https://developer.android.com/reference/android/app/UiAutomation> (`waitForIdle`: idle after a quiet period, the same principle as the settle check)
+19. mobile.dev. Maestro `ScreenshotUtils.kt`. <https://github.com/mobile-dev-inc/maestro/blob/main/maestro-client/src/main/java/maestro/utils/ScreenshotUtils.kt> (a screenshot difference of 0.5% or less counts as still; compared with the adaptive rule)
+20. S. Feng, M. Xie, C. Chen. "Efficiency Matters: Speeding Up Automated Testing with GUI Rendering Inference". ICSE 2023. arXiv:2212.05203. <https://arxiv.org/abs/2212.05203> (rendering state judged by a learned model; inference takes 43.02 ms, so it is not used in place of the frame check)
+21. S. Ikeura et al. "WaitLens: Temporal VLM-Based Adaptive Waiting for Industrial GUI Testing Agents". arXiv:2610.32482, 2026. <https://arxiv.org/abs/2610.32482> (fixed waits were 42.3% of measured time in an industrial sample; shortening waits with a VLM raised the premature return rate from 0.13% to 15.64%; one reason the adaptive rule stays off by default)
 
 ## License
 
