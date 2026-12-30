@@ -27,7 +27,10 @@ from dataclasses import dataclass
 import numpy as np
 
 POLICY = os.environ.get("FAST_DEVICE_USE_SETTLE_POLICY", "fixed")  # "fixed"(기본) | "adaptive"(실기 시각표로 문턱을 정한 뒤 켠다)
-QUIET_S = float(os.environ.get("FAST_DEVICE_USE_QUIET_S", "0.3"))          # 고정 정책의 Q이자 적응 정책의 상한
+# 고정 정책의 Q이자 적응 정책의 상한. 0.2.0 은 0.3초 뒤 0.05초마다 확인해 실제로 0.30~0.35초를 기다렸다. 0.3.0 이 Q 끝에
+# 바로 판정하자 실기 20단계 중 1번 전환 중 화면을 돌려줘(마지막 프레임이 0.3초 넘게 늦게 옴), 0.2.0 의 상한으로 맞췄다.
+# 합성 11장면에서 단계당 약 42ms 늦어진다. docs/PERFORMANCE_RESEARCH.md 6.1절
+QUIET_S = float(os.environ.get("FAST_DEVICE_USE_QUIET_S", "0.35"))
 QUIET_MIN_S = float(os.environ.get("FAST_DEVICE_USE_QUIET_MIN_S", "0.15"))  # 적응 정책의 하한
 GAP_K = float(os.environ.get("FAST_DEVICE_USE_QUIET_GAP_K", "3"))           # Q = 간격 최대값 × GAP_K
 MINOR_AREA = float(os.environ.get("FAST_DEVICE_USE_MINOR_AREA", "0.02"))    # 화면 대비 외접 사각형 넓이
