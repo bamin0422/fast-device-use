@@ -223,6 +223,63 @@ uv run python scripts/latency_bench.py          # 区間ごとの遅延（macOS�
 
 設計は [docs/DESIGN.md](docs/DESIGN.md)、モデルとストリーミングの調査は [docs/RESEARCH.md](docs/RESEARCH.md) にまとめています（どちらも韓国語です）。
 
+## どの技術で速いのか
+
+```mermaid
+flowchart LR
+    A["エージェント（MCP）またはブラウザ"] -->|"act: 複数の手順を 1 回で"| B["actions"]
+    B -->|"タップ、入力、キー"| D["端末またはウィンドウ"]
+    D --> R["relay（対象ごとに 1 つ）"]
+    R -->|"画素が変わったときだけフレーム"| S["停止判定: 0.3 秒新しいフレームなし"]
+    S -->|"変わった領域だけ切り出し"| A
+    B -.->|"名前で探す"| X["アクセシビリティツリー / uiautomator"]
+    B -.->|"文字で探す"| V["Vision OCR"]
+```
+
+| 技術 | 内容 | 短縮する時間 | 場所 |
+|---|---|---|---|
+| 対象ごとに relay を 1 つ | `observe`、`act(observe=true)`、`wait_for`、シナリオが呼び出しのたびにキャプチャせず、対象ごとに動き続ける画面の流れを 1 つ共有します | 呼び出しごとの起動とキャプチャの時間 | `src/fast_device_use/relay.py` |
+| macOS ウィンドウのストリーム | ScreenCaptureKit の `SCStream` がウィンドウのフレームを送り、ヘルパーが 4 ピクセルおきに画素を取り出して、最後に送ったフレームと 0.1% 以上違うときだけ渡します | 画面の変化に気づくまでの時間 | `native/fast_device_use_stream.swift` |
+| Android の連続画面 | `adb exec-out screenrecord --output-format=h264 -` を Mac の VideoToolbox でデコードします。screenrecord は画面が変わったときだけフレームを送ります。スマートフォンには何もインストールせず、フレームはメモリにだけ置きます | 操作のたびにスクリーンショットを撮る時間 | `native/fast_device_use_h264.swift`、`relay.py` |
+| 停止判定 | 新しいフレームが 0.3 秒来なければ画面が止まったとみなします（Android はエンコードと USB の遅延として 0.25 秒を足します）。2 秒を過ぎたらそれ以上待ちません | 描画途中の画面を返すこと、必要以上に待つこと | `relay.py` |
+| 変わった領域だけ送る | 1/4 サイズのグレースケールでフレームを比べます。変わった画素が 0.4% 未満なら画像なしで「変化なし」だけを返し、そうでなければ長辺 1280 ピクセルのキャプチャから変わった枠（余白 24 ピクセル）だけを切り出して送ります | モデルに送る画像トークン | `src/fast_device_use/observe.py`、`engine.py` |
+| 1 回で複数の手順 | `act` は手順の一覧を途中の観察なしで実行し、`act(observe=true)` は同じ呼び出しで結果画面を返します | モデルの呼び出し回数 | `src/fast_device_use/actions.py`、`server.py` |
+| 画像なしで対象を探す | 名前は macOS のアクセシビリティツリー（`AXUIElement`）か Android の `uiautomator dump` から、文字は Vision OCR で探します。英数字の対象は高速な OCR を先に使い、以前に見つけた対象は前回の位置から読み直します | ボタンを探すためにスクリーンショットを送ること | `src/fast_device_use/driver_mac.py`、`android.py`、`ocr.py`、`actions.py` |
+
+測定値は次のとおりです。詳しい条件はリンク先の文書にあり、モデルの応答時間は含みません。
+
+| 項目 | 前 | 後 | 条件 |
+|---|---|---|---|
+| 画面変化の検出（macOS） | 280ms（スクリーンショットの繰り返し） | 28ms（ストリーム） | Apple M1、変化 20 回、2026-12-28（[RESEARCH.md](docs/RESEARCH.md) 4 節） |
+| 1 つの作業の画像トークン / モデル呼び出し | 35,154 / 5 回 | 2,852 / 2 回 | Apple M1、2026-12-28（[どれくらい速いか](#どれくらい速いか)） |
+| タップの往復（macOS） | 791ms | 172ms | 高負荷の Mac、交互 3 回の中央値、2026-12-29（[PERFORMANCE.md](docs/PERFORMANCE.md)） |
+| `act(observe=true)` 4 ステップ（Android 15、USB） | 4.34 秒（0.1.2） | 3.75 秒（0.2.0 の連続画面） | 交互 5 回の中央値、遷移中の画面 2 回 → 0 回（[TESTING.md](docs/TESTING.md)） |
+
+## 参考文献
+
+上の技術の根拠です。文書と論文は 2026-12-30 に直接開きました。論文のタイトル、著者、年、arXiv 番号は arXiv のページで、内容は要旨で確認しました。
+
+**そのまま実装したもの**
+
+1. Apple. "SCStream". ScreenCaptureKit ドキュメント. <https://developer.apple.com/documentation/screencapturekit/scstream>（macOS ウィンドウのストリーム）
+2. Apple. "VTDecompressionSession". VideoToolbox ドキュメント. <https://developer.apple.com/documentation/videotoolbox/vtdecompressionsession>（Android の H.264 デコード）
+3. Android Open Source Project. `screenrecord.cpp`. frameworks/av, main ブランチ. <https://android.googlesource.com/platform/frameworks/av/+/refs/heads/main/cmds/screenrecord/screenrecord.cpp>（`--output-format=h264`、1 回あたり最大 180 秒）
+4. Android Developers. "Android Debug Bridge (adb)". <https://developer.android.com/tools/adb>（端末の接続とシェルコマンド）
+5. Android Open Source Project. uiautomator `DumpCommand.java`. frameworks/base, main ブランチ. <https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/cmds/uiautomator/cmds/uiautomator/src/com/android/commands/uiautomator/DumpCommand.java>（Android のアクセシビリティツリー）
+6. Apple. "AXUIElement.h". Application Services ドキュメント. <https://developer.apple.com/documentation/applicationservices/axuielement_h>（macOS のアクセシビリティツリー）
+7. Apple. "VNRecognizeTextRequest". Vision ドキュメント. <https://developer.apple.com/documentation/vision/vnrecognizetextrequest>（文字で対象を探す）
+8. Model Context Protocol. "Specification" (2025-11-25). <https://modelcontextprotocol.io/specification/2025-11-25>（MCP サーバー）
+9. Anthropic. "Vision". Claude 開発者ドキュメント. <https://platform.claude.com/docs/en/build-with-claude/vision>（表の画像トークン推定）
+
+**考え方を借りたもの**
+
+10. T. Ding, J. Zhou, L. Liang. "Clicking the Past: When Screen History Misdirects Computer-Use Agents". arXiv:2612.33907, 2026. <https://arxiv.org/abs/2612.33907>（過去の画面を積み重ねて送らず、今の画面だけを返す）
+
+**比較しただけのもの**
+
+11. B. Li, N. Shi. "Agent-Computer Observation Interfaces Enable Dynamic Computer Use". arXiv:2606.29472, 2026. <https://arxiv.org/abs/2606.29472>（操作と切り離した観察の層。relay に最も近い構造）
+12. Z. Zhu, J. Jiang, Y. Xia. "GUI-Geass: Reducing the Cost of GUI Agents via Region-of-Interest Observation". arXiv:2612.08556, 2026. <https://arxiv.org/abs/2612.08556>（低解像度の全画面と高解像度の注目領域を一緒に送る）
+
 ## ライセンス
 
 [MIT](LICENSE)

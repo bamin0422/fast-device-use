@@ -223,6 +223,63 @@ uv run python scripts/latency_bench.py          # 구간별 지연 (macOS)
 
 설계 문서는 [docs/DESIGN.md](docs/DESIGN.md)입니다. 모델과 스트리밍을 조사한 내용은 [docs/RESEARCH.md](docs/RESEARCH.md)에 있습니다.
 
+## 어떤 기술로 빠른가
+
+```mermaid
+flowchart LR
+    A["에이전트(MCP) 또는 브라우저"] -->|"act: 여러 단계를 한 번에"| B["actions"]
+    B -->|"누르기, 입력, 키"| D["기기 또는 창"]
+    D --> R["relay(대상마다 하나)"]
+    R -->|"화소가 바뀔 때만 프레임"| S["멈춤 판정: 0.3초 동안 새 프레임 없음"]
+    S -->|"바뀐 영역만 잘라서"| A
+    B -.->|"이름으로 찾기"| X["접근성 트리 / uiautomator"]
+    B -.->|"글자로 찾기"| V["Vision OCR"]
+```
+
+| 기술 | 하는 일 | 줄이는 시간 | 위치 |
+|---|---|---|---|
+| 대상마다 relay 하나 | `observe`, `act(observe=true)`, `wait_for`, 시나리오가 부를 때마다 캡처하지 않고, 대상마다 계속 도는 화면 흐름 하나를 함께 씁니다 | 부를 때마다 드는 시작·캡처 시간 | `src/fast_device_use/relay.py` |
+| macOS 창 스트림 | ScreenCaptureKit `SCStream`이 창 프레임을 보내면, 도우미가 4픽셀 간격으로 화소를 뽑아 마지막으로 보낸 프레임과 0.1% 이상 다를 때만 넘깁니다 | 화면 변화를 알아채는 시간 | `native/fast_device_use_stream.swift` |
+| Android 연속 화면 | `adb exec-out screenrecord --output-format=h264 -`를 Mac에서 VideoToolbox로 풉니다. screenrecord는 화면이 바뀔 때만 프레임을 보냅니다. 폰에 아무것도 설치하지 않고, 프레임은 메모리에만 둡니다 | 조작마다 스크린샷을 찍는 시간 | `native/fast_device_use_h264.swift`, `relay.py` |
+| 멈춤 판정 | 새 프레임이 0.3초 동안 오지 않으면 화면이 멈췄다고 봅니다(Android는 인코딩과 USB 지연으로 0.25초를 더합니다). 2초가 지나면 더 기다리지 않습니다 | 덜 그려진 화면을 돌려주거나 필요보다 오래 기다리는 일 | `relay.py` |
+| 바뀐 영역만 보내기 | 1/4 크기 흑백으로 프레임을 비교합니다. 바뀐 화소가 0.4% 미만이면 이미지 없이 "변화 없음"만 돌려주고, 아니면 긴 변 1280픽셀 캡처에서 바뀐 상자(여백 24픽셀)만 잘라 보냅니다 | 모델에 보내는 이미지 토큰 | `src/fast_device_use/observe.py`, `engine.py` |
+| 한 번에 여러 단계 | `act`는 단계 목록을 중간 관찰 없이 실행하고, `act(observe=true)`는 같은 호출에서 결과 화면을 돌려줍니다 | 모델 호출 수 | `src/fast_device_use/actions.py`, `server.py` |
+| 이미지 없이 대상 찾기 | 이름은 macOS 접근성 트리(`AXUIElement`)나 Android `uiautomator dump`에서, 글자는 Vision OCR로 찾습니다. 영문·숫자 대상은 빠른 OCR을 먼저 쓰고, 전에 찾은 대상은 지난 자리부터 다시 읽습니다 | 버튼을 찾으려고 스크린샷을 보내는 일 | `src/fast_device_use/driver_mac.py`, `android.py`, `ocr.py`, `actions.py` |
+
+잰 값은 아래와 같습니다. 모델 응답 시간은 넣지 않았으며 자세한 조건은 연결한 문서에 있습니다.
+
+| 항목 | 전 | 후 | 조건 |
+|---|---|---|---|
+| 화면 변화 감지 (macOS) | 280ms (스크린샷 반복) | 28ms (스트림) | Apple M1, 변화 20번, 2026-12-28 ([RESEARCH.md](docs/RESEARCH.md) 4절) |
+| 작업 하나의 이미지 토큰 / 모델 호출 | 35,154 / 5회 | 2,852 / 2회 | Apple M1, 2026-12-28 ([얼마나 빨라졌나](#얼마나-빨라졌나)) |
+| 탭 왕복 (macOS) | 791ms | 172ms | 부하가 높은 Mac, 번갈아 3회의 중앙값, 2026-12-29 ([PERFORMANCE.md](docs/PERFORMANCE.md)) |
+| `act(observe=true)` 4단계 (Android 15, USB) | 4.34초 (0.1.2) | 3.75초 (0.2.0 연속 화면) | 번갈아 5회의 중앙값, 전환 중 화면 2회 → 0회 ([TESTING.md](docs/TESTING.md)) |
+
+## 참고 문헌
+
+위 기술의 근거입니다. 문서와 논문은 2026-12-30에 직접 열었습니다. 논문의 제목, 저자, 연도, arXiv 번호는 arXiv 페이지에서 확인했습니다. 논문 내용은 초록으로 확인했습니다.
+
+**그대로 구현한 것**
+
+1. Apple. "SCStream". ScreenCaptureKit 문서. <https://developer.apple.com/documentation/screencapturekit/scstream> (macOS 창 스트림)
+2. Apple. "VTDecompressionSession". VideoToolbox 문서. <https://developer.apple.com/documentation/videotoolbox/vtdecompressionsession> (Android H.264 풀기)
+3. Android Open Source Project. `screenrecord.cpp`. frameworks/av, main 브랜치. <https://android.googlesource.com/platform/frameworks/av/+/refs/heads/main/cmds/screenrecord/screenrecord.cpp> (`--output-format=h264`, 한 번에 최대 180초)
+4. Android Developers. "Android Debug Bridge (adb)". <https://developer.android.com/tools/adb> (기기 연결과 셸 명령)
+5. Android Open Source Project. uiautomator `DumpCommand.java`. frameworks/base, main 브랜치. <https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/cmds/uiautomator/cmds/uiautomator/src/com/android/commands/uiautomator/DumpCommand.java> (Android 접근성 트리)
+6. Apple. "AXUIElement.h". Application Services 문서. <https://developer.apple.com/documentation/applicationservices/axuielement_h> (macOS 접근성 트리)
+7. Apple. "VNRecognizeTextRequest". Vision 문서. <https://developer.apple.com/documentation/vision/vnrecognizetextrequest> (글자로 대상 찾기)
+8. Model Context Protocol. "Specification" (2025-11-25). <https://modelcontextprotocol.io/specification/2025-11-25> (MCP 서버)
+9. Anthropic. "Vision". Claude 개발자 문서. <https://platform.claude.com/docs/en/build-with-claude/vision> (표의 이미지 토큰 추정)
+
+**생각을 빌린 것**
+
+10. T. Ding, J. Zhou, L. Liang. "Clicking the Past: When Screen History Misdirects Computer-Use Agents". arXiv:2612.33907, 2026. <https://arxiv.org/abs/2612.33907> (지난 화면을 쌓아 보내지 않고 지금 화면만 돌려주기)
+
+**비교만 한 것**
+
+11. B. Li, N. Shi. "Agent-Computer Observation Interfaces Enable Dynamic Computer Use". arXiv:2606.29472, 2026. <https://arxiv.org/abs/2606.29472> (조작과 분리된 관찰 층. relay와 가장 가까운 구조)
+12. Z. Zhu, J. Jiang, Y. Xia. "GUI-Geass: Reducing the Cost of GUI Agents via Region-of-Interest Observation". arXiv:2612.08556, 2026. <https://arxiv.org/abs/2612.08556> (저해상도 전체 화면과 고해상도 관심 영역을 함께 보내기)
+
 ## 라이선스
 
 [MIT](LICENSE)

@@ -223,6 +223,63 @@ uv run python scripts/latency_bench.py          # latency per stage (macOS)
 
 The design is described in [docs/DESIGN.md](docs/DESIGN.md), and the research on models and streaming is in [docs/RESEARCH.md](docs/RESEARCH.md). Both are written in Korean.
 
+## How it works
+
+```mermaid
+flowchart LR
+    A["Agent (MCP) or browser"] -->|"act: several steps in one call"| B["actions"]
+    B -->|"tap, type, key"| D["Device or window"]
+    D --> R["relay, one per target"]
+    R -->|"frames only when pixels change"| S["settle: no new frame for 0.3 s"]
+    S -->|"changed region, cropped"| A
+    B -.->|"find by name"| X["Accessibility tree / uiautomator"]
+    B -.->|"find by text"| V["Vision OCR"]
+```
+
+| Technique | What it does | Time it saves | Where |
+|---|---|---|---|
+| One relay per target | `observe`, `act(observe=true)`, `wait_for` and scenarios share one running screen source per target instead of capturing on every call | Start-up and capture time on each call | `src/fast_device_use/relay.py` |
+| macOS window stream | ScreenCaptureKit `SCStream` sends window frames; the helper samples every 4th pixel and passes a frame on only when 0.1% or more differ from the last one sent | Noticing a screen change | `native/fast_device_use_stream.swift` |
+| Android continuous screen | `adb exec-out screenrecord --output-format=h264 -` is decoded on the Mac with VideoToolbox. screenrecord only sends a frame when the screen changes. Nothing is installed on the phone, and frames stay in memory | Taking a screenshot after every action | `native/fast_device_use_h264.swift`, `relay.py` |
+| Settle check | The screen counts as settled when no new frame has arrived for 0.3 s (Android adds 0.25 s for encoding and USB). It stops waiting after 2 s | Returning a half-drawn screen, or waiting longer than needed | `relay.py` |
+| Changed region only | Frames are compared in 1/4-size grayscale. Below 0.4% changed pixels the result is "no change" with no image; otherwise only the changed box (plus 24 px) is cropped from a capture with a long edge of 1280 px | Image tokens sent to the model | `src/fast_device_use/observe.py`, `engine.py` |
+| Several steps per call | `act` runs a list of steps without observing in between, and `act(observe=true)` returns the result screen in the same call | Model calls | `src/fast_device_use/actions.py`, `server.py` |
+| Find targets without an image | Names come from the macOS accessibility tree (`AXUIElement`) or Android `uiautomator dump`; text comes from Vision OCR. ASCII targets are tried with the fast OCR mode first, and a target found before is looked for at its last position first | Sending screenshots to find a button | `src/fast_device_use/driver_mac.py`, `android.py`, `ocr.py`, `actions.py` |
+
+Measured values (the linked documents give the full conditions; model response time is not included):
+
+| Item | Before | After | Conditions |
+|---|---|---|---|
+| Noticing a screen change (macOS) | 280 ms (repeated screenshots) | 28 ms (stream) | Apple M1, 20 changes, 2026-12-28 ([RESEARCH.md](docs/RESEARCH.md) section 4) |
+| Image tokens / model calls for one task | 35,154 / 5 | 2,852 / 2 | Apple M1, 2026-12-28 ([How fast](#how-fast)) |
+| Tap round trip (macOS) | 791 ms | 172 ms | Busy Mac, median of 3 alternating rounds, 2026-12-29 ([PERFORMANCE.md](docs/PERFORMANCE.md)) |
+| `act(observe=true)`, 4 steps (Android 15, USB) | 4.34 s (0.1.2) | 3.75 s (0.2.0, continuous screen) | Median of 5 alternating runs; transitional screens returned 2 → 0 ([TESTING.md](docs/TESTING.md)) |
+
+## References
+
+These are the sources behind the techniques above. The documentation pages and papers were opened on 2026-12-30. Each paper's title, authors, year and arXiv number were checked on its arXiv page, and its content was checked from the abstract.
+
+**Implemented as described**
+
+1. Apple. "SCStream". ScreenCaptureKit documentation. <https://developer.apple.com/documentation/screencapturekit/scstream> (macOS window stream)
+2. Apple. "VTDecompressionSession". VideoToolbox documentation. <https://developer.apple.com/documentation/videotoolbox/vtdecompressionsession> (Android H.264 decoding)
+3. Android Open Source Project. `screenrecord.cpp`. frameworks/av, main branch. <https://android.googlesource.com/platform/frameworks/av/+/refs/heads/main/cmds/screenrecord/screenrecord.cpp> (`--output-format=h264`, 180-second limit per run)
+4. Android Developers. "Android Debug Bridge (adb)". <https://developer.android.com/tools/adb> (device connection and shell commands)
+5. Android Open Source Project. uiautomator `DumpCommand.java`. frameworks/base, main branch. <https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/cmds/uiautomator/cmds/uiautomator/src/com/android/commands/uiautomator/DumpCommand.java> (Android accessibility tree)
+6. Apple. "AXUIElement.h". Application Services documentation. <https://developer.apple.com/documentation/applicationservices/axuielement_h> (macOS accessibility tree)
+7. Apple. "VNRecognizeTextRequest". Vision documentation. <https://developer.apple.com/documentation/vision/vnrecognizetextrequest> (finding targets by text)
+8. Model Context Protocol. "Specification" (2025-11-25). <https://modelcontextprotocol.io/specification/2025-11-25> (the MCP server)
+9. Anthropic. "Vision". Claude developer documentation. <https://platform.claude.com/docs/en/build-with-claude/vision> (image token estimate in the tables)
+
+**Ideas borrowed**
+
+10. T. Ding, J. Zhou, L. Liang. "Clicking the Past: When Screen History Misdirects Computer-Use Agents". arXiv:2612.33907, 2026. <https://arxiv.org/abs/2612.33907> (return only the current screen, not a stack of past ones)
+
+**Compared only**
+
+11. B. Li, N. Shi. "Agent-Computer Observation Interfaces Enable Dynamic Computer Use". arXiv:2606.29472, 2026. <https://arxiv.org/abs/2606.29472> (an observation layer separate from actions; the closest design to the relay)
+12. Z. Zhu, J. Jiang, Y. Xia. "GUI-Geass: Reducing the Cost of GUI Agents via Region-of-Interest Observation". arXiv:2612.08556, 2026. <https://arxiv.org/abs/2612.08556> (sending a low-resolution full screen with a high-resolution region)
+
 ## License
 
 [MIT](LICENSE)

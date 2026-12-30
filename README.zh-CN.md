@@ -223,6 +223,63 @@ uv run python scripts/latency_bench.py          # 各阶段延迟（macOS）
 
 设计文档见 [docs/DESIGN.md](docs/DESIGN.md)，模型和流传输方面的调研见 [docs/RESEARCH.md](docs/RESEARCH.md)，两份都是韩文。
 
+## 用了哪些技术
+
+```mermaid
+flowchart LR
+    A["代理（MCP）或浏览器"] -->|"act：一次调用执行多步"| B["actions"]
+    B -->|"点击、输入、按键"| D["设备或窗口"]
+    D --> R["relay（每个目标一个）"]
+    R -->|"像素变化时才有帧"| S["停稳判定：0.3 秒没有新帧"]
+    S -->|"只裁出变化区域"| A
+    B -.->|"按名称查找"| X["无障碍树 / uiautomator"]
+    B -.->|"按文字查找"| V["Vision OCR"]
+```
+
+| 技术 | 做什么 | 节省的时间 | 位置 |
+|---|---|---|---|
+| 每个目标一个 relay | `observe`、`act(observe=true)`、`wait_for` 和场景不再每次调用都截图，而是共用每个目标上持续运行的一路画面 | 每次调用的启动和截图时间 | `src/fast_device_use/relay.py` |
+| macOS 窗口流 | ScreenCaptureKit 的 `SCStream` 发送窗口帧，辅助程序每隔 4 个像素取样，和上次发出的帧相差 0.1% 以上时才转发 | 发现画面变化的时间 | `native/fast_device_use_stream.swift` |
+| Android 连续画面 | 在 Mac 上用 VideoToolbox 解码 `adb exec-out screenrecord --output-format=h264 -`。screenrecord 只在画面变化时发帧。手机上不安装任何东西，帧只放在内存里 | 每次操作后截图的时间 | `native/fast_device_use_h264.swift`、`relay.py` |
+| 停稳判定 | 0.3 秒没有新帧就认为画面已停下（Android 另加 0.25 秒作为编码和 USB 延迟）。超过 2 秒不再等待 | 返回没画完的画面，或等得比需要的更久 | `relay.py` |
+| 只发变化区域 | 用 1/4 大小的灰度图比较帧。变化像素不到 0.4% 时只返回“没有变化”，不带图片；否则从长边 1280 像素的截图中只裁出变化框（外加 24 像素）发送 | 发给模型的图片 token | `src/fast_device_use/observe.py`、`engine.py` |
+| 一次调用多步 | `act` 依次执行步骤列表，中间不观察；`act(observe=true)` 在同一次调用里返回结果画面 | 模型调用次数 | `src/fast_device_use/actions.py`、`server.py` |
+| 不用图片找目标 | 名称从 macOS 无障碍树（`AXUIElement`）或 Android `uiautomator dump` 中找，文字用 Vision OCR 找。英文和数字目标先用快速 OCR，之前找到过的目标先从上次的位置重读 | 为了找按钮而发送截图 | `src/fast_device_use/driver_mac.py`、`android.py`、`ocr.py`、`actions.py` |
+
+测得的数值如下。详细条件见链接的文档，不包含模型的响应时间。
+
+| 项目 | 之前 | 之后 | 条件 |
+|---|---|---|---|
+| 检测画面变化（macOS） | 280ms（反复截图） | 28ms（流） | Apple M1，变化 20 次，2026-12-28（[RESEARCH.md](docs/RESEARCH.md) 第 4 节） |
+| 一项任务的图片 token / 模型调用 | 35,154 / 5 次 | 2,852 / 2 次 | Apple M1，2026-12-28（[快了多少](#快了多少)） |
+| 点击往返（macOS） | 791ms | 172ms | 高负载的 Mac，交替 3 轮的中位数，2026-12-29（[PERFORMANCE.md](docs/PERFORMANCE.md)） |
+| `act(observe=true)` 4 步（Android 15，USB） | 4.34 秒（0.1.2） | 3.75 秒（0.2.0 连续画面） | 交替 5 次的中位数，过渡画面 2 次 → 0 次（[TESTING.md](docs/TESTING.md)） |
+
+## 参考文献
+
+以上技术的依据。文档和论文都在 2026-12-30 直接打开过。论文的标题、作者、年份和 arXiv 编号在 arXiv 页面上核对过，内容依据摘要核对。
+
+**照着实现的**
+
+1. Apple. "SCStream". ScreenCaptureKit 文档. <https://developer.apple.com/documentation/screencapturekit/scstream>（macOS 窗口流）
+2. Apple. "VTDecompressionSession". VideoToolbox 文档. <https://developer.apple.com/documentation/videotoolbox/vtdecompressionsession>（Android H.264 解码）
+3. Android Open Source Project. `screenrecord.cpp`. frameworks/av, main 分支. <https://android.googlesource.com/platform/frameworks/av/+/refs/heads/main/cmds/screenrecord/screenrecord.cpp>（`--output-format=h264`，每次最长 180 秒）
+4. Android Developers. "Android Debug Bridge (adb)". <https://developer.android.com/tools/adb>（设备连接和 shell 命令）
+5. Android Open Source Project. uiautomator `DumpCommand.java`. frameworks/base, main 分支. <https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/cmds/uiautomator/cmds/uiautomator/src/com/android/commands/uiautomator/DumpCommand.java>（Android 无障碍树）
+6. Apple. "AXUIElement.h". Application Services 文档. <https://developer.apple.com/documentation/applicationservices/axuielement_h>（macOS 无障碍树）
+7. Apple. "VNRecognizeTextRequest". Vision 文档. <https://developer.apple.com/documentation/vision/vnrecognizetextrequest>（按文字找目标）
+8. Model Context Protocol. "Specification" (2025-11-25). <https://modelcontextprotocol.io/specification/2025-11-25>（MCP 服务器）
+9. Anthropic. "Vision". Claude 开发者文档. <https://platform.claude.com/docs/en/build-with-claude/vision>（表中的图片 token 估算）
+
+**借用了思路的**
+
+10. T. Ding, J. Zhou, L. Liang. "Clicking the Past: When Screen History Misdirects Computer-Use Agents". arXiv:2612.33907, 2026. <https://arxiv.org/abs/2612.33907>（不叠加发送过去的画面，只返回当前画面）
+
+**只做了比较的**
+
+11. B. Li, N. Shi. "Agent-Computer Observation Interfaces Enable Dynamic Computer Use". arXiv:2606.29472, 2026. <https://arxiv.org/abs/2606.29472>（与操作分开的观察层，和 relay 最接近的结构）
+12. Z. Zhu, J. Jiang, Y. Xia. "GUI-Geass: Reducing the Cost of GUI Agents via Region-of-Interest Observation". arXiv:2612.08556, 2026. <https://arxiv.org/abs/2612.08556>（同时发送低分辨率全屏和高分辨率关注区域）
+
 ## 许可证
 
 [MIT](LICENSE)
