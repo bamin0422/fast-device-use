@@ -181,5 +181,5 @@ sh ab.sh summary
 
 ## 아직 확인하지 않은 것
 
-- 공개 저장소에서 `releases/latest/download` 주소와 `brew install`로 받는 설치. 저장소가 비공개라 확인할 수 없습니다.
+- 공개된 tap으로 하는 `brew install`(0.2.0). 확인하려던 Mac에서 Xcode 라이선스 동의가 풀려 있어 Homebrew가 시작하자마자 멈췄습니다. Xcode 설정을 바꾸지 않으려고 확인하지 않았습니다. 대신 formula의 설치 파일과 bottle 주소가 모두 200을 돌려주고, bottle 체크섬이 formula와 같음을 확인했습니다. `releases/latest/download`의 `install.sh` 설치는 빈 HOME에서 확인했습니다(0.2.0, macOS arm64).
 - Android 14 이하와 iPhone 미러링. Android 15는 위 절에서 확인했습니다.
