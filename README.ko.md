@@ -40,7 +40,7 @@ fast-device-use는 다른 폰, 태블릿, 컴퓨터를 대신 빠르게 눌러 �
 
 3차 개선에서는 2026-12-30에 부하 평균이 200을 넘는 상태에서 번갈아 5쌍씩 재고 중앙값을 냈습니다. 같은 한글 대상을 다시 찾는 시간은 6,679ms에서 442ms로 줄었습니다. 창 캡처는 20쌍을 쟀는데 1,571ms에서 1,057ms가 되었습니다. 조작하고 결과를 확인할 때는 도구를 2번 불러 2,866ms가 걸렸지만 지금은 1번 부르고 1,563ms가 걸립니다.
 
-다음 판을 위해 Android 한 단계(누르고 멈춘 결과 화면 받기, 실기 0.97초)에 드는 시간을 구간별로 나눴습니다. 화면이 멈췄다고 판단하기까지 기다리는 시간이 약 3분의 1이었습니다. 그래서 그 대기가 끝나는 시각에 바로 화면을 다시 보도록 고쳤고, 합성 장면에서 단계당 11~27ms가 줄었습니다. 입력은 기기마다 열어 둔 `adb shell` 하나로 보냅니다. `FAST_DEVICE_USE_ADB_PERSIST=0`이면 예전처럼 명령마다 새로 띄웁니다. 프레임 간격에 맞춰 대기를 줄이는 판정(`FAST_DEVICE_USE_SETTLE_POLICY=adaptive`)도 넣었지만 기본으로는 켜지 않았습니다. 로딩 표시가 이어지면 고정 대기로 돌아가는 안전장치를 넣은 뒤에도 합성 장면 11개 중 2개와, 조정에 쓰지 않은 새 장면 6개 중 2개에서 덜 그려진 화면을 돌려주었기 때문입니다. Android에서 글자로 대상을 찾을 때(`click`의 text, `wait_for`, 입력 확인)는 연속 화면의 최신 프레임을 Vision OCR로 먼저 읽습니다. 합성 화면에서 전체 읽기는 약 80ms였습니다. `uiautomator dump`(실기 2.30초)는 글자가 없거나, 두 곳 이상에 있거나, 신뢰도가 낮거나, 어두운 막 뒤에 있을 때만 씁니다. 합성 화면 질의 46개에서 잘못 누른 것은 흰 반투명 막 뒤 글자 1회였습니다. `FAST_DEVICE_USE_ANDROID_OCR=0`이면 예전처럼 uiautomator만 씁니다. 실기 전후 값은 아직 재지 않았습니다. 시간 분해, 조사, 수치는 [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)에, 근거 자료는 [참고 문헌](#참고-문헌)에 있습니다.
+0.3.0에서는 Android 한 단계(누르고 멈춘 결과 화면 받기, 실기 0.97초)에 드는 시간을 구간별로 나눴습니다. 화면이 멈췄다고 판단하기까지 기다리는 시간이 약 3분의 1이었습니다. 그래서 그 대기가 끝나는 시각에 바로 화면을 다시 보도록 고쳤고, 합성 장면에서 단계당 11~27ms가 줄었습니다. 입력은 기기마다 열어 둔 `adb shell` 하나로 보냅니다. `FAST_DEVICE_USE_ADB_PERSIST=0`이면 예전처럼 명령마다 새로 띄웁니다. 프레임 간격에 맞춰 대기를 줄이는 판정(`FAST_DEVICE_USE_SETTLE_POLICY=adaptive`)도 넣었지만 기본으로는 켜지 않았습니다. 로딩 표시가 이어지면 고정 대기로 돌아가는 안전장치를 넣은 뒤에도 합성 장면 11개 중 2개와, 조정에 쓰지 않은 새 장면 6개 중 2개에서 덜 그려진 화면을 돌려주었기 때문입니다. Android에서 글자로 대상을 찾을 때(`click`의 text, `wait_for`, 입력 확인)는 연속 화면의 최신 프레임을 Vision OCR로 먼저 읽습니다. 합성 화면에서 전체 읽기는 약 80ms였습니다. `uiautomator dump`(실기 2.30초)는 글자가 없거나, 두 곳 이상에 있거나, 신뢰도가 낮거나, 어두운 막 뒤에 있거나, 획과 바탕의 대비가 3:1보다 낮을 때만 씁니다. 규칙을 정한 뒤 새로 만든 합성 화면 14질의에서는 43% 흰 막 뒤 글자를 1회 잘못 눌렀습니다. `FAST_DEVICE_USE_ANDROID_OCR=0`이면 0.2.0처럼 uiautomator만 씁니다. 이 문단의 ms 단위 개선값과 OCR 결과는 모두 합성 화면 값이며, 폰에서 잰 전후 값은 아직 없습니다. 시간 분해, 조사, 수치는 [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)에, 근거 자료는 [참고 문헌](#참고-문헌)에 있습니다.
 
 ## 빠른 이유
 
@@ -263,9 +263,9 @@ flowchart LR
 | 바뀐 영역만 보내기 | 1/4 크기 흑백으로 프레임을 비교합니다. 바뀐 화소가 0.4% 미만이면 이미지 없이 "변화 없음"만 돌려주고, 아니면 긴 변 1280픽셀 캡처에서 바뀐 상자(여백 24픽셀)만 잘라 보냅니다 | 모델에 보내는 이미지 토큰 | `src/fast_device_use/observe.py`, `engine.py` |
 | 한 번에 여러 단계 | `act`는 단계 목록을 중간 관찰 없이 실행하고, `act(observe=true)`는 같은 호출에서 결과 화면을 돌려줍니다 | 모델 호출 수 | `src/fast_device_use/actions.py`, `server.py` |
 | 이미지 없이 대상 찾기 | 이름은 macOS 접근성 트리(`AXUIElement`)나 Android `uiautomator dump`에서, 글자는 Vision OCR로 찾습니다. 영문·숫자 대상은 빠른 OCR을 먼저 쓰고, 전에 찾은 대상은 지난 자리부터 다시 읽습니다 | 버튼을 찾으려고 스크린샷을 보내는 일 | `src/fast_device_use/driver_mac.py`, `android.py`, `ocr.py`, `actions.py` |
-| 정확한 시각에 멈춤 다시 보기 (다음 판) | 0.05초마다 깨어나 보지 않고, 0.3초 대기가 끝나는 시각에 바로 다시 판정합니다 | 단계당 11~27ms(합성 장면) | `relay.py` |
-| 상주 adb 셸 (다음 판) | 누르기와 입력을 기기마다 열어 둔 `adb shell` 하나로 보내고, 명령 뒤 표지로 끝과 종료 코드를 읽습니다. 셸이 끊기면 그 명령만 새 adb 프로세스로 보냅니다 | 명령마다 adb 프로세스와 셸 세션을 여는 시간 | `android.py` |
-| Android 글자 찾기를 OCR로 먼저 (다음 판) | 최신 프레임을 Vision으로 읽고 단어 상자를 씁니다. 같은 프레임은 다시 읽지 않고, 바뀐 띠만 읽습니다. 확실하지 않으면 `uiautomator dump`로 넘깁니다 | 글자 찾기 한 번 2.30초 → 약 0.08초(찾은 경우) | `src/fast_device_use/screen_text.py`, `actions.py` |
+| 정확한 시각에 멈춤 다시 보기 (0.3.0) | 0.05초마다 깨어나 보지 않고, 0.3초 대기가 끝나는 시각에 바로 다시 판정합니다 | 단계당 11~27ms(합성 장면) | `relay.py` |
+| 상주 adb 셸 (0.3.0) | 누르기와 입력을 기기마다 열어 둔 `adb shell` 하나로 보내고, 명령 뒤 표지로 끝과 종료 코드를 읽습니다. 셸이 끊기면 그 명령만 새 adb 프로세스로 보냅니다 | 명령마다 adb 프로세스와 셸 세션을 여는 시간 | `android.py` |
+| Android 글자 찾기를 OCR로 먼저 (0.3.0) | 최신 프레임을 Vision으로 읽고 단어 상자를 씁니다. 같은 프레임은 다시 읽지 않고, 바뀐 띠만 읽습니다. 확실하지 않으면 `uiautomator dump`로 넘깁니다 | 글자 찾기 한 번 2.30초(실기) → 약 0.08초(합성 화면, 찾은 경우) | `src/fast_device_use/screen_text.py`, `actions.py` |
 
 잰 값은 아래와 같습니다. 모델 응답 시간은 넣지 않았으며 자세한 조건은 연결한 문서에 있습니다.
 
@@ -301,7 +301,7 @@ flowchart LR
 11. B. Li, N. Shi. "Agent-Computer Observation Interfaces Enable Dynamic Computer Use". arXiv:2606.29472, 2026. <https://arxiv.org/abs/2606.29472> (조작과 분리된 관찰 층. relay와 가장 가까운 구조)
 12. Z. Zhu, J. Jiang, Y. Xia. "GUI-Geass: Reducing the Cost of GUI Agents via Region-of-Interest Observation". arXiv:2612.08556, 2026. <https://arxiv.org/abs/2612.08556> (저해상도 전체 화면과 고해상도 관심 영역을 함께 보내기)
 
-**다음 판에서 그대로 구현한 것**
+**0.3.0에서 그대로 구현한 것**
 
 13. Android Open Source Project. `input.sh`. frameworks/base, main 브랜치. <https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/cmds/input/input.sh> (`input`은 `cmd input`을 부를 뿐이라 명령마다 드는 비용은 adb 프로세스와 셸 세션에 있음. 상주 셸)
 14. Android Open Source Project. "services.md". packages/modules/adb, main 브랜치. <https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/dev/services.md> (`shell:` 세션 하나에 명령을 이어 보내기)
@@ -309,12 +309,16 @@ flowchart LR
 16. Apple. "boundingBox(for:)". Vision 문서, `VNRecognizedText`. <https://developer.apple.com/documentation/vision/vnrecognizedtext/boundingbox(for:)> (OCR 줄 안에서 단어 상자 얻기)
 17. Material Components for Android. dialog `tokens.xml`. master 브랜치. <https://github.com/material-components/material-components-android/blob/master/lib/java/com/google/android/material/dialog/res/values/tokens.xml> (`m3_comp_scrim_container_opacity` 0.32. 막 뒤 글자를 가르는 기준)
 
-**다음 판에서 비교한 것**
+**0.3.0에서 비교한 것**
 
 18. Android Developers. "UiAutomation". <https://developer.android.com/reference/android/app/UiAutomation> (`waitForIdle`: 조용한 시간으로 idle을 판정. 멈춤 판정과 같은 원리)
 19. mobile.dev. Maestro `ScreenshotUtils.kt`. <https://github.com/mobile-dev-inc/maestro/blob/main/maestro-client/src/main/java/maestro/utils/ScreenshotUtils.kt> (스크린샷 차이 0.5% 이하를 정지로 보는 기준. 적응형 판정과 비교)
 20. S. Feng, M. Xie, C. Chen. "Efficiency Matters: Speeding Up Automated Testing with GUI Rendering Inference". ICSE 2023. arXiv:2212.05203. <https://arxiv.org/abs/2212.05203> (렌더링 상태를 학습 모델로 판정. 추론이 43.02ms라 프레임 판정 대신 쓰지 않음)
 21. S. Ikeura 외 8명. "WaitLens: Temporal VLM-Based Adaptive Waiting for Industrial GUI Testing Agents". arXiv:2610.32482, 2026. <https://arxiv.org/abs/2610.32482> (산업 표본에서 고정 대기가 측정 시간의 42.3%. VLM으로 대기를 줄이자 조기 반환율이 0.13%에서 15.64%로 늘어남. 적응형을 기본으로 켜지 않은 근거 가운데 하나)
+
+**0.3.0에서 판정 기준으로 쓴 것**
+
+22. W3C. "Web Content Accessibility Guidelines (WCAG) 2.2". 성공 기준 1.4.3, 1.4.11. <https://www.w3.org/TR/WCAG22/#contrast-minimum> (큰 글자와 UI 부품의 최소 대비 3:1. 획과 바탕의 대비가 이보다 낮은 글자는 막 뒤로 보고 넘김)
 
 ## 라이선스
 

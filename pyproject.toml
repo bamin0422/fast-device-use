@@ -1,6 +1,6 @@
 [project]
 name = "fast-device-use"
-version = "0.2.0"
+version = "0.3.0"
 description = "Operate other phones, tablets and computers fast: engine, CLI, HTTP and MCP server"
 license = "MIT"
 requires-python = ">=3.12"
