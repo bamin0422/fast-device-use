@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>io.github.bamin0422.fast-device-use.iphone-screen</string>
+<key>CFBundleName</key><string>fast-device-use</string>
+<key>CFBundleDisplayName</key><string>fast-device-use</string>
+<key>CFBundleExecutable</key><string>fast-device-use-iphone-screen</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleDevelopmentRegion</key><string>ko</string>
+<key>CFBundleAllowMixedLocalizations</key><true/>
+<key>LSUIElement</key><true/>
+<key>NSCameraUsageDescription</key><string>케이블로 연결한 iPhone의 화면을 받는 데만 씁니다. Mac의 카메라는 켜지 않습니다.</string>
+</dict></plist>
