@@ -47,6 +47,21 @@ class Decide(unittest.TestCase):
         self.assertIsNone(settle.decide(events, last, last + 0.2, policy="fixed")[0])
         self.assertEqual(settle.decide(events, last, last + 0.3, policy="fixed")[0], "changed")
 
+    def test_small_motion_after_the_transition_falls_back_to_the_fixed_window(self):
+        # 안전장치(기본): 로딩 표시가 이어지면 Q를 줄이지 않고 changed_moving 으로 일찍 끝내지도 않는다
+        events = [ev(0.1 + i / 60) for i in range(18)]
+        last_major = events[-1].at
+        spin = [ev(last_major + 0.02 + i / 60, major=False, area=0.003, bbox=(70, 150, 78, 158)) for i in range(120)]
+        now = last_major + 1.5
+        seen = events + [s for s in spin if s.at <= now]
+        state, info = settle.decide(seen, seen[-1].at, now)
+        self.assertIsNone(state)
+        self.assertEqual((info["quiet_s"], info["safe"]), (0.3, "minor_motion"))
+        # 로딩이 끝나 새 프레임이 0.3초 오지 않으면 그때 멈춤
+        self.assertEqual(settle.decide(seen, seen[-1].at, seen[-1].at + 0.3)[0], "changed")
+        self.assertIsNone(settle.decide(seen, seen[-1].at, seen[-1].at + 0.2)[0])
+
+    @mock.patch.object(settle, "SAFE", False)
     def test_small_motion_after_the_transition_ends_after_the_hold(self):
         events = [ev(0.1 + i / 60) for i in range(18)]
         last_major = events[-1].at
@@ -88,6 +103,7 @@ class RelaySettle(unittest.TestCase):
         self.r._publish(Frame(png=b"", win=self.win, scale=1, gray=g, mono=at - self.r.lag, fmt="png",
                               size=(W * 4, H * 4)), None, at)
 
+    @mock.patch.object(settle, "SAFE", False)
     def test_spinner_after_transition_returns_changed_moving_with_the_box(self):
         a = np.full((H, W), 250, np.int16)
         b = a.copy()

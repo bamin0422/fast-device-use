@@ -108,6 +108,42 @@ def scenes() -> dict[str, list[tuple[float, np.ndarray]]]:
     return s
 
 
+def held_out() -> dict[str, list[tuple[float, np.ndarray]]]:
+    """조정에 쓰지 않은 확인용 장면. 안전장치(settle.SAFE)를 정한 뒤에 만들었고, 이 결과로 규칙을 고치지 않는다."""
+    D, E = screen(11), screen(12)
+    s = {}
+    fade = []
+    for i in range(1, 7):  # 30fps 0.2초 서서히 바뀜
+        p = i / 6
+        fade.append((FIRST + 0.2 * p, (A * (1 - p) + D * p).astype(np.int16)))
+    s["fade 30fps 0.2s"] = fade
+    s["list in two chunks, 0.18s pause"] = anim(A, D, FIRST, 0.2, 60) + [(FIRST + 0.2 + 0.18, E.copy())]
+    toast = D.copy()
+    toast[280:300, 20:128] = 60
+    end = FIRST + 0.3
+    s["slide, toast 0.2s later"] = anim(A, D, FIRST, 0.3, 60) + [(end + 0.2, toast)]
+    bar = []
+    t = end + 0.02
+    k = 0
+    while t < end + 0.8:  # 얇은 진행 막대가 자란다(국소 움직임)
+        g = D.copy()
+        g[2:4, 0:min(W, 4 + k)] = 20
+        bar.append((t, g))
+        k += 3
+        t += 1 / 30
+    s["slide, progress bar 0.8s, content"] = anim(A, D, FIRST, 0.3, 60) + bar + [(end + 0.81, E.copy())]
+    kb = []
+    for i in range(1, 16):  # 아래에서 자판이 올라온다
+        g = D.copy()
+        h = int(120 * ease(i / 15))
+        g[H - h:, :] = 200
+        kb.append((FIRST + 0.25 * i / 15, g))
+    s["keyboard opens, cursor blinks"] = kb + cursor(kb[-1][1], FIRST + 0.25 + 0.3, FIRST + 2.5)
+    pull = [(FIRST + 0.3 * i / 18, np.roll(A, int(30 * i / 18), axis=0)) for i in range(1, 19)]
+    s["pull to refresh, spinner 0.5s, content"] = pull + spinner(pull[-1][1], FIRST + 0.32, FIRST + 0.82) + [(FIRST + 0.83, D.copy())]
+    return s
+
+
 def changed_frac(a, b):
     return float((np.abs(a - b) > settle.PIX_DELTA).mean())
 
@@ -166,13 +202,15 @@ def main():
     ap.add_argument("--reps", type=int, default=1)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--dump", action="store_true", help="장면을 시각표(숫자)로 내보낸다. settle_replay.py 가 읽는다")
+    ap.add_argument("--held-out", action="store_true", help="조정에 쓰지 않은 확인용 장면만")
     a = ap.parse_args()
+    pick = held_out if a.held_out else scenes
     if a.dump:
-        for name, frames in scenes().items():
+        for name, frames in pick().items():
             print(json.dumps(timeline(name, frames), ensure_ascii=False))
         return
     rows = []
-    for name, frames in scenes().items():
+    for name, frames in pick().items():
         for _ in range(a.reps):
             for policy in ("fixed", "adaptive"):  # 번갈아
                 rows.append(run(name, frames, policy))

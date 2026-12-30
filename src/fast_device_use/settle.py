@@ -12,7 +12,9 @@
      1초 안에 끝나는 로딩(MINOR_HOLD_S)은 그대로 기다려 내용이 찬 화면을 돌려준다.
 
 이 판정은 앱 안을 보지 않는다. 넓은 변화 사이에 Q보다 긴 멈춤(네트워크 응답 대기 등)이 있으면 어느 정책이든 그 사이 화면을 돌려준다.
-적응 정책은 합성 장면에서 두 단계 화면 사이와 1초 넘는 로딩에서 덜 그려진 화면을 돌려줘 기본으로 켜지 않는다.
+적응 정책은 기본으로 켜지 않는다. 로딩 표시 뒤 내용이 오는 장면은 안전장치(SAFE)로 막았으나, 두 단계 화면 사이처럼
+넓은 변화가 끝난 뒤 Q보다 길게 멈췄다 다시 바뀌는 장면은 프레임만으로 미리 알 수 없다. 합성 장면 11개 중 2개,
+조정에 쓰지 않은 확인용 장면 6개 중 2개(두 번에 나눠 그리는 목록, 전환 0.2초 뒤 알림)에서 덜 그려진 화면을 돌려줬다.
 
 방법: 조용한 시간으로 idle 을 보는 UiAutomation.waitForIdle 과 같은 원리, 작은 변화 무시는 Maestro 의 화면 정지 판정과 관련.
 근거·측정: docs/PERFORMANCE_RESEARCH.md 6.3절.
@@ -30,6 +32,9 @@ QUIET_MIN_S = float(os.environ.get("FAST_DEVICE_USE_QUIET_MIN_S", "0.15"))  # �
 GAP_K = float(os.environ.get("FAST_DEVICE_USE_QUIET_GAP_K", "3"))           # Q = 간격 최대값 × GAP_K
 MINOR_AREA = float(os.environ.get("FAST_DEVICE_USE_MINOR_AREA", "0.02"))    # 화면 대비 외접 사각형 넓이
 MINOR_HOLD_S = float(os.environ.get("FAST_DEVICE_USE_MINOR_HOLD_S", "1.0"))
+# 안전장치: 넓은 변화 뒤에 국소 움직임(로딩 표시 등)이 이어지면 Q를 줄이지 않고 고정 QUIET_S 로 돌아가며,
+# changed_moving 으로 일찍 끝내지도 않는다(로딩 뒤에 내용이 올 수 있다). 6.3절.
+SAFE = os.environ.get("FAST_DEVICE_USE_SETTLE_SAFE", "1") != "0"
 PIX_DELTA = 18
 MAJOR_FRAC = 0.001  # 넓은 변화로 세려면 바뀐 칸이 이 비율 이상이어야 한다(먼 곳의 점 두 개는 넓은 변화가 아니다)
 
@@ -79,11 +84,16 @@ def decide(events: list[Motion], latest_at: float, now: float, policy: str | Non
         return ("changed" if left <= 0 else None), {"quiet_s": QUIET_S, "wait_s": max(0.0, left)}
     majors = [e.at for e in events if e.major]
     q = quiet_for(majors, policy)
+    minor_after = bool(majors) and any(not e.major and e.at > majors[-1] for e in events)
+    if SAFE and minor_after:
+        q = QUIET_S
     info = {"quiet_s": round(q, 3)}
+    if SAFE and minor_after:
+        info["safe"] = "minor_motion"
     left = events[-1].at + q - now
     if left <= 0:
         return "changed", info
-    if majors:
+    if majors and not (SAFE and minor_after):
         tail = [e for e in events if e.at > majors[-1]]
         hold_left = majors[-1] + max(q, MINOR_HOLD_S) - now
         if tail and hold_left <= 0:
