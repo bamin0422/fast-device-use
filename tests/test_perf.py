@@ -1,5 +1,7 @@
 """성능 개선 시험: 적응형 멈춤 판정(settle.py), 상주 adb 셸 입력(android._input). 기기 없이 돈다."""
 import stat
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -139,6 +141,7 @@ class RelaySettle(unittest.TestCase):
         self.assertEqual(self.r.settle_info["quiet_s"], 0.15)
 
 
+@unittest.skipIf(sys.platform == "win32", "가짜 adb 가 sh 스크립트다. Windows 는 ShellAnyOS 가 본다")
 class PersistentShell(unittest.TestCase):
     """가짜 adb: 인자가 `-s S1 shell` 뿐이면 sh 를 띄우고, PATH 의 가짜 input 이 인자를 기록한다."""
 
@@ -204,6 +207,46 @@ exit 0
             android.tap("S1", 1, 1)
             android.tap("S1", 2, 2)
         self.assertEqual(self.lines("adb"), ["adb -s S1 shell input tap 1 1", "adb -s S1 shell input tap 2 2"])
+
+
+class ShellAnyOS(unittest.TestCase):
+    """열어 둔 셸로 보낸 입력이 한 번만 나가는지 모든 OS 에서 본다(가짜 adb 는 Python)."""
+
+    FAKE = """
+import re, sys
+log = open(sys.argv[1], "a")
+for line in sys.stdin:
+    cmd, mark = re.match(r"(.*) 2>&1; echo (\\S+)\\$\\?", line).groups()
+    log.write(cmd + "\\n"); log.flush()
+    if "hang" in cmd: continue
+    print(mark + ("2" if "bad" in cmd else "0"), flush=True)
+"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.log, fake = Path(tmp.name) / "log", Path(tmp.name) / "fake_adb.py"
+        fake.write_text(self.FAKE, encoding="utf-8")
+        real = subprocess.Popen
+        self.single = mock.Mock()
+        for t, n, v in ((android, "ADB", "adb"), (android, "PERSIST", True), (android, "_adb", self.single),
+                        (android.subprocess, "Popen", lambda cmd, **k: real([sys.executable, str(fake), str(self.log)], **k))):
+            p = mock.patch.object(t, n, v)
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(android.close_shells)
+
+    def test_each_input_is_sent_exactly_once(self):
+        android.tap("S1", 1, 1)
+        with self.assertRaises(android.AdbError):
+            android._input("S1", "bad")
+        android.tap("S1", 2, 2)
+        self.assertEqual(self.log.read_text().splitlines(), ["input tap 1 1", "input bad", "input tap 2 2"])
+        self.single.assert_not_called()  # 새 프로세스로 한 번 더 보내지 않았다
+
+    def test_hang_times_out(self):
+        with self.assertRaises(TimeoutError):
+            android._Shell("S1").run("input hang", 0.3)
 
 
 if __name__ == "__main__":

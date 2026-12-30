@@ -8,8 +8,8 @@ import atexit
 import copy
 import io
 import os
+import queue
 import re
-import select
 import shlex
 import shutil
 import subprocess
@@ -95,6 +95,21 @@ class _Shell:
         self.n = 0
         self.p = subprocess.Popen([ADB, "-s", serial, "shell"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL)
+        # Windows 의 select 는 파이프를 받지 않는다. 명령을 보낸 뒤 실패하면 같은 입력이 두 번 나가므로 읽기는 스레드가 맡는다.
+        self.out: queue.SimpleQueue[bytes] = queue.SimpleQueue()
+        threading.Thread(target=self._read, args=(self.p.stdout.fileno(), self.out), name=f"adb-shell-{serial}",
+                         daemon=True).start()
+
+    @staticmethod
+    def _read(fd: int, out: queue.SimpleQueue) -> None:
+        while True:
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:
+                chunk = b""
+            out.put(chunk)  # 빈 값은 끝났다는 표시
+            if not chunk:
+                return
 
     def alive(self) -> bool:
         return self.p.poll() is None
@@ -105,7 +120,7 @@ class _Shell:
             mark = f"__fdu_{os.getpid()}_{self.n}__"
             self.p.stdin.write(f"{cmd} 2>&1; echo {mark}$?\n".encode())
             self.p.stdin.flush()
-            fd, buf, deadline = self.p.stdout.fileno(), b"", time.monotonic() + timeout
+            buf, deadline = b"", time.monotonic() + timeout
             while True:
                 i = buf.find(mark.encode())
                 if i >= 0 and buf.find(b"\n", i) >= 0:
@@ -114,9 +129,10 @@ class _Shell:
                 left = deadline - time.monotonic()
                 if left <= 0:
                     raise TimeoutError
-                if not select.select([fd], [], [], left)[0]:
-                    continue
-                chunk = os.read(fd, 65536)
+                try:
+                    chunk = self.out.get(timeout=left)
+                except queue.Empty:
+                    raise TimeoutError from None
                 if not chunk:
                     raise EOFError("adb shell 이 끝났습니다")
                 buf += chunk
