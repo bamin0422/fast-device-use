@@ -318,7 +318,7 @@ class Failures(Base):
         self.srv.close()
         with mock.patch.object(update, "detect", return_value=update.Install(
                 "managed", app=self.app, version_dir=self.app / "versions/0.2.0")):
-            update._auto()
+            update._auto(delay=0)
         self.assertIn("check failed", (self.home / ".fast-device-use/update.log").read_text())
         self.assertEqual(self.current(), "0.2.0")
 
@@ -332,13 +332,16 @@ class Failures(Base):
             h.end_headers()
 
         self.srv.routes["/latest.json"] = slow
-        with mock.patch.object(update, "detect", return_value=update.Install(
+        with mock.patch.object(update, "START_DELAY_S", 0), mock.patch.object(update, "detect", return_value=update.Install(
                 "managed", app=self.app, version_dir=self.app / "versions/0.2.0")):
             t0 = time.perf_counter()
             th = update.start_background()
             self.assertLess(time.perf_counter() - t0, 0.05)
             self.assertTrue(th.daemon)
-            time.sleep(0.3)
+            deadline = time.time() + 5
+            while "/latest.json" not in self.srv.hits and time.time() < deadline:
+                time.sleep(0.05)
+            self.assertIn("/latest.json", self.srv.hits)
             self.assertTrue(th.is_alive())  # 아직 응답을 기다리는 중
             gate.set()
             th.join(10)

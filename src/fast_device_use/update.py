@@ -38,6 +38,7 @@ ENV_OFF = "FAST_DEVICE_USE_AUTO_UPDATE"
 # 시험용 주소. 루프백(127.0.0.1·localhost·::1)의 http 만 받는다: 환경 변수만으로 원격 서버를 가리킬 수 없다.
 ENV_URL = "FAST_DEVICE_USE_UPDATE_URL"
 CHECK_EVERY_S = 24 * 3600
+START_DELAY_S = 5.0       # 시작 직후의 import·초기화와 겹치지 않게 잠시 뒤에 확인한다
 TIMEOUT_S = 20            # 연결·읽기 한 번의 제한
 DOWNLOAD_MAX_S = 600      # 내려받기 전체 제한
 MAX_BYTES = 400 * 1024 * 1024
@@ -556,7 +557,8 @@ def _due() -> bool:
     return True
 
 
-def _auto() -> None:
+def _auto(delay: float = START_DELAY_S) -> None:
+    time.sleep(delay)
     try:
         inst = detect()
         if inst.kind == "managed" and inst.app and (inst.app / "versions").is_dir():
@@ -582,7 +584,7 @@ def start_background() -> threading.Thread | None:
     """serve·mcp 시작 때 부른다. 바로 돌아오며, 확인과 내려받기는 데몬 스레드에서 한다."""
     if not auto_enabled():
         return None
-    t = threading.Thread(target=_auto, name="fast-device-use-update", daemon=True)
+    t = threading.Thread(target=_auto, args=(START_DELAY_S,), name="fast-device-use-update", daemon=True)
     t.start()
     return t
 
