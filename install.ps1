@@ -8,7 +8,8 @@
     $base = if ($env:FAST_DEVICE_USE_BASE_URL) { $env:FAST_DEVICE_USE_BASE_URL } else { 'https://github.com/bamin0422/fast-device-use/releases/latest/download' }
     $app = Join-Path $env:LOCALAPPDATA 'Programs\fast-device-use'
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $others = @($userPath -split ';' | Where-Object { $_ -and $_ -ne $app })
+    $current = Join-Path $app 'current'
+    $others = @($userPath -split ';' | Where-Object { $_ -and $_ -ne $app -and $_ -ne $current })
 
     if ($env:FAST_DEVICE_USE_UNINSTALL) {
         foreach ($dir in $app, "$app.new", "$app.old") { if (Test-Path $dir) { Remove-Item -Recurse -Force $dir } }
@@ -36,32 +37,44 @@
         $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $asset)).Hash
         if ($actual -ne $expected) { throw "Checksum mismatch for $asset. Nothing was installed." }
         Expand-Archive -Path (Join-Path $tmp $asset) -DestinationPath $tmp
-        New-Item -ItemType Directory -Force -Path (Split-Path $app) | Out-Null
-        foreach ($old in "$app.new", "$app.old") { if (Test-Path $old) { Remove-Item -Recurse -Force $old } }
-        Move-Item (Join-Path $tmp 'fast-device-use') "$app.new"
+        # Each version gets its own folder, versions\<version>; the current junction picks one. A folder that a
+        # running process still uses is never removed, so a server that is already running keeps working.
+        New-Item -ItemType Directory -Force -Path (Join-Path $app 'versions') | Out-Null
+        $stage = Join-Path $app ('.staging-install-' + [Guid]::NewGuid().ToString())
+        Move-Item (Join-Path $tmp 'fast-device-use') $stage
         # Run the new copy before touching the installed one, so a broken download never replaces a working install.
         # Under 'Stop', Windows PowerShell 5.1 turns any stderr line of a native program into an error, so judge by the exit code.
         $ErrorActionPreference = 'Continue'
-        $version = & (Join-Path "$app.new" 'fast-device-use.exe') --version 2>&1 | Out-String
+        $version = & (Join-Path $stage 'fast-device-use.exe') --version 2>&1 | Out-String
         $code = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
-        if ($code -ne 0) {
-            Remove-Item -Recurse -Force "$app.new"
+        $version = $version.Trim()
+        if ($code -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') {
+            Remove-Item -Recurse -Force $stage
             throw "The downloaded program did not start on this PC, so nothing was changed: $version"
         }
-        $version = $version.Trim()
-        if (Test-Path $app) { Move-Item $app "$app.old" }
-        try { Move-Item "$app.new" $app }
-        catch {
-            if (Test-Path "$app.old") { Move-Item "$app.old" $app }
-            throw "Could not move the new files into $app. The previous install was restored. $_"
+        $dest = Join-Path $app "versions\$version"
+        if (Test-Path $dest) {
+            # The same version is already there and may be running; keep it if it starts.
+            $ErrorActionPreference = 'Continue'
+            $have = & (Join-Path $dest 'fast-device-use.exe') --version 2>&1 | Out-String
+            $ErrorActionPreference = 'Stop'
+            if ($have.Trim() -eq $version) { Remove-Item -Recurse -Force $stage; $stage = $null }
+            else { Remove-Item -Recurse -Force $dest }
         }
-        if (Test-Path "$app.old") { Remove-Item -Recurse -Force "$app.old" }
+        if ($stage) { Move-Item $stage $dest }
+        # Point the current junction at it, move a 0.2.0-style install over, remove versions nothing uses.
+        $ErrorActionPreference = 'Continue'
+        & (Join-Path $dest 'fast-device-use.exe') update --activate
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($code -ne 0) { throw "Could not switch to $version. The previous install was left as it was." }
     } finally {
         Remove-Item -Recurse -Force $tmp
     }
-    [Environment]::SetEnvironmentVariable('Path', (($others + $app) -join ';'), 'User')
-    $env:Path = "$env:Path;$app"
-    Write-Host "Installed $version to $app"
+    [Environment]::SetEnvironmentVariable('Path', (($others + $current) -join ';'), 'User')
+    $env:Path = "$env:Path;$current"
+    Write-Host "Installed $version to $dest"
+    Write-Host 'Updates install automatically once a day (turn off with FAST_DEVICE_USE_AUTO_UPDATE=0).'
     Write-Host 'Next: fast-device-use devices   (new terminals pick up PATH automatically)'
 }

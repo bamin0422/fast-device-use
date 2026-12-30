@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 30
     env:
       PYTHONUTF8: "1"
+      FAST_DEVICE_USE_AUTO_UPDATE: "0"  # 설치 확인 중에 GitHub 에 새 버전을 묻지 않는다
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
@@ -49,7 +50,7 @@ jobs:
         run: |
           $env:FAST_DEVICE_USE_BASE_URL = "$PWD\dist\release"
           Get-Content -Raw install.ps1 | Invoke-Expression
-          uv run python scripts/check_install.py "$env:LOCALAPPDATA\Programs\fast-device-use\fast-device-use.exe"
+          uv run python scripts/check_install.py "$env:LOCALAPPDATA\Programs\fast-device-use\current\fast-device-use.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:FAST_DEVICE_USE_UNINSTALL = "1"
           Get-Content -Raw install.ps1 | Invoke-Expression

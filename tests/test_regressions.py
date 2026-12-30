@@ -15,6 +15,9 @@ from unittest import mock
 
 from PIL import Image
 
+# 띄우는 mcp·serve 가 시험 중에 GitHub 에 새 버전을 묻지 않게 한다
+os.environ.setdefault("FAST_DEVICE_USE_AUTO_UPDATE", "0")
+
 from fast_device_use import __main__ as entry, actions, android, driver, engine, observe, safety, server, web
 
 MAC = {"window_id": 7, "pid": 3, "app_name": "Orca", "title": "Orca", "layer": 0, "z_index": 0,

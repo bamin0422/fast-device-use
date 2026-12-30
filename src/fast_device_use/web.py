@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from fast_device_use import __main__ as entry
-from fast_device_use import engine
+from fast_device_use import engine, update
 
 PAGE = Path(__file__).with_name("viewer.html")
 MAX_BODY = 4096
@@ -166,6 +166,7 @@ def main() -> None:
         return
     server, url = serve(args.port)
     print(url, flush=True)
+    update.start_background()  # 하루 한 번 새 버전 확인(백그라운드, 다음 실행부터 적용)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
