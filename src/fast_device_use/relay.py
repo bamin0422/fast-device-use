@@ -21,12 +21,13 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from dataclasses import replace
 
 import numpy as np
 from PIL import Image
 
-from fast_device_use import android, driver, engine, safety
+from fast_device_use import android, driver, engine, safety, settle
 from fast_device_use.observe import MAX_DIM, Frame, capture
 
 ENABLED = os.environ.get("FAST_DEVICE_USE_RELAY", "1") != "0"
@@ -104,6 +105,9 @@ class Relay:
         self._kicking = False
         self._ready_cache: tuple | None = None
         self._stream_started = float("inf")  # Android 연속 화면: 지금 screenrecord 를 띄운 시각
+        self._last_gray = None           # Android 연속 화면: 직전에 받은 프레임의 축소 흑백(프레임 사이 움직임)
+        self.motions: deque[settle.Motion] = deque(maxlen=600)  # Android 연속 화면: 프레임마다의 움직임(멈춤 판정)
+        self.settle_info: dict = {}      # 마지막 settled 판정의 근거(Q, 계속 움직이는 영역)
 
     # -- 수명 --
     def start(self) -> Relay:
@@ -158,6 +162,11 @@ class Relay:
         with self._cond:
             if self.latest is not None and frame.mono < self.latest.mono:
                 return  # 늦게 끝난 옛 캡처(조작 직후 따로 띄운 캡처와 겹친 경우)
+            if self.complete:
+                m = settle.motion(self._last_gray, frame.gray, checked_at)
+                self._last_gray = frame.gray
+                if m is not None and self.latest is not None:
+                    self.motions.append(m)
             if changed is None:
                 changed = engine.changed(self._prev_gray, frame.gray)
                 if changed:
@@ -387,7 +396,8 @@ class Relay:
     def settled(self, start: float, end: float, timeout: float = SETTLE_MAX_S) -> tuple[Frame | None, str]:
         """조작(start~end)의 결과 화면. start 뒤에 바뀌었으면 멈출 때까지, 아니면 end 뒤 timeout 까지 기다린다.
 
-        상태: changed(바뀌고 멈춤), changed_unsettled(바뀌었으나 상한까지 계속 바뀜), unchanged(상한까지 바뀌지 않음),
+        상태: changed(바뀌고 멈춤), changed_moving(Android 연속 화면: 넓은 변화는 멈췄고 좁은 영역만 계속 움직임. settle.py),
+        changed_unsettled(바뀌었으나 상한까지 계속 바뀜), unchanged(상한까지 바뀌지 않음),
         no_baseline(조작 전 프레임이 없어 바뀌었는지 모름. 부른 쪽이 이전 보고 화면과 비교한다).
         조작이 진행되는 동안 바뀐 것도 바뀐 것으로 센다. 조작 뒤 화면을 보지 못했으면 (None, 이유).
         """
@@ -402,10 +412,21 @@ class Relay:
                 f = self.latest
                 after_end = f is not None and (f.mono >= end or self._stream_quiet_since(end, now))
                 changed = self.changed_at >= start
+                wake = 0.05  # 새 프레임이 오면 그 전에 깨어난다(notify)
+                if changed and not after_end and self.mode != "poll":
+                    wake = min(wake, end + self.lag - now)
                 if changed and after_end:
-                    stable = self.checked > self.changed_at if self.mode == "poll" else now - self.latest_at >= QUIET_S
+                    if self.mode == "poll":
+                        stable = self.checked > self.changed_at
+                    elif self.complete:
+                        stable, self.settle_info = settle.decide([m for m in self.motions if m.at >= start],
+                                                                 self.latest_at, now)
+                        wake = min(wake, self.settle_info.get("wait_s", wake))
+                    else:
+                        stable = now - self.latest_at >= QUIET_S
+                        wake = min(wake, self.latest_at + QUIET_S - now)
                     if stable:
-                        return f, "changed"
+                        return f, stable if isinstance(stable, str) else "changed"
                     if not self.alive:  # 끊긴 흐름의 마지막 프레임은 믿지 않는다. 부른 쪽이 단발 캡처한다
                         return None, f"relay 가 멈췄습니다: {self.reason}"
                     if now >= deadline:
@@ -421,7 +442,8 @@ class Relay:
                         return f, "unchanged"
                     if now >= deadline + FIRST_S:  # 조작 뒤 캡처가 하나도 끝나지 않음(느린 adb 등)
                         return None, "조작 뒤 relay 프레임을 받지 못했습니다"
-                self._cond.wait(0.05 if now >= deadline else min(0.05, max(0.005, deadline - now)))
+                # 멈춤 판정은 Q가 끝나는 그 시각에 다시 본다(0.05초마다 보면 평균 25ms 늦다). docs/PERFORMANCE_RESEARCH.md 6.1절
+                self._cond.wait(max(0.001, wake if now >= deadline else min(wake, deadline - now)))
 
     def wait_change(self, seq: int, timeout: float) -> int:
         """seq 보다 새 프레임이 오거나 timeout 이 지나면 지금 seq 를 돌려준다."""

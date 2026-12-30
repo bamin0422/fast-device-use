@@ -317,8 +317,8 @@ def run_actions(target: dict | None, steps: list[dict], *, prefetch: bool = True
             finally:
                 relay.note_action(win)  # 다음 단계의 글자 찾기·기다림은 이 단계 뒤의 화면만 본다
             done.append(info)
-            if info["kind"] == "click":  # 클릭은 창 내용을 바꿀 수 있으므로 다음 입력의 기준 제목을 갱신
-                time.sleep(0.05)
+            if info["kind"] == "click" and not win.get("serial"):  # 클릭은 창 내용을 바꿀 수 있으므로 다음 입력의 기준 제목을 갱신
+                time.sleep(0.05)  # Android 는 제목이 일련번호라 바뀌지 않으므로 기다리지 않는다
                 baseline = current_title(win) or baseline
         ok, err = True, None
     except (ActionError, driver.DriverError, safety.Stopped, RuntimeError) as e:

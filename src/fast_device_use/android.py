@@ -4,10 +4,12 @@ driver 가 '창'처럼 다룰 수 있도록 기기 하나를 창 사전 하나�
 """
 from __future__ import annotations
 
+import atexit
 import copy
 import io
 import os
 import re
+import select
 import shlex
 import shutil
 import subprocess
@@ -75,6 +77,100 @@ def _adb(serial: str, *args: str, binary: bool = False, timeout: float = 20):
         invalidate()
         raise AdbError(f"adb 실패: {r.stderr.decode(errors='replace').strip()[:200]}")
     return r.stdout if binary else r.stdout.decode(errors="replace")
+
+
+# 입력(tap·swipe·text·keyevent)은 기기마다 열어 둔 `adb shell` 하나로 보낸다. 명령마다 adb 클라이언트를 새로 띄우고
+# 기기 쪽 셸 세션을 새로 여는 비용을 없앤다(adb 의 shell: 서비스, AOSP input.sh). 근거: docs/PERFORMANCE_RESEARCH.md 6.2절.
+PERSIST = os.environ.get("FAST_DEVICE_USE_ADB_PERSIST", "1") != "0"
+_SHELLS: dict[str, "_Shell"] = {}
+_SHELLS_LOCK = threading.Lock()
+
+
+class _Shell:
+    """기기 하나에 열어 둔 `adb -s <serial> shell`. 명령 뒤에 표지와 종료 코드를 찍어 끝을 안다."""
+
+    def __init__(self, serial: str):
+        self.serial = serial
+        self.lock = threading.Lock()
+        self.n = 0
+        self.p = subprocess.Popen([ADB, "-s", serial, "shell"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL)
+
+    def alive(self) -> bool:
+        return self.p.poll() is None
+
+    def run(self, cmd: str, timeout: float) -> tuple[int, str]:
+        with self.lock:
+            self.n += 1
+            mark = f"__fdu_{os.getpid()}_{self.n}__"
+            self.p.stdin.write(f"{cmd} 2>&1; echo {mark}$?\n".encode())
+            self.p.stdin.flush()
+            fd, buf, deadline = self.p.stdout.fileno(), b"", time.monotonic() + timeout
+            while True:
+                i = buf.find(mark.encode())
+                if i >= 0 and buf.find(b"\n", i) >= 0:
+                    j = buf.find(b"\n", i)
+                    return int(buf[i + len(mark):j].strip() or b"1"), buf[:i].decode(errors="replace")
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError
+                if not select.select([fd], [], [], left)[0]:
+                    continue
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    raise EOFError("adb shell 이 끝났습니다")
+                buf += chunk
+
+    def close(self) -> None:
+        if self.p.poll() is None:
+            self.p.kill()
+        try:
+            self.p.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            pass
+        for pipe in (self.p.stdin, self.p.stdout):
+            try:
+                pipe.close()
+            except OSError:
+                pass
+
+
+def close_shells() -> None:
+    with _SHELLS_LOCK:
+        shells = list(_SHELLS.values())
+        _SHELLS.clear()
+    for sh in shells:
+        sh.close()
+
+
+atexit.register(close_shells)
+
+
+def _input(serial: str, *args: str, timeout: float = 20) -> None:
+    """`input <args>`. 열어 둔 셸로 보내고, 셸이 끊기거나 멈추면 그 셸을 버리고 한 번만 새 adb 프로세스로 보낸다."""
+    cmd = " ".join(("input", *args))  # adb 도 인자를 공백으로 이어 기기 셸에 넘긴다(같은 해석)
+    if PERSIST and ADB and "\n" not in cmd:
+        with _SHELLS_LOCK:
+            sh = _SHELLS.get(serial)
+            if sh is None or not sh.alive():
+                try:
+                    sh = _SHELLS[serial] = _Shell(serial)
+                except OSError:
+                    sh = None
+        if sh is not None:
+            try:
+                rc, out = sh.run(cmd, timeout)
+            except (TimeoutError, EOFError, OSError, ValueError):
+                with _SHELLS_LOCK:
+                    if _SHELLS.get(serial) is sh:
+                        _SHELLS.pop(serial)
+                sh.close()
+                invalidate()
+            else:
+                if rc != 0:
+                    raise AdbError(f"adb 실패: {out.strip()[:200]}")
+                return
+    _adb(serial, "shell", *("input", *args), timeout=timeout)
 
 
 def parse_devices(text: str) -> list[str]:
@@ -151,11 +247,11 @@ def elements(serial: str) -> list[dict]:
 
 
 def tap(serial: str, x: float, y: float) -> None:
-    _adb(serial, "shell", "input", "tap", str(round(x)), str(round(y)))
+    _input(serial, "tap", str(round(x)), str(round(y)))
 
 
 def swipe(serial: str, x0: float, y0: float, x1: float, y1: float, ms: int = 200) -> None:
-    _adb(serial, "shell", "input", "swipe", *(str(round(v)) for v in (x0, y0, x1, y1)), str(ms))
+    _input(serial, "swipe", *(str(round(v)) for v in (x0, y0, x1, y1)), str(ms))
 
 
 def input_text_args(text: str) -> str:
@@ -186,7 +282,7 @@ def type_text(serial: str, text: str) -> bool:
     args = input_text_args(text)
     want = text.replace("%s", " ").casefold()  # 자동 대문자는 넘어간다
     before = focused_text(serial)
-    _adb(serial, "shell", "input", "text", args)
+    _input(serial, "text", args)
     if before is None:
         return False
     for _ in range(3):
@@ -204,4 +300,4 @@ def press_key(serial: str, key: str) -> None:
     code = KEYS.get(key.lower())
     if code is None:
         raise RuntimeError(f"모르는 키: {key}")
-    _adb(serial, "shell", "input", "keyevent", str(code))
+    _input(serial, "keyevent", str(code))
