@@ -9,7 +9,9 @@
   fast-device-use ios check [UDID]                  무엇이 막혔는지 한 문장으로 알려 준다
 
 WDA 는 appium/WebDriverAgent 의 고정 버전을 받는다(저장소에 넣지 않는다). 받은 파일은 sha256·커밋으로 확인한다.
-서명 계정은 사용자가 고른다. 팀 ID 와 계정 이름은 파일·로그에 남기지 않고, 화면에 보이는 빌드 오류에서도 가린다.
+서명 계정은 사용자가 고른다. 이 도구는 팀 ID 와 계정 이름을 자기 설정·로그에 적지 않고, 화면에 보이는 빌드 오류에서도 가린다.
+다만 Xcode 가 만든 빌드 결과(~/.fast-device-use/ios/build/device 의 프로비저닝 프로파일)에는 팀 정보가 들어 있고,
+빌드하는 동안에는 xcodebuild 인자(DEVELOPMENT_TEAM)가 프로세스 목록에 보인다.
 자세한 설명과 실기 확인 순서: docs/IOS.md
 """
 from __future__ import annotations
@@ -346,6 +348,8 @@ def start(udid: str | None) -> dict:
     if old and ios.status({**old, "udid": udid}):
         _say(f"이미 실행 중입니다: ios:{udid}")
         return old
+    if old and old.get("pid"):  # 응답하지 않는 예전 runner 가 포트를 붙잡지 않게 먼저 끝낸다
+        _kill_group(old["pid"])
     if kind == "sim":
         app = setup_sim() if not (BUILD / "sim").exists() else _built_sim_app() or setup_sim()
         port = old["port"] if old else _free_sim_port(reg)
@@ -375,7 +379,11 @@ def start(udid: str | None) -> dict:
                                 start_new_session=True)
         entry = {"kind": "usb", "port": DEVICE_PORT, "mjpeg": DEVICE_MJPEG, "pid": proc.pid,
                  "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
-        _wait_ready({**entry, "udid": udid}, proc, log)
+        try:
+            _wait_ready({**entry, "udid": udid}, proc, log)
+        except BaseException:
+            _kill_group(proc.pid)  # 레지스트리에 적지 않은 runner 가 남지 않게
+            raise
     reg = ios.read_registry()
     reg[udid] = entry
     ios.write_registry(reg)
@@ -383,11 +391,19 @@ def start(udid: str | None) -> dict:
     return entry
 
 
+def _kill_group(pid: int) -> None:
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except OSError:
+        pass
+
+
 def _built_sim_app() -> Path | None:
     apps = list((BUILD / "sim" / "Build" / "Products").glob("*-iphonesimulator/WebDriverAgentRunner-Runner.app"))
     return apps[0] if apps else None
 
 
+QUOTED = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"|‘[^’\n]*’|“[^”\n]*”")
 RUNNER_KEEP = re.compile(r"error|Error|fail|Fail|denied|trust|locked|Developer Mode|expired|ServerURLHere")
 
 
@@ -408,14 +424,17 @@ def run_runner(udid: str, xctestrun_path: str, log_path: str) -> int:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGHUP, stop)
     fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    written = 0
+    written, ready = 0, False
     with os.fdopen(fd, "w", encoding="utf-8") as log:
         for line in p.stdout:
             if not RUNNER_KEEP.search(line) or written > 1 << 20:
                 continue
             if "ServerURLHere" in line:
-                line = "WDA ready\n"
-            line = safety.redact(redact(line)).replace(udid, ios.short(udid))
+                line, ready = "WDA ready\n", True
+            elif ready:  # 시작된 뒤의 오류 줄에는 입력한 글자가 들어 있을 수 있어 분류만 남긴다
+                line = f"오류: {hint(line) or '분류되지 않음'}\n"
+            else:
+                line = QUOTED.sub("'…'", safety.redact(redact(line))).replace(udid, ios.short(udid))
             log.write(line)
             log.flush()
             written += len(line)

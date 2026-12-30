@@ -68,7 +68,7 @@ def list_windows(app: str | None = None, pid: int | None = None, on_screen_only:
     if devices and not pid:
         if not app or app.lower() in "android":
             out.extend(android.list_devices())
-        if not app or app.lower() in "iphone ios simulator":  # 케이블 iPhone·시뮬레이터(WDA, ios.py)
+        if not app or app.lower() in ("ios", "ios simulator"):  # 케이블 iPhone·시뮬레이터(WDA, ios.py). Mac 의 Simulator·iPhone 미러링 창과 겹치지 않게 정확히 맞춘다
             out.extend(ios.list_devices())
     elif devices and pid == 0:
         out = android.list_devices() + ios.list_devices()

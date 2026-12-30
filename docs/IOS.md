@@ -6,7 +6,7 @@
 
 ## 할 수 있는 것
 
-`list_targets`에 `ios:<UDID>`로 나오고, `observe`, `act`, `wait_for`를 Android와 같은 형식으로 씁니다.
+`list_targets`에 `ios:<UDID>`로 나오고(앱 이름은 실기 `iOS`, 시뮬레이터 `iOS Simulator`이며 `app="ios"`로 거릅니다), `observe`, `act`, `wait_for`를 Android와 같은 형식으로 씁니다.
 
 | 동작 | iPhone에서 하는 일 |
 |---|---|
@@ -32,7 +32,7 @@ fast-device-use ios check [UDID]             # 막힌 곳을 한 문장으로 �
 fast-device-use ios stop [UDID]              # 이 도구가 띄운 WDA만 끝냅니다
 ```
 
-- 서명 팀은 자동으로 고르지 않습니다. 회사 인증서일 수 있으므로 사용자가 `--team`으로 직접 정합니다. 팀 ID와 인증서 이름은 파일과 로그에 남기지 않으며, 빌드 오류를 보여 줄 때도 가립니다.
+- 서명 팀은 자동으로 고르지 않습니다. 회사 인증서일 수 있으므로 사용자가 `--team`으로 직접 정합니다. 이 도구는 팀 ID와 인증서 이름을 자기 설정과 로그에 적지 않으며, 빌드 오류를 보여 줄 때도 가립니다. 다만 Xcode가 만든 빌드 결과(`~/.fast-device-use/ios/build/device`의 프로비저닝 프로파일)에는 팀 정보가 들어 있고, 빌드하는 동안에는 `xcodebuild` 인자가 프로세스 목록에 보입니다.
 - 무료 Apple 계정은 `com.facebook.WebDriverAgentRunner` 번들 ID를 쓸 수 없어, 처음 빌드할 때 겹치지 않는 접두어를 만들어 `~/.fast-device-use/ios/config.json`에 둡니다.
 - 빌드는 `nice -n 15`, `-jobs 4`로 하나씩 돌리며, 5분 부하가 40을 넘으면 내려갈 때까지 시작하지 않습니다(`FAST_DEVICE_USE_BUILD_LOAD_LIMIT`).
 - 시뮬레이터는 서명 없이 씁니다. 소스 빌드가 없으면 릴리스의 미리 빌드된 앱을 받습니다.
@@ -45,7 +45,7 @@ fast-device-use ios stop [UDID]              # 이 도구가 띄운 WDA만 끝�
 - **WDA는 기본값으로 모든 주소에서 듣습니다**(WDA 소스 `FBWebServer.m`: `USE_IP`가 없으면 모든 인터페이스). 그대로 두면 같은 Wi-Fi의 다른 컴퓨터가 폰을 조작할 수 있습니다. 이 도구는 WDA를 `USE_IP=127.0.0.1`로 띄웁니다. v16.15.3부터 화면(MJPEG) 서버도 같은 주소를 따릅니다(#1299).
 - 시뮬레이터에서는 WDA가 Mac의 포트를 씁니다. `127.0.0.1:18100`, `127.0.0.1:19100`에서만 듣는 것을 `lsof`로, Mac의 다른 두 주소로는 두 포트 모두 연결되지 않는 것을 `nc`로 확인했습니다.
 - 실기에서 Wi-Fi 주소로 닿지 않는지는 아직 확인하지 않았습니다. `scripts/ios_check.py`가 폰이 알려 준 Wi-Fi 주소의 8100·9100에 연결을 시도해 닫혀 있는지 봅니다.
-- 상태 파일은 `~/.fast-device-use/ios/`에 둡니다(`targets.json`, 권한 600). 실기 WDA를 붙잡고 있는 `xcodebuild`의 출력은 원인을 찾을 만한 줄만 가려서 `logs/`에 남깁니다. XCTest 활동 기록에는 입력한 글자가 섞일 수 있어 그런 줄은 남기지 않습니다.
+- 상태 파일은 `~/.fast-device-use/ios/`에 둡니다(`targets.json`, 권한 600). 실기 WDA를 붙잡고 있는 `xcodebuild`의 출력은 원인을 찾을 만한 줄만 가려서 `logs/`에 남깁니다. XCTest 활동 기록에는 입력한 글자가 섞일 수 있어, 따옴표 안의 글자는 지우고 WDA가 시작된 뒤의 오류는 분류 이름만 남깁니다.
 
 ## 화면을 받는 방법과 고른 이유
 
@@ -65,8 +65,9 @@ MJPEG 서버는 화면이 바뀌지 않아도 정한 빈도로 JPEG을 보냅니
 |---|---|---|---|---|
 | 미리 빌드된 릴리스 앱 | 982ms | 1198ms | 374ms | 388ms |
 | 소스에서 빌드(서명 없음) | 1076ms | 1189ms | 382ms | 397ms |
+| 소스에서 빌드, MJPEG 적체 처리 등 리뷰 수정 뒤 | 1046ms | 1113ms | 368ms | 387ms |
 
-20회 모두 `changed`(바뀌고 멈춤)로 판정되었습니다. WDA는 기본값이면 명령마다 앱이 잠잠해지기를 기다려 누르기 한 번에 0.7~1.0초가 걸립니다. 세션을 만들 때 이 기다림을 끄고(`shouldWaitForQuiescence=false`, `waitForIdleTimeout=0`, `animationCoolOffTimeout=0`), 멈춘 화면 판정은 relay가 합니다. 화면 요소(`/source`)는 기본 속성을 다 읽으면 5.5초, 쓰지 않는 네 속성을 빼면 0.5초였습니다.
+세 번 모두 20회 전부 `changed`(바뀌고 멈춤)로 판정되었습니다. WDA는 기본값이면 명령마다 앱이 잠잠해지기를 기다려 누르기 한 번에 0.7~1.0초가 걸립니다. 세션을 만들 때 이 기다림을 끄고(`shouldWaitForQuiescence=false`, `waitForIdleTimeout=0`, `animationCoolOffTimeout=0`), 멈춘 화면 판정은 relay가 합니다. 화면 요소(`/source`)는 기본 속성을 다 읽으면 5.5초, 쓰지 않는 네 속성을 빼면 0.5초였습니다.
 
 ## WDA 버전
 

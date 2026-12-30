@@ -172,6 +172,17 @@ class _Conn(http.client.HTTPConnection):
         self.sock = open_socket(self.target, self.target["port"], self.timeout)
 
 
+def _peer_closed(sock: socket.socket) -> bool:
+    """열어 둔 연결을 상대가 이미 닫았으면 True. 읽을 것이 없으면 기다리지 않고 False."""
+    import select
+    try:
+        if not select.select([sock], [], [], 0)[0]:
+            return False
+        return sock.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):
+        return True
+
+
 class Wda:
     """WDA 하나와의 연결. 연결을 열어 두고 다시 쓴다(요청마다 usbmuxd 연결을 새로 맺지 않도록)."""
 
@@ -194,6 +205,8 @@ class Wda:
             if self.conn is None:
                 self.conn = _Conn(self.target, timeout)
             self.conn.timeout = timeout
+            if self.conn.sock is not None and _peer_closed(self.conn.sock):
+                self.conn.close()  # 상대가 닫은 연결에 보내면 '보냈는데 답이 없음'이 되어 다시 보낼 수 없다
             if self.conn.sock is not None:
                 self.conn.sock.settimeout(timeout)
             sent = False
@@ -252,6 +265,10 @@ class Wda:
             return sid
 
     def screen_info(self) -> dict:
+        with self.lock:  # 연결 하나를 relay 스레드와 조작 스레드가 함께 쓴다
+            return self._screen_info()
+
+    def _screen_info(self) -> dict:
         if self.screen is None:
             v = self._raw("GET", "/wda/screen", None, CALL_TIMEOUT_S).get("value")
             if not isinstance(v, dict) or not v.get("screenSize"):
@@ -355,7 +372,7 @@ def list_devices(fresh: bool = False) -> list[dict]:
             continue
         size = info["screenSize"]
         out.append({"window_id": _window_id(udid), "pid": 0, "serial": udid, "platform": "ios",
-                    "app_name": "iOS Simulator" if t["kind"] == "sim" else "iPhone", "title": f"ios:{udid}",
+                    "app_name": "iOS Simulator" if t["kind"] == "sim" else "iOS", "title": f"ios:{udid}",
                     "layer": 0, "z_index": 20_000 + i,
                     "bounds": {"x": 0.0, "y": 0.0, "width": float(size["width"]), "height": float(size["height"])}})
     with _LOCK:
@@ -470,8 +487,10 @@ def focused(udid: str) -> dict | None:
         if kind == SECURE:
             return {"type": kind, "value": None}
         value = c.call("GET", f"/element/{eid}/attribute/value", session=True, timeout=10)
-    except IosError:
-        return None
+    except IosError as e:
+        if "no such element" in str(e):  # 커서가 있는 입력란이 없다
+            return None
+        raise
     return {"type": kind, "value": "" if value is None else str(value)}
 
 
@@ -484,7 +503,10 @@ def type_text(udid: str, text: str, seen=None) -> bool:
 
     비밀번호 칸(SecureTextField)에는 입력하지 않는다. 로그인은 사람이 직접 한다. seen 은 Android 용이라 쓰지 않는다.
     """
-    before = focused(udid)
+    try:
+        before = focused(udid)
+    except IosError as e:  # 비밀번호 칸인지 확인하지 못했으면 입력하지 않는다
+        raise IosError(f"입력란을 확인하지 못해 입력하지 않았습니다: {str(e)[:120]}") from e
     if before and before["type"] == SECURE:
         raise IosError("비밀번호 칸에는 입력하지 않습니다. 로그인은 사람이 직접 해야 합니다.")
     client(udid).call("POST", "/wda/keys", {"value": list(text)}, session=True, timeout=60)
@@ -492,7 +514,10 @@ def type_text(udid: str, text: str, seen=None) -> bool:
         return False
     want = text.casefold()
     for _ in range(3):
-        after = focused(udid)
+        try:
+            after = focused(udid)
+        except IosError:
+            return False
         if after is None or after["value"] is None:
             return False
         if after["value"].replace("\xa0", " ").casefold().count(want) > before["value"].casefold().count(want):
@@ -526,24 +551,45 @@ _RELAY_CLASS: list = []
 
 
 def read_mjpeg(sock: socket.socket):
-    """MJPEG(multipart) 흐름에서 JPEG 을 하나씩 내놓는다. 흐름이 끝나면 멈춘다."""
+    """MJPEG(multipart) 흐름에서 JPEG 을 내놓는다. 흐름이 끝나면 멈춘다.
+
+    처리가 받기보다 늦어 프레임이 쌓이면, 소켓에 와 있는 것을 다 읽은 뒤 가장 최근 것만 내놓는다
+    (낡은 화면에 지금 시각이 붙지 않게).
+    """
     sock.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
     buf = b""
     while True:
-        i = buf.find(b"Content-Length:")
-        j = buf.find(b"\r\n\r\n", i) if i >= 0 else -1
-        if i >= 0 and j >= 0:
-            n = int(buf[i + 15:buf.find(b"\r\n", i)].strip())
-            if len(buf) >= j + 4 + n:
-                yield buf[j + 4:j + 4 + n]
-                buf = buf[j + 4 + n:]
-                continue
         chunk = sock.recv(1 << 17)
-        if not chunk:
-            return
+        eof = not chunk
         buf += chunk
+        while not eof and _readable(sock) and len(buf) < 16 << 20:
+            more = sock.recv(1 << 17)
+            eof = not more
+            buf += more
+        latest = None
+        while True:
+            i = buf.find(b"Content-Length:")
+            j = buf.find(b"\r\n\r\n", i) if i >= 0 else -1
+            if i < 0 or j < 0:
+                break
+            n = int(buf[i + 15:buf.find(b"\r\n", i)].strip())
+            if len(buf) < j + 4 + n:
+                break
+            latest, buf = buf[j + 4:j + 4 + n], buf[j + 4 + n:]
+        if latest is not None:
+            yield latest
+        if eof:
+            return
         if len(buf) > 32 << 20:
             raise IosError("MJPEG 흐름을 해석하지 못했습니다")
+
+
+def _readable(sock: socket.socket) -> bool:
+    import select
+    try:
+        return bool(select.select([sock], [], [], 0)[0])
+    except (OSError, ValueError):
+        return False
 
 
 def make_relay(win: dict):

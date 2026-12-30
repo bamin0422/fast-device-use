@@ -245,6 +245,24 @@ class Input(Base):
             ios.type_text(UDID, "hello")
         self.assertEqual(self.wda.posted("/wda/keys"), [])
 
+    def test_unreadable_focus_refuses_typing(self):
+        with mock.patch.object(ios.Wda, "call", side_effect=ios.IosError("WDA 와 통신하지 못했습니다(timeout)")):
+            with self.assertRaises(ios.IosError):
+                ios.focused(UDID)  # 통신 실패는 '입력란 없음'으로 바꾸지 않는다
+        with mock.patch.object(ios.Wda, "call", side_effect=ios.IosError("WDA 오류: no such element: x")):
+            self.assertIsNone(ios.focused(UDID))
+        with mock.patch.object(ios, "focused", side_effect=ios.IosError("timeout")):
+            with self.assertRaises(ios.IosError):
+                ios.type_text(UDID, "hello")
+        self.assertEqual(self.wda.posted("/wda/keys"), [])
+
+    def test_stale_connection_is_detected(self):
+        a, b = socket.socketpair()
+        self.assertFalse(ios._peer_closed(a))
+        b.close()
+        self.assertTrue(ios._peer_closed(a))
+        a.close()
+
     def test_mismatch_raises(self):
         answers = [{"type": "t", "value": ""}] + [{"type": "t", "value": "HELL"}] * 3
         with mock.patch.object(ios.time, "sleep"), mock.patch.object(ios, "focused", side_effect=answers):
@@ -268,7 +286,7 @@ class DriverRouting(Base):
     def test_driver_routes_ios_windows(self):
         from fast_device_use import driver
         with mock.patch.object(driver.android, "list_devices", return_value=[]):
-            wins = [w for w in driver.list_windows(app="iphone") if w.get("platform") == "ios"]
+            wins = [w for w in driver.list_windows(app="ios") if w.get("platform") == "ios"]
             self.assertEqual(len(wins), 1)
             win = wins[0]
             driver.click_screen_point(win, 30, 40)
@@ -278,6 +296,9 @@ class DriverRouting(Base):
             _, els, _ = driver.window_elements(0, win["window_id"], query="일반")
         self.assertEqual(len(self.wda.posted("/actions")), 2)
         self.assertEqual([e["label"] for e in els], ["일반"])
+        with mock.patch.object(driver.android, "list_devices", return_value=[]):
+            self.assertFalse([w for w in driver.list_windows(app="Simulator") if w.get("platform") == "ios"])
+            self.assertFalse([w for w in driver.list_windows(app="iPhone") if w.get("platform") == "ios"])
         self.wda.close()
         ios.close_all()
         with self.assertRaises(driver.DriverError):
@@ -451,7 +472,9 @@ class Setup(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             fake = mock.Mock()
             fake.stdout = iter(["Signing Identity: Apple Development: Someone (X)\n", "t = 3s Type 'secret words' into\n",
-                                "ServerURLHere->http://127.0.0.1:8100<-ServerURLHere\n", "Testing failed: denied\n"])
+                                "error: could not launch 'quoted words'\n",
+                                "ServerURLHere->http://127.0.0.1:8100<-ServerURLHere\n", "Testing failed: denied\n",
+                                "Failed to type 'after ready' into field\n"])
             fake.wait.return_value = 0
             with mock.patch.object(ios_setup.subprocess, "Popen", return_value=fake) as popen, \
                     mock.patch.object(ios_setup.signal, "signal"):
@@ -462,7 +485,10 @@ class Setup(unittest.TestCase):
             self.assertNotIn("Someone", log)
             self.assertNotIn("secret words", log)  # 입력한 글자가 담긴 활동 기록 줄은 남기지 않는다
             self.assertIn("WDA ready", log)
-            self.assertIn("denied", log)
+            for leak in ("quoted words", "after ready", "denied"):  # 시작된 뒤 오류는 분류만 남긴다
+                self.assertNotIn(leak, log)
+            self.assertIn("could not launch", log)
+            self.assertIn("오류: ", log)
 
 
 if __name__ == "__main__":

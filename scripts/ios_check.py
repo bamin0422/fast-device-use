@@ -62,15 +62,16 @@ def main() -> int:
         ok &= line(not exposed, "Wi-Fi 주소로는 닿지 않음", f"열린 포트 {exposed}" if exposed else "8100·9100 모두 닫힘")
     else:
         line(None, "Wi-Fi 주소로는 닿지 않음", "폰이 Wi-Fi 주소를 알려 주지 않아 확인하지 못했습니다(Wi-Fi 꺼짐 등)")
-    targets = json.loads(server.list_targets(app="iphone"))
+    targets = json.loads(server.list_targets(app="ios"))
     win = next((w for w in targets if w["title"] == f"ios:{udid}"), None)
     ok &= line(win is not None, "list_targets 에 ios:<UDID> 가 나옴")
     if win is None:
         return 1
     wid = win["window_id"]
     c = ios.client(udid)
+    c.call("POST", "/wda/apps/terminate", {"bundleId": "com.apple.Preferences"}, session=True)  # 첫 화면부터 시작
     c.call("POST", "/wda/apps/launch", {"bundleId": "com.apple.Preferences"}, session=True)
-    time.sleep(1.5)
+    time.sleep(2)
     obs = json.loads(server.observe(window_id=wid, full=True)[0])
     ok &= line(obs.get("changed") is not None, "observe", f"relay {obs.get('relay')}")
     for name in ("일반", "General"):
