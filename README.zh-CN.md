@@ -10,6 +10,14 @@ fast-device-use 是一个替你快速操作其他手机、平板和电脑的工�
 
 ![fast-device-use](docs/media/zh-CN/architecture.gif)
 
+## 0.2.0 的变化
+
+> **注意：`observe` 的 `include_ax` 默认值从 `true` 改为 `false`。** 需要无障碍树时，请调用 `observe(include_ax=true)`。按名称或文字查找目标的 `click`（`element`/`text`）、`wait_for` 和输入确认，仍会在需要时读取无障碍树。
+
+- MCP 的 `observe`、`act(observe=true)`、`wait_for` 和场景按目标共用一个 relay，只在画面变化时接收帧。在 macOS 上，Android 设备使用 `screenrecord` H.264 连续画面。
+- Homebrew 安装会下载 bottle，不再需要 Xcode。安装脚本在下载前先检查支持的版本。Homebrew 安装同样需要 macOS 15.0 及以上。
+- 在真实 Android 15 设备上测得的数值和条件见 [接入 AI 代理（MCP）](#接入-ai-代理mcp) 一节末尾。无法使用连续画面的 Android 设备走轮询路径，比 0.1.2 慢。
+
 ## 快了多少
 
 下面是 2026-12-28 在运行 macOS 的 Apple M1 上测得的数据，不包含模型的响应时间。
@@ -187,13 +195,14 @@ claude mcp add fast-device-use -- fast-device-use mcp
 
 提供的工具有 `status`、`list_targets`、`observe`、`act`、`stop`、`resume`、`run_scenario` 和语音工具。Windows 和 Linux 目前还没有无障碍树和 OCR，代理只能按坐标点击，组合键里的 `cmd` 也会换成 `ctrl`。
 
-`observe` 和 `act` 查看画面的方式（0.1.2 之后的版本起）：
+`observe` 和 `act` 查看画面的方式（0.2.0 起）：
 
 - 每个目标有一个持续运行的 relay，只在画面变化时交出帧。Mac 窗口用 ScreenCaptureKit 流。Android 在 macOS 上用连续画面：用 VideoToolbox 解码设备 `screenrecord` 的 H.264 输出，不在设备上安装应用，也不把画面写入文件。无法使用连续画面的设备以及 Windows、Linux 用轮询截图（设置 `FAST_DEVICE_USE_ANDROID_STREAM=0` 时 Android 也轮询）。`observe`、`act(observe=true)`、`wait_for`、场景和 `agent_task` 共用它，返回最新的帧和变化区域。
 - `act(observe=true)` 只使用操作结束之后取得的帧。画面变化时会等到它停止变化；如果 `settle_timeout` 秒（默认 2 秒）内没有变化，就返回 `changed_after_action: false`。
-- 无障碍树和 OCR 只在请求时（`observe(include_ax=true)`，0.1.2 及以前默认是 `true`）或按名称、文字查找目标时（`click` 的 `element`/`text`、`wait_for`、输入确认）读取。
+- 无障碍树和 OCR 只在请求时（`observe(include_ax=true)`，0.1.2 及以前默认是 `true`，0.2.0 起为 `false`）或按名称、文字查找目标时（`click` 的 `element`/`text`、`wait_for`、输入确认）读取。
 - relay 失败或断开时退回单次截图，并在 `relay: {"used": false, "reason": ...}` 中说明。不用的 relay 60 秒后停止（`FAST_DEVICE_USE_RELAY_IDLE_S`）。设置 `FAST_DEVICE_USE_RELAY=0` 即不使用。
-- 在真实 Android 15 设备上测得的 `act(observe=true)` 4 步耗时（5 次中位数）：0.1.2 为 4.88 秒，只加入轮询 relay 的版本为 6.47 秒。轮询 relay 要等操作前开始的截图结束，并再截一次确认画面已停止，因此变慢。加入连续画面的版本尚未测量。测量方法和分段数值见 [docs/TESTING.md](docs/TESTING.md)。
+- 在真实 Android 15 设备（USB）上交替各测 5 次，`act(observe=true)` 4 步耗时中位数：0.1.2 为 4.34 秒，0.2.0 的连续画面为 3.75 秒。返回的帧处于切换途中的次数分别为 2 次和 0 次。**关闭连续画面后的轮询为 5.05 秒，比 0.1.2 慢**，并 3 次返回切换途中的画面。无法使用连续画面的 Android 设备走这条路径。开发过程中只加入轮询 relay 的版本曾慢到 6.47 秒（同一轮 0.1.2 为 4.88 秒），原因是要等操作前开始的截图结束，并再截一次确认画面已停止。
+- 默认的 observe 调用：画面变化后从 3.16～3.30 秒降到 0.04～0.05 秒，画面不变时从 0.79 秒降到 0.03 秒。**但 0.1.2 默认会读取无障碍树，0.2.0 默认不读，所以两者做的事情并不相同。** 0.2.0 打开 `include_ax=true` 时需要 2.30 秒。连续画面与 screencap 的颜色差为每像素平均 2.17/255。未验证 Android 14 及以下。测量方法和分段数值见 [docs/TESTING.md](docs/TESTING.md)。
 
 ## 安全
 

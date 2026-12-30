@@ -10,6 +10,14 @@ fast-device-use는 다른 폰, 태블릿, 컴퓨터를 대신 빠르게 눌러 �
 
 ![fast-device-use](docs/media/ko/architecture.gif)
 
+## 0.2.0에서 바뀐 점
+
+> **주의: `observe`의 `include_ax` 기본값이 `true`에서 `false`로 바뀌었습니다.** 접근성 트리가 필요하면 `observe(include_ax=true)`로 부르십시오. 이름이나 글자로 대상을 찾는 `click`(`element`·`text`), `wait_for`, 입력 확인은 지금도 필요할 때 접근성 트리를 읽습니다.
+
+- MCP의 `observe`, `act(observe=true)`, `wait_for`, 시나리오가 대상마다 relay 하나를 함께 쓰고, 화면이 바뀔 때만 프레임을 받습니다. macOS에서 Android 기기는 `screenrecord` H.264 연속 화면을 씁니다.
+- Homebrew 설치가 bottle을 받으므로 Xcode가 필요 없습니다. 설치 스크립트는 받기 전에 지원 버전을 확인합니다. Homebrew 설치도 macOS 15.0 이상이 필요합니다.
+- 실제 Android 15에서 잰 값과 조건은 [AI 에이전트에 붙이기 (MCP)](#ai-에이전트에-붙이기-mcp) 절 끝에 있습니다. 연속 화면을 쓸 수 없는 Android 기기의 폴링 경로는 0.1.2보다 느렸습니다.
+
 ## 얼마나 빨라졌나
 
 아래는 2026-12-28에 Apple M1 macOS에서 잰 값입니다. 모델 응답 시간은 빠져 있습니다.
@@ -187,13 +195,14 @@ claude mcp add fast-device-use -- fast-device-use mcp
 
 도구로는 `status`, `list_targets`, `observe`, `act`, `stop`, `resume`, `run_scenario`와 음성 도구가 있습니다. Windows와 Linux에는 아직 접근성 트리와 OCR이 없어서 에이전트가 좌표를 지정해 눌러야 합니다. 이 두 플랫폼에서는 키 조합의 `cmd`가 `ctrl`로 바뀝니다.
 
-`observe`와 `act`가 화면을 보는 방식(0.1.2 다음 판부터)은 다음과 같습니다.
+`observe`와 `act`가 화면을 보는 방식(0.2.0부터)은 다음과 같습니다.
 
 - 대상마다 relay 하나가 계속 돌며 화면이 바뀔 때만 프레임을 넘깁니다. Mac 창은 ScreenCaptureKit 스트림입니다. Android는 macOS에서 연속 화면을 씁니다. 기기의 `screenrecord` H.264 출력을 VideoToolbox로 풀며, 기기에 앱을 설치하지 않고 화면을 파일로 남기지 않습니다. 연속 화면을 쓸 수 없는 기기와 Windows·Linux는 폴링 캡처입니다(`FAST_DEVICE_USE_ANDROID_STREAM=0`이면 Android도 폴링). `observe`, `act(observe=true)`, `wait_for`, 시나리오, `agent_task`가 이것을 함께 쓰고, 최신 프레임과 바뀐 영역을 돌려줍니다.
 - `act(observe=true)`는 조작이 끝난 뒤에 받은 프레임만 씁니다. 화면이 바뀌면 멈출 때까지 기다리고, `settle_timeout`초(기본 2초) 안에 바뀌지 않으면 `changed_after_action: false`로 답합니다.
-- 접근성 트리와 OCR은 요청할 때(`observe(include_ax=true)`, 0.1.2까지는 기본값이 `true`)나 이름·글자로 대상을 찾을 때(`click`의 `element`·`text`, `wait_for`, 입력 확인)만 읽습니다.
+- 접근성 트리와 OCR은 요청할 때(`observe(include_ax=true)`, 0.1.2까지는 기본값이 `true`, 0.2.0부터 `false`)나 이름·글자로 대상을 찾을 때(`click`의 `element`·`text`, `wait_for`, 입력 확인)만 읽습니다.
 - relay가 실패하거나 끊기면 단발 캡처로 돌아가고 `relay: {"used": false, "reason": ...}`로 알립니다. 쓰지 않는 relay는 60초 뒤 멈춥니다(`FAST_DEVICE_USE_RELAY_IDLE_S`). `FAST_DEVICE_USE_RELAY=0`이면 쓰지 않습니다.
-- 실제 Android 15에서 잰 `act(observe=true)` 4단계 시간(5회 중앙값)은 0.1.2가 4.88초, 폴링 relay만 넣은 판이 6.47초였습니다. 폴링 relay는 조작 전에 시작한 캡처가 끝나기를 기다리고 화면이 멈췄는지 한 번 더 찍느라 느려졌습니다. 연속 화면을 넣은 판은 아직 재지 않았습니다. 잰 방법과 구간별 값은 [docs/TESTING.md](docs/TESTING.md)에 있습니다.
+- 실제 Android 15(USB)에서 번갈아 5회 잰 `act(observe=true)` 4단계 시간 중앙값은 0.1.2가 4.34초, 0.2.0의 연속 화면이 3.75초였습니다. 돌려준 프레임이 전환 중이었던 횟수는 2회와 0회였습니다. **연속 화면을 끈 폴링은 5.05초로 0.1.2보다 느렸고** 전환 중 화면을 3회 돌려줬습니다. 연속 화면을 쓸 수 없는 Android 기기가 이 경로를 씁니다. 개발 중 폴링 relay만 넣은 판은 6.47초까지 느려졌고(같은 회차의 0.1.2는 4.88초), 그 원인은 조작 전에 시작한 캡처를 기다리고 화면이 멈췄는지 한 번 더 찍는 것이었습니다.
+- observe 기본 호출은 바뀐 화면에서 3.16~3.30초가 0.04~0.05초로, 그대로인 화면에서 0.79초가 0.03초로 줄었습니다. **다만 0.1.2는 기본으로 접근성 트리를 읽었고 0.2.0은 읽지 않으므로 같은 일을 비교한 값이 아닙니다.** 0.2.0에서 `include_ax=true`를 켜면 2.30초가 걸립니다. 연속 화면과 screencap의 색 차이는 픽셀 평균 2.17/255였습니다. Android 14 이하는 확인하지 않았습니다. 잰 방법과 구간별 값은 [docs/TESTING.md](docs/TESTING.md)에 있습니다.
 
 ## 보안
 
