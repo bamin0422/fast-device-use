@@ -65,7 +65,7 @@ def resolve_window(target: dict | None) -> dict:
         raise ActionError(f"화면에 보이는 대상 창이 없습니다: {target}")
     phones = [w for w in wins if w.get("serial")]
     if phones and (not target or len(wins) > 1):
-        raise ActionError("Android 기기가 연결되어 있어 대상이 모호합니다. list_targets 의 window_id(또는 app)를 지정하십시오: "
+        raise ActionError("Android·iPhone 기기가 연결되어 있어 대상이 모호합니다. list_targets 의 window_id(또는 app)를 지정하십시오: "
                           + ", ".join(f"{w['serial']}={w['window_id']}" for w in phones))
     return min(wins, key=lambda w: w["z_index"])
 
@@ -155,7 +155,7 @@ ANDROID_OCR = ANDROID_TEXT == "ocr"
 
 
 def android_ocr(win: dict) -> bool:
-    return bool(win.get("serial")) and ANDROID_OCR and sys.platform == "darwin"
+    return bool(win.get("serial")) and win.get("platform") != "ios" and ANDROID_OCR and sys.platform == "darwin"
 
 
 def _text_key(win: dict) -> tuple:

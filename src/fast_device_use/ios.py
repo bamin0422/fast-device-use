@@ -1,0 +1,638 @@
+"""iPhone(케이블)·iOS 시뮬레이터 백엔드. 폰 안에서 도는 WebDriverAgent(WDA)에 HTTP 로 명령을 보낸다.
+
+좌표는 화면 포인트다(iPhone 18 Pro 는 402×874). 화면 이미지는 픽셀이라 observe 의 scale 이 3 안팎이 된다.
+
+- 실기: 로컬 포트를 열지 않는다. 연결마다 macOS 의 usbmuxd 소켓(/var/run/usbmuxd)에 Connect 를 보내 케이블로
+  폰의 127.0.0.1:8100(명령)·9100(화면)에 바로 붙는다. iproxy 같은 추가 도구가 필요 없다. Wi-Fi 로 붙은 기기는 쓰지 않는다.
+- 시뮬레이터: WDA 가 Mac 의 127.0.0.1:<포트>에서 듣는다.
+- WDA 는 USE_IP=127.0.0.1 로 띄워 폰의 Wi-Fi 주소에서 듣지 않게 한다(ios_setup.start). WDA 기본값은 모든 주소다.
+- 준비(내려받기·빌드·실행)는 ios_setup 이 한다. 여기는 실행 중인 WDA 를 찾아 쓰기만 한다.
+
+driver 가 '창'처럼 다룰 수 있도록 기기 하나를 창 사전 하나로 돌려준다(Android 와 같은 모양, platform="ios").
+"""
+from __future__ import annotations
+
+import atexit
+import base64
+import copy
+import http.client
+import io
+import json
+import os
+import plistlib
+import socket
+import struct
+import threading
+import time
+from pathlib import Path
+
+HOME = Path(os.environ.get("FAST_DEVICE_USE_IOS_HOME") or Path.home() / ".fast-device-use" / "ios")
+REGISTRY = HOME / "targets.json"  # ios_setup.start 가 쓴다: udid → {kind, port, mjpeg, started}
+USBMUXD = os.environ.get("FAST_DEVICE_USE_USBMUXD", "/var/run/usbmuxd")
+CACHE_S = float(os.environ.get("FAST_DEVICE_USE_IOS_CACHE_S", "2"))
+STATUS_TIMEOUT_S = 1.5
+CALL_TIMEOUT_S = 30.0
+MJPEG_FPS = int(os.environ.get("FAST_DEVICE_USE_IOS_FPS", "30"))
+MJPEG_QUALITY = int(os.environ.get("FAST_DEVICE_USE_IOS_JPEG_QUALITY", "60"))
+MAX_DIM = int(os.environ.get("FAST_DEVICE_USE_MAX_DIM", "1280"))  # observe.MAX_DIM 과 같은 값(순환 import 를 피한다)
+# /source 는 기본 속성까지 다 읽으면 시뮬레이터에서 5.5초, 이 넷을 빼면 0.5초다(2026-12-30 측정).
+SOURCE_PATH = "/source?format=json&excluded_attributes=visible,accessible,enabled,index"
+SKIP_TYPES = {"Application", "Window", "Keyboard", "Key"}  # 이름이 있어도 누를 대상이 아니거나 너무 넓다
+# iOS 에는 '뒤로' 키가 없다. back 은 화면 왼쪽 끝에서 밀기로 대신한다(대부분의 앱이 뒤로 가기로 받는다).
+KEYS = {"return": "\n", "enter": "\n", "tab": "\t", "delete": "\b", "backspace": "\b", "space": " "}
+BUTTONS = {"home": "home", "volumeup": "volumeUp", "volumedown": "volumeDown"}
+SECURE = "XCUIElementTypeSecureTextField"
+
+
+class IosError(RuntimeError):
+    pass
+
+
+def short(udid: str) -> str:
+    return f"{udid[:4]}…{udid[-4:]}" if len(udid) > 12 else udid
+
+
+# ---- usbmuxd ---------------------------------------------------------------------
+# 형식: 16바이트 머리(길이, 판 1, 종류 8=plist, 번호, 모두 little-endian) + plist. Connect 가 성공하면
+# 그 소켓이 폰의 TCP 포트에 그대로 이어진다(포트 번호만 network byte order).
+
+def _mux_open(timeout: float) -> socket.socket:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect(USBMUXD)
+    except OSError as e:
+        s.close()
+        raise IosError(f"usbmuxd 에 연결하지 못했습니다({USBMUXD}): {e}") from e
+    return s
+
+
+def _mux_send(s: socket.socket, msg: dict, tag: int = 1) -> None:
+    body = plistlib.dumps({"ClientVersionString": "fast-device-use", "ProgName": "fast-device-use", **msg})
+    s.sendall(struct.pack("<IIII", 16 + len(body), 1, 8, tag) + body)
+
+
+def _recv_exact(s: socket.socket, n: int) -> bytes:
+    buf = b""
+    while len(buf) < n:
+        chunk = s.recv(n - len(buf))
+        if not chunk:
+            raise IosError("usbmuxd 가 응답 중에 연결을 끊었습니다")
+        buf += chunk
+    return buf
+
+
+def _mux_recv(s: socket.socket) -> dict:
+    length, _, _, _ = struct.unpack("<IIII", _recv_exact(s, 16))
+    return plistlib.loads(_recv_exact(s, length - 16))
+
+
+def _mux_ask(msg: dict, timeout: float) -> dict:
+    s = _mux_open(timeout)
+    try:
+        _mux_send(s, msg)
+        return _mux_recv(s)
+    except OSError as e:
+        raise IosError(f"usbmuxd 응답을 받지 못했습니다: {e}") from e
+    finally:
+        s.close()
+
+
+def usb_devices(timeout: float = 2.0) -> list[dict]:
+    """케이블로 연결된 기기 [{udid, device_id}]. Wi-Fi(Network)로 보이는 기기는 뺀다."""
+    if not os.path.exists(USBMUXD):
+        return []
+    out = []
+    for d in _mux_ask({"MessageType": "ListDevices"}, timeout).get("DeviceList", []):
+        p = d.get("Properties", {})
+        if p.get("ConnectionType") == "USB" and p.get("SerialNumber"):
+            out.append({"udid": str(p["SerialNumber"]), "device_id": int(d.get("DeviceID", 0))})
+    return out
+
+
+def paired(udid: str, timeout: float = 2.0) -> bool:
+    """이 Mac 을 '신뢰'한 기기면 True(usbmuxd 에 페어링 기록이 있다)."""
+    return "PairRecordData" in _mux_ask({"MessageType": "ReadPairRecord", "PairRecordID": udid}, timeout)
+
+
+def usb_connect(udid: str, port: int, timeout: float = 5.0) -> socket.socket:
+    """케이블로 폰의 127.0.0.1:port 에 붙은 소켓."""
+    dev = next((d for d in usb_devices(timeout) if d["udid"] == udid), None)
+    if dev is None:
+        raise IosError("iPhone 이 케이블로 연결되어 있지 않습니다. 케이블을 꽂고 잠금을 푸십시오.")
+    s = _mux_open(timeout)
+    try:
+        _mux_send(s, {"MessageType": "Connect", "DeviceID": dev["device_id"], "PortNumber": socket.htons(port)})
+        reply = _mux_recv(s)
+    except BaseException:
+        s.close()
+        raise
+    if reply.get("Number") != 0:
+        s.close()
+        raise IosError(f"폰의 {port} 포트에 연결하지 못했습니다(usbmuxd {reply.get('Number')}). "
+                       "WDA 가 실행 중인지 확인하십시오: fast-device-use ios start")
+    return s
+
+
+# ---- 대상(실행 중인 WDA) ----------------------------------------------------------
+
+def read_registry() -> dict[str, dict]:
+    try:
+        data = json.loads(REGISTRY.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, dict) and v.get("kind") in ("sim", "usb")}
+
+
+def write_registry(data: dict[str, dict]) -> None:
+    HOME.mkdir(parents=True, exist_ok=True)
+    tmp = REGISTRY.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    tmp.replace(REGISTRY)
+    invalidate()
+
+
+def open_socket(target: dict, port: int, timeout: float) -> socket.socket:
+    if target["kind"] == "sim":
+        s = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        return s
+    s = usb_connect(target["udid"], port, timeout)
+    s.settimeout(timeout)
+    return s
+
+
+class _Conn(http.client.HTTPConnection):
+    def __init__(self, target: dict, timeout: float):
+        super().__init__("127.0.0.1", target["port"], timeout=timeout)
+        self.target = target
+
+    def connect(self) -> None:
+        self.sock = open_socket(self.target, self.target["port"], self.timeout)
+
+
+class Wda:
+    """WDA 하나와의 연결. 연결을 열어 두고 다시 쓴다(요청마다 usbmuxd 연결을 새로 맺지 않도록)."""
+
+    def __init__(self, target: dict):
+        self.target = target
+        self.lock = threading.RLock()
+        self.conn: _Conn | None = None
+        self.session: str | None = None
+        self.screen: dict | None = None  # /wda/screen: {screenSize: {width, height}, scale}
+
+    def close(self) -> None:
+        with self.lock:
+            if self.conn is not None:
+                self.conn.close()
+            self.conn = None
+
+    def _raw(self, method: str, path: str, body, timeout: float) -> dict:
+        data = None if body is None else json.dumps(body).encode()
+        for attempt in (0, 1):
+            if self.conn is None:
+                self.conn = _Conn(self.target, timeout)
+            self.conn.timeout = timeout
+            if self.conn.sock is not None:
+                self.conn.sock.settimeout(timeout)
+            sent = False
+            try:
+                if self.conn.sock is None:
+                    self.conn.connect()
+                self.conn.request(method, path, body=data, headers={"Content-Type": "application/json"})
+                sent = True
+                raw = self.conn.getresponse().read()
+            except (OSError, http.client.HTTPException, IosError) as e:
+                self.close()
+                # 열어 둔 연결이 낡아 보내기 전에 끊겼거나 읽기 요청이면 한 번만 다시 보낸다.
+                # 누르기·입력은 이미 전달되었을 수 있으므로 다시 보내지 않는다(두 번 누르지 않게).
+                if attempt == 0 and (not sent or method == "GET") and not isinstance(e, IosError):
+                    continue
+                invalidate()
+                if isinstance(e, IosError):
+                    raise
+                raise IosError(f"WDA 와 통신하지 못했습니다({type(e).__name__}: {str(e)[:120]}). "
+                               "폰 잠금이 풀려 있는지, WDA 가 실행 중인지 확인하십시오: fast-device-use ios check") from e
+            try:
+                return json.loads(raw or b"{}")
+            except ValueError as e:
+                raise IosError(f"WDA 응답을 읽지 못했습니다: {raw[:120]!r}") from e
+        raise AssertionError("unreachable")
+
+    def call(self, method: str, path: str, body=None, *, session: bool = False, timeout: float = CALL_TIMEOUT_S):
+        with self.lock:
+            for attempt in (0, 1):
+                full = f"/session/{self.ensure_session()}{path}" if session else path
+                v = self._raw(method, full, body, timeout).get("value")
+                if isinstance(v, dict) and v.get("error"):
+                    if session and attempt == 0 and v["error"] in ("invalid session id", "no such driver"):
+                        self.session = None  # WDA 가 다시 떴거나 세션이 지워졌다
+                        continue
+                    raise IosError(f"WDA 오류: {v['error']}: {str(v.get('message', ''))[:200]}")
+                return v
+        raise AssertionError("unreachable")
+
+    def ensure_session(self) -> str:
+        with self.lock:
+            if self.session:
+                return self.session
+            # 조작마다 앱이 잠잠해질 때까지 기다리지 않는다(기본값이면 누르기 한 번에 1초 가까이 걸린다).
+            # 화면이 멈췄는지는 relay 가 판정한다.
+            caps = {"shouldWaitForQuiescence": False, "waitForIdleTimeout": 0, "shouldUseCompactResponses": True}
+            d = self._raw("POST", "/session", {"capabilities": {"alwaysMatch": caps}}, CALL_TIMEOUT_S)
+            sid = d.get("sessionId") or (d.get("value") or {}).get("sessionId")
+            if not sid:
+                raise IosError(f"WDA 세션을 만들지 못했습니다: {str(d)[:200]}")
+            self.session = sid
+            self._raw("POST", f"/session/{sid}/appium/settings", {"settings": {
+                "waitForIdleTimeout": 0, "animationCoolOffTimeout": 0,
+                "mjpegServerFramerate": MJPEG_FPS, "mjpegServerScreenshotQuality": MJPEG_QUALITY,
+                "mjpegScalingFactor": mjpeg_scale(self.screen_info())}}, CALL_TIMEOUT_S)
+            return sid
+
+    def screen_info(self) -> dict:
+        if self.screen is None:
+            v = self._raw("GET", "/wda/screen", None, CALL_TIMEOUT_S).get("value")
+            if not isinstance(v, dict) or not v.get("screenSize"):
+                raise IosError(f"화면 크기를 읽지 못했습니다: {str(v)[:120]}")
+            self.screen = v
+        return self.screen
+
+
+_LOCK = threading.Lock()
+_CLIENTS: dict[str, Wda] = {}
+_CACHE: dict = {"at": float("-inf"), "devices": [], "gen": 0}
+_IDS: dict[str, int] = {}  # udid → window_id. -1000 아래를 쓴다(Android 는 -1 부터 내려간다)
+
+
+def invalidate() -> None:
+    with _LOCK:
+        _CACHE["at"] = float("-inf")
+        _CACHE["gen"] += 1
+
+
+def reset_cache() -> None:
+    """시험용."""
+    with _LOCK:
+        _CACHE.update(at=float("-inf"), devices=[])
+        _IDS.clear()
+        clients = list(_CLIENTS.values())
+        _CLIENTS.clear()
+    for c in clients:
+        c.close()
+
+
+def _window_id(udid: str) -> int:
+    with _LOCK:
+        if udid not in _IDS:
+            _IDS[udid] = -(1000 + len(_IDS) + 1)
+        return _IDS[udid]
+
+
+def client(udid: str) -> Wda:
+    t = read_registry().get(udid)
+    if t is None:
+        raise IosError("이 기기에는 실행 중인 WDA 가 없습니다. 먼저 fast-device-use ios start 를 실행하십시오.")
+    t = {**t, "udid": udid}
+    with _LOCK:
+        c = _CLIENTS.get(udid)
+        if c is None or c.target != t:
+            if c is not None:
+                c.close()
+            c = _CLIENTS[udid] = Wda(t)
+        return c
+
+
+def close_all() -> None:
+    with _LOCK:
+        clients = list(_CLIENTS.values())
+        _CLIENTS.clear()
+    for c in clients:
+        c.close()
+
+
+atexit.register(close_all)
+
+
+def status(target: dict, timeout: float = STATUS_TIMEOUT_S) -> dict | None:
+    """WDA /status. 응답이 없으면 None. 열어 둔 조작 연결을 막지 않도록 따로 묻는다."""
+    try:
+        c = _Conn(target, timeout)
+        try:
+            c.request("GET", "/status")
+            d = json.loads(c.getresponse().read())
+        finally:
+            c.close()
+    except (OSError, http.client.HTTPException, IosError, ValueError):
+        return None
+    v = d.get("value") or {}
+    return v if v.get("ready") else None
+
+
+def list_devices(fresh: bool = False) -> list[dict]:
+    """WDA 가 응답하는 기기를 창 사전으로 돌려준다. CACHE_S 초 안에 다시 부르면 담아 둔 목록을 준다."""
+    with _LOCK:
+        if not fresh and time.monotonic() - _CACHE["at"] < CACHE_S:
+            return copy.deepcopy(_CACHE["devices"])
+        gen = _CACHE["gen"]
+    out = []
+    usb = None
+    for i, (udid, t) in enumerate(sorted(read_registry().items())):
+        if t["kind"] == "usb":
+            if usb is None:
+                try:
+                    usb = {d["udid"] for d in usb_devices()}
+                except IosError:
+                    usb = set()
+            if udid not in usb:
+                continue  # 케이블이 빠졌다
+        if status({**t, "udid": udid}) is None:
+            continue
+        try:
+            info = client(udid).screen_info()
+        except IosError:
+            continue
+        size = info["screenSize"]
+        out.append({"window_id": _window_id(udid), "pid": 0, "serial": udid, "platform": "ios",
+                    "app_name": "iOS Simulator" if t["kind"] == "sim" else "iPhone", "title": f"ios:{udid}",
+                    "layer": 0, "z_index": 20_000 + i,
+                    "bounds": {"x": 0.0, "y": 0.0, "width": float(size["width"]), "height": float(size["height"])}})
+    with _LOCK:
+        if _CACHE["gen"] == gen:
+            _CACHE.update(at=time.monotonic(), devices=out)
+    return copy.deepcopy(out)
+
+
+# ---- 화면 ---------------------------------------------------------------------------
+
+def frame_size(screen: dict, max_dim: int | None = MAX_DIM) -> tuple[int, int]:
+    """화면 이미지 크기(픽셀). 단발 캡처와 relay 가 같은 크기를 내야 바뀐 영역 비교가 맞는다."""
+    size, scale = screen.get("screenSize") or {}, screen.get("scale") or 3
+    w, h = round(size.get("width", 0) * scale), round(size.get("height", 0) * scale)
+    if max_dim and max(w, h) > max_dim:
+        r = max_dim / max(w, h)
+        w, h = max(1, round(w * r)), max(1, round(h * r))
+    return w, h
+
+
+def mjpeg_scale(screen: dict) -> int:
+    """MJPEG 축소 비율(%). 목표 크기보다 조금 크게 받아 relay 가 정확한 크기로 줄인다."""
+    size, scale = screen.get("screenSize") or {}, screen.get("scale") or 3
+    full = max(size.get("width", 0), size.get("height", 0)) * scale
+    if not full:
+        return 50
+    return max(1, min(100, int(MAX_DIM / full * 100) + 2))
+
+
+def screenshot(udid: str, out, max_dim: int | None = None) -> None:
+    from PIL import Image
+    c = client(udid)
+    png = base64.b64decode(c.call("GET", "/screenshot"))
+    want = frame_size(c.screen_info(), max_dim or MAX_DIM)
+    with Image.open(io.BytesIO(png)) as img:
+        if img.size != want:
+            buf = io.BytesIO()
+            img.convert("RGB").resize(want, Image.LANCZOS).save(buf, "PNG", compress_level=1)
+            png = buf.getvalue()
+    if isinstance(out, io.BytesIO):
+        out.write(png)
+    else:
+        with open(out, "wb") as f:
+            f.write(png)
+
+
+def parse_source(tree: dict) -> list[dict]:
+    """WDA /source(json) → driver.window_elements 와 같은 모양의 요소 목록. 비밀번호 칸의 값은 읽지 않는다."""
+    out = []
+    stack = [tree]
+    while stack:
+        n = stack.pop()
+        stack.extend(reversed(n.get("children") or []))
+        kind = str(n.get("type") or "").removeprefix("XCUIElementType")
+        label = str(n.get("label") or "").replace("\xa0", " ").strip()
+        name = str(n.get("name") or "").replace("\xa0", " ").strip()
+        value = n.get("value")
+        value = "" if value is None or kind == "SecureTextField" else str(value).replace("\xa0", " ").strip()
+        r = n.get("rect") or {}
+        if kind in SKIP_TYPES or (kind == "Other" and not label) or not (label or name or value):
+            continue
+        if r.get("width", 0) <= 0 or r.get("height", 0) <= 0:
+            continue
+        el = {"role": kind, "label": label, "description": "" if name == label else name,
+              "frame": {"x": r.get("x", 0), "y": r.get("y", 0), "w": r["width"], "h": r["height"]}}
+        if value and value != label:
+            el["value"] = value[:200]
+        out.append(el)
+    return out
+
+
+def elements(udid: str) -> list[dict]:
+    """화면 요소. iOS 27 실기의 홈 화면처럼 WDA 가 트리를 읽다 멈추면 빈 목록(부른 쪽이 OCR 로 찾는다)."""
+    try:
+        tree = client(udid).call("GET", SOURCE_PATH, timeout=20)
+    except IosError:
+        return []
+    return parse_source(tree or {})
+
+
+# ---- 조작 -----------------------------------------------------------------------------
+
+def _pointer(steps: list[dict]) -> dict:
+    return {"actions": [{"type": "pointer", "id": "finger1", "parameters": {"pointerType": "touch"},
+                         "actions": steps}]}
+
+
+def tap(udid: str, x: float, y: float) -> None:
+    # W3C actions 가 /wda/tap 보다 빠르다(시뮬레이터 중앙값 0.41초 대 0.52초, 2026-12-30)
+    client(udid).call("POST", "/actions", _pointer([
+        {"type": "pointerMove", "duration": 0, "x": round(x), "y": round(y)},
+        {"type": "pointerDown"}, {"type": "pause", "duration": 40}, {"type": "pointerUp"}]), session=True)
+
+
+def swipe(udid: str, x0: float, y0: float, x1: float, y1: float, ms: int = 200) -> None:
+    client(udid).call("POST", "/actions", _pointer([
+        {"type": "pointerMove", "duration": 0, "x": round(x0), "y": round(y0)},
+        {"type": "pointerDown"},
+        {"type": "pointerMove", "duration": int(ms), "x": round(x1), "y": round(y1)},
+        {"type": "pointerUp"}]), session=True)
+
+
+def focused(udid: str) -> dict | None:
+    """커서가 있는 입력란 {type, value}. 비밀번호 칸이면 value 는 None. 입력란이 없거나 읽지 못하면 None."""
+    c = client(udid)
+    try:
+        el = c.call("GET", "/element/active", session=True, timeout=10) or {}
+        eid = el.get("ELEMENT") or el.get("element-6066-11e4-a52e-4f735466cecf")
+        if not eid:
+            return None
+        kind = str(c.call("GET", f"/element/{eid}/attribute/type", session=True, timeout=10) or "")
+        if kind == SECURE:
+            return {"type": kind, "value": None}
+        value = c.call("GET", f"/element/{eid}/attribute/value", session=True, timeout=10)
+    except IosError:
+        return None
+    return {"type": kind, "value": "" if value is None else str(value)}
+
+
+_TYPE_MISMATCH = ("입력한 글자가 입력란에 그대로 들어가지 않았습니다(자동 수정·자동 완성이 바꿨을 수 있습니다). "
+                  "입력란을 지우고 다시 시도하십시오.")
+
+
+def type_text(udid: str, text: str, seen=None) -> bool:
+    """입력하고 입력란에 그대로 들어갔는지 확인한다. 확인할 수 없었으면 False, 다르게 들어갔으면 예외.
+
+    비밀번호 칸(SecureTextField)에는 입력하지 않는다. 로그인은 사람이 직접 한다. seen 은 Android 용이라 쓰지 않는다.
+    """
+    before = focused(udid)
+    if before and before["type"] == SECURE:
+        raise IosError("비밀번호 칸에는 입력하지 않습니다. 로그인은 사람이 직접 해야 합니다.")
+    client(udid).call("POST", "/wda/keys", {"value": list(text)}, session=True, timeout=60)
+    if before is None:
+        return False
+    want = text.casefold()
+    for _ in range(3):
+        after = focused(udid)
+        if after is None or after["value"] is None:
+            return False
+        if after["value"].replace("\xa0", " ").casefold().count(want) > before["value"].casefold().count(want):
+            return True
+        time.sleep(0.2)
+    raise IosError(_TYPE_MISMATCH)
+
+
+def press_key(udid: str, key: str) -> None:
+    k = key.lower()
+    c = client(udid)
+    if k in BUTTONS:
+        c.call("POST", "/wda/pressButton", {"name": BUTTONS[k]}, session=True)
+    elif k in KEYS:
+        c.call("POST", "/wda/keys", {"value": [KEYS[k]]}, session=True)
+    elif k in ("back", "escape"):
+        size = c.screen_info()["screenSize"]
+        swipe(udid, 2, size["height"] * 0.45, size["width"] * 0.75, size["height"] * 0.45, ms=180)
+    else:
+        raise IosError(f"모르는 키: {key}. iPhone 은 {', '.join(sorted([*BUTTONS, *KEYS, 'back']))} 만 됩니다.")
+
+
+# ---- relay: WDA MJPEG ---------------------------------------------------------------
+# WDA 의 MJPEG 서버는 화면이 바뀌지 않아도 정해 둔 빈도로 JPEG 을 보낸다(FBMjpegServer). 그래서 relay 의 폴링 방식과
+# 같은 규칙을 쓴다: 프레임마다 바뀌었는지 비교하고, 바뀐 뒤 QUIET_S 동안 같은 프레임이 이어지면 멈췄다고 본다.
+
+LAG_S = float(os.environ.get("FAST_DEVICE_USE_IOS_LAG_S", "0.12"))  # 캡처→도착 지연(스크린샷·축소·전송)
+QUIET_S = float(os.environ.get("FAST_DEVICE_USE_IOS_QUIET_S", "0.2"))
+STALL_S = 3.0  # 이만큼 프레임이 오지 않으면 끊긴 것으로 본다
+_RELAY_CLASS: list = []
+
+
+def read_mjpeg(sock: socket.socket):
+    """MJPEG(multipart) 흐름에서 JPEG 을 하나씩 내놓는다. 흐름이 끝나면 멈춘다."""
+    sock.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    buf = b""
+    while True:
+        i = buf.find(b"Content-Length:")
+        j = buf.find(b"\r\n\r\n", i) if i >= 0 else -1
+        if i >= 0 and j >= 0:
+            n = int(buf[i + 15:buf.find(b"\r\n", i)].strip())
+            if len(buf) >= j + 4 + n:
+                yield buf[j + 4:j + 4 + n]
+                buf = buf[j + 4 + n:]
+                continue
+        chunk = sock.recv(1 << 17)
+        if not chunk:
+            return
+        buf += chunk
+        if len(buf) > 32 << 20:
+            raise IosError("MJPEG 흐름을 해석하지 못했습니다")
+
+
+def make_relay(win: dict):
+    """WDA MJPEG 을 받는 relay. relay.Relay 의 폴링 규칙을 그대로 쓰고 받는 부분만 바꾼다."""
+    if not _RELAY_CLASS:
+        _RELAY_CLASS.append(_relay_class())
+    return _RELAY_CLASS[0](win)
+
+
+def _relay_class():
+    import numpy as np
+    from PIL import Image
+
+    from fast_device_use import engine, relay
+    from fast_device_use.observe import Frame
+
+    class MjpegRelay(relay.Relay):
+        def __init__(self, win: dict):
+            super().__init__(win, mode="poll")
+            self.source = "ios_mjpeg"
+            self._sock: socket.socket | None = None
+
+        def start(self):
+            t = threading.Thread(target=self._run_mjpeg, name=f"relay-{self.key}", daemon=True)
+            self._threads.append(t)
+            t.start()
+            return self
+
+        def kick(self, end: float) -> None:  # 프레임이 계속 오므로 따로 캡처하지 않는다
+            return
+
+        def close(self, reason: str) -> None:
+            super().close(reason)
+            s = self._sock
+            if s is not None:
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+        def _frame(self, jpeg: bytes, want: tuple[int, int], mono: float):
+            img = Image.open(io.BytesIO(jpeg))
+            if img.size != want:
+                img = img.convert("RGB").resize(want, Image.BILINEAR)
+                out = io.BytesIO()
+                img.save(out, "JPEG", quality=85)
+                jpeg = out.getvalue()
+            gray = np.asarray(img.convert("L").reduce(4), dtype=np.int16)
+            return Frame(png=jpeg, win=self.win, scale=want[0] / self.win["bounds"]["width"], gray=gray,
+                         mono=mono, fmt="jpeg", size=want)
+
+        def _run_mjpeg(self) -> None:
+            udid = self.win["serial"]
+            try:
+                c = client(udid)
+                c.ensure_session()  # MJPEG 빈도·크기 설정은 세션 설정으로 바꾼다
+                want = frame_size(c.screen_info())
+                s = self._sock = open_socket(c.target, c.target.get("mjpeg") or 9100, STALL_S)
+                if self._stop.is_set():
+                    return
+                prev, moved_at = None, float("-inf")
+                for jpeg in read_mjpeg(s):
+                    why = self._idle_or_stopped()
+                    if why:
+                        self.close(why)
+                        break
+                    mono = time.perf_counter() - LAG_S
+                    self._inflight = mono
+                    f = self._frame(jpeg, want, mono)
+                    changed = engine.changed(prev, f.gray)
+                    if changed:
+                        prev, moved_at = f.gray, mono
+                    # 바뀐 뒤 QUIET_S 동안 그대로여야 '확인된 프레임'으로 센다(폴링의 checked 와 같은 뜻).
+                    checked = mono if not changed and mono - moved_at >= QUIET_S else float("-inf")
+                    self._publish(f, changed, checked)
+                if not self._stop.is_set():
+                    self.close("WDA 화면 흐름이 끝났습니다")
+            except Exception as e:  # noqa: BLE001 - 부른 쪽이 단발 캡처로 돌아간다
+                if not self._stop.is_set():
+                    if isinstance(e, socket.timeout):
+                        reason = f"{STALL_S:g}초 동안 WDA 화면이 오지 않았습니다(폰 잠김·WDA 멈춤)"
+                    elif udid not in {d["serial"] for d in list_devices(fresh=True)}:
+                        reason = relay.UNPLUGGED
+                    else:
+                        reason = f"{type(e).__name__}: {e}"[:200]
+                    self.close(reason)
+            finally:
+                self.close("멈춤")
+                if self._sock is not None:
+                    self._sock.close()
+
+    return MjpegRelay

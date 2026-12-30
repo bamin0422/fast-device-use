@@ -15,6 +15,7 @@
 | python-xlib | LGPL-2.1 이상 | Linux 실행 파일에 포함 |
 | evdev | BSD-3-Clause | Linux 실행 파일에 포함 |
 | PyInstaller | GPL-2.0, 부트로더 예외 있음 | 빌드 도구. 예외 조항에 따라 만든 실행 파일에는 GPL이 적용되지 않습니다. |
+| WebDriverAgent v16.15.3 (appium/WebDriverAgent, 커밋 02cb92f0e9) | BSD-3-Clause (Copyright (c) 2015-present, Facebook, Inc.) | 배포물에 포함하지 않습니다. `fast-device-use ios setup` 이 사용자 컴퓨터에 받고 sha256·커밋으로 확인합니다. 받은 소스와 미리 빌드된 앱에는 원문 LICENSE 가 들어 있습니다. iPhone 조작에만 씁니다(`docs/IOS.md`). |
 | Remotion | Remotion 라이선스(개인과 소규모 회사는 무료, 그 밖의 회사는 유료) | `video/`에서 영상을 만들 때만 사용. 배포물에 포함하지 않습니다. |
 
 pynput과 python-xlib은 LGPL입니다. 수정하지 않고 사용하며, 사용자는 이 저장소의 `scripts/package.py`로 원하는 버전을 넣어 실행 파일을 다시 만들 수 있습니다.
