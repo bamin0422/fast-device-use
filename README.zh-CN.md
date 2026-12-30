@@ -40,6 +40,8 @@ fast-device-use 是一个替你快速操作其他手机、平板和电脑的工�
 
 第三轮改进是在 2026-12-30、平均负载超过 200 的情况下测的，交替测量 5 组取中位数。再次查找同一个韩文目标的时间从 6,679ms 降到 442ms。窗口截图测了 20 组，从 1,571ms 降到 1,057ms。执行操作再确认结果，原来要调用 2 次工具、耗时 2,866ms，现在调用 1 次、耗时 1,563ms。
 
+下一个版本把 Android 的一步（点击后拿到已稳定的结果画面，真机上 0.97 秒）按阶段拆开。判断画面已经停下之前的等待约占三分之一。因此现在在这段等待结束的时刻立即重新判断（合成画面中每步少 11–27ms），输入则通过每台设备保持打开的一个 `adb shell` 发送（`FAST_DEVICE_USE_ADB_PERSIST=0` 时和以前一样每条命令新开一个）。按帧间隔缩短等待的判定（`FAST_DEVICE_USE_SETTLE_POLICY=adaptive`）也已加入，但在 11 个合成场景中有 3 个返回了尚未画完的画面，所以默认关闭。真机上的前后对比还没有测。阶段拆分、调研和数据见 [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)（韩文），依据资料见[参考文献](#参考文献)。
+
 ## 为什么快
 
 | 只发送变化的画面 | 减少模型调用 |
@@ -219,6 +221,7 @@ claude mcp add fast-device-use -- fast-device-use mcp
 uv run python -m unittest discover -s tests     # 单元测试
 uv run python scripts/smoke.py                  # 用测试窗口检查整个引擎流程（会移动真实指针）
 uv run python scripts/latency_bench.py          # 各阶段延迟（macOS）
+uv run python scripts/settle_bench.py           # Android 静止判定，合成画面（无需设备，约 25 秒）
 ```
 
 设计文档见 [docs/DESIGN.md](docs/DESIGN.md)，模型和流传输方面的调研见 [docs/RESEARCH.md](docs/RESEARCH.md)，两份都是韩文。

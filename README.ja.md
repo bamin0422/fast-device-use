@@ -40,6 +40,8 @@ fast-device-use は、ほかのスマートフォンやタブレット、パソ�
 
 3 回目の改善は 2026-12-30 に、負荷平均が 200 を超える状態で交互に 5 組ずつ測り、中央値を取りました。同じ韓国語の対象をもう一度探す時間は 6,679ms から 442ms になりました。ウィンドウのキャプチャは 20 組測定して 1,571ms から 1,057ms です。操作して結果を確認するには、以前はツールを 2 回呼び出して 2,866ms かかっていましたが、今は 1 回の呼び出しで 1,563ms です。
 
+次の版では、Android の 1 ステップ（タップして、落ち着いた結果画面を受け取るまで。実機で 0.97 秒）を区間ごとに分けました。画面が止まったと判断するまでの待ちが約 3 分の 1 でした。そこで、その待ちが終わる時刻にすぐ判定し直すようにし（合成画面で 1 ステップあたり 11〜27ms 短縮）、入力は端末ごとに開いたままの `adb shell` 1 本で送ります（`FAST_DEVICE_USE_ADB_PERSIST=0` で従来どおりコマンドごとに起動）。フレーム間隔に合わせて待ちを縮める判定（`FAST_DEVICE_USE_SETTLE_POLICY=adaptive`）も入れましたが、合成画面 11 種のうち 3 種で描画途中の画面を返したため、既定では無効です。実機での前後比較はまだ測っていません。区間の内訳、調査、数値は [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)（韓国語）に、根拠資料は[参考文献](#参考文献)にあります。
+
 ## 速い理由
 
 | 変わった画面だけを送る | モデル呼び出しを減らす |
@@ -219,6 +221,7 @@ claude mcp add fast-device-use -- fast-device-use mcp
 uv run python -m unittest discover -s tests     # 単体テスト
 uv run python scripts/smoke.py                  # テスト用ウィンドウでエンジン全体を確認（実際のポインターが動きます）
 uv run python scripts/latency_bench.py          # 区間ごとの遅延（macOS）
+uv run python scripts/settle_bench.py           # Android の静止判定、合成画面（端末なしで約 25 秒）
 ```
 
 設計は [docs/DESIGN.md](docs/DESIGN.md)、モデルとストリーミングの調査は [docs/RESEARCH.md](docs/RESEARCH.md) にまとめています（どちらも韓国語です）。

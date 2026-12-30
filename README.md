@@ -40,6 +40,8 @@ A second round brought window capture down from 512 ms to 102 ms, and finding an
 
 The third round was measured on 2026-12-30 with a load average above 200, taking the median of 5 alternating pairs. Finding the same Korean target a second time went from 6,679 ms to 442 ms. Window capture, measured over 20 pairs, went from 1,571 ms to 1,057 ms. Acting and then checking the result used to take 2 tool calls and 2,866 ms; it now takes 1 call and 1,563 ms.
 
+The next version breaks one Android step (tap, then get the settled result screen; 0.97 s on a real phone) into stages. About a third of it is the wait before the screen counts as settled. The settle check now runs again at the exact moment that wait ends (11–27 ms less per step on synthetic screens), and input goes through one `adb shell` kept open per device (`FAST_DEVICE_USE_ADB_PERSIST=0` starts a new one per command as before). An adaptive settle rule that shortens the wait from frame gaps (`FAST_DEVICE_USE_SETTLE_POLICY=adaptive`) is included but off by default, because it returned a partly drawn screen in 3 of 11 synthetic scenes. Before/after values on a real phone have not been measured yet. The breakdown, survey and numbers are in [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md) (Korean), and the sources are listed under [References](#references).
+
 ## Why it is fast
 
 | Only changed screens | Fewer model calls |
@@ -219,6 +221,7 @@ How `observe` and `act` see the screen (since 0.2.0):
 uv run python -m unittest discover -s tests     # unit tests
 uv run python scripts/smoke.py                  # whole engine flow with a test window (moves the real pointer)
 uv run python scripts/latency_bench.py          # latency per stage (macOS)
+uv run python scripts/settle_bench.py           # Android settle rule on synthetic screens (no device, about 25 s)
 ```
 
 The design is described in [docs/DESIGN.md](docs/DESIGN.md), and the research on models and streaming is in [docs/RESEARCH.md](docs/RESEARCH.md). Both are written in Korean.

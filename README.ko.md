@@ -40,6 +40,8 @@ fast-device-use는 다른 폰, 태블릿, 컴퓨터를 대신 빠르게 눌러 �
 
 3차 개선은 2026-12-30에 부하 평균이 200을 넘는 상태에서 번갈아 5쌍씩 재고 중앙값을 냈습니다. 같은 한글 대상을 다시 찾는 시간은 6,679ms에서 442ms로 줄었습니다. 창 캡처는 20쌍을 쟀는데 1,571ms에서 1,057ms가 됐습니다. 조작하고 결과를 확인할 때는 도구를 2번 불러 2,866ms가 걸렸지만 지금은 1번 부르고 1,563ms가 걸립니다.
 
+다음 판에서는 Android 한 단계(누르고 멈춘 결과 화면 받기, 실기 0.97초)를 구간별로 나눴습니다. 화면이 멈췄다고 판단하기까지의 대기가 약 3분의 1이었습니다. 그래서 그 대기가 끝나는 시각에 바로 다시 보게 했고(합성 장면에서 단계당 11~27ms 단축), 입력은 기기마다 열어 둔 `adb shell` 하나로 보냅니다(`FAST_DEVICE_USE_ADB_PERSIST=0`이면 예전처럼 명령마다 새로 띄움). 프레임 간격에 맞춰 대기를 줄이는 판정(`FAST_DEVICE_USE_SETTLE_POLICY=adaptive`)도 넣었지만, 합성 장면 11개 중 3개에서 덜 그려진 화면을 돌려줘 기본으로 켜지 않았습니다. 실기 전후 값은 아직 재지 않았습니다. 시간 분해, 조사, 수치는 [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)에, 근거 자료는 [참고 문헌](#참고-문헌)에 있습니다.
+
 ## 빠른 이유
 
 | 바뀐 화면만 전송 | 모델 호출 줄이기 |
@@ -219,6 +221,7 @@ claude mcp add fast-device-use -- fast-device-use mcp
 uv run python -m unittest discover -s tests     # 단위 시험
 uv run python scripts/smoke.py                  # 시험 창으로 엔진 전체 흐름 (실제 포인터가 움직임)
 uv run python scripts/latency_bench.py          # 구간별 지연 (macOS)
+uv run python scripts/settle_bench.py           # Android 멈춤 판정, 합성 장면 (기기 없이 약 25초)
 ```
 
 설계 문서는 [docs/DESIGN.md](docs/DESIGN.md)입니다. 모델과 스트리밍을 조사한 내용은 [docs/RESEARCH.md](docs/RESEARCH.md)에 있습니다.
