@@ -4,12 +4,14 @@ driver 가 '창'처럼 다룰 수 있도록 기기 하나를 창 사전 하나�
 """
 from __future__ import annotations
 
+import copy
 import io
 import os
 import re
 import shlex
 import shutil
 import subprocess
+import threading
 import time
 import xml.etree.ElementTree as ET
 
@@ -18,8 +20,40 @@ KEYS = {"return": 66, "enter": 66, "back": 4, "escape": 4, "tab": 61, "delete": 
         "space": 62, "up": 19, "down": 20, "left": 21, "right": 22}
 
 
+# `adb devices` 와 기기마다의 `wm size` 는 합쳐 150ms 넘게 걸린다. 조작마다 기기 목록을 다시 읽지 않도록 짧게 담아 둔다.
+# 조작은 늘 일련번호(adb -s)로 보내므로, 목록이 낡아도 다른 기기를 누르지 않는다(빠진 기기는 adb 가 실패한다).
+CACHE_S = float(os.environ.get("FAST_DEVICE_USE_ADB_CACHE_S", "2"))
+_LOCK = threading.Lock()
+_CACHE: dict = {"at": float("-inf"), "devices": []}
+_SIZES: dict[str, tuple[int, int]] = {}  # 일련번호 → 화면 크기. 목록에서 빠지면 지운다.
+_IDS: dict[str, int] = {}  # 일련번호 → window_id. 한 번 준 번호는 다른 기기에 다시 주지 않는다.
+
+
 class AdbError(RuntimeError):
     pass
+
+
+def invalidate() -> None:
+    """기기 목록을 다음에 새로 읽게 한다(adb 실패, 기기 분리 의심)."""
+    with _LOCK:
+        _CACHE["at"] = float("-inf")
+        _CACHE["gen"] = _CACHE.get("gen", 0) + 1
+
+
+def reset_cache() -> None:
+    """시험용: 목록, 화면 크기, 번호를 모두 잊는다."""
+    with _LOCK:
+        _CACHE.update(at=float("-inf"), devices=[])
+        _SIZES.clear()
+        _IDS.clear()
+
+
+def _window_id(serial: str) -> int:
+    """기기 번호. 앞 기기가 빠져도 뒤 기기의 번호가 당겨지지 않아, window_id 가 가리키는 기기가 바뀌지 않는다."""
+    with _LOCK:
+        if serial not in _IDS:
+            _IDS[serial] = -(len(_IDS) + 1)
+        return _IDS[serial]
 
 
 def _run(args: list[str], timeout: float, **kw) -> subprocess.CompletedProcess:
@@ -32,8 +66,13 @@ def _run(args: list[str], timeout: float, **kw) -> subprocess.CompletedProcess:
 
 
 def _adb(serial: str, *args: str, binary: bool = False, timeout: float = 20):
-    r = _run(["-s", serial, *args], timeout)
+    try:
+        r = _run(["-s", serial, *args], timeout)
+    except AdbError:
+        invalidate()
+        raise
     if r.returncode != 0:
+        invalidate()
         raise AdbError(f"adb 실패: {r.stderr.decode(errors='replace').strip()[:200]}")
     return r.stdout if binary else r.stdout.decode(errors="replace")
 
@@ -43,25 +82,44 @@ def parse_devices(text: str) -> list[str]:
     return [p[0] for p in (line.split() for line in text.splitlines()[1:]) if len(p) >= 2 and p[1] == "device"]
 
 
-def list_devices() -> list[dict]:
+def list_devices(fresh: bool = False) -> list[dict]:
+    """연결된 기기를 창 사전으로 돌려준다. CACHE_S 초 안에 다시 부르면 담아 둔 목록을 준다."""
     if not ADB:
         return []
+    with _LOCK:
+        if not fresh and time.monotonic() - _CACHE["at"] < CACHE_S:
+            return copy.deepcopy(_CACHE["devices"])
     try:
         r = _run(["devices"], 10, text=True)
     except AdbError:
+        invalidate()
         return []  # adb 가 멈춰도 컴퓨터 창 목록은 나와야 한다
     out = []
-    for i, serial in enumerate(parse_devices(r.stdout)):
-        try:
-            sizes = re.findall(r"(\d+)x(\d+)", _adb(serial, "shell", "wm", "size", timeout=10))
-        except AdbError:
-            continue
-        if not sizes:
-            continue
-        w, h = map(int, sizes[-1])  # Override size 가 있으면 마지막 줄이 실제 값이다
-        out.append({"window_id": -(i + 1), "pid": 0, "serial": serial, "app_name": "Android", "title": serial,
+    serials = parse_devices(r.stdout)
+    with _LOCK:
+        gen = _CACHE.get("gen", 0)
+        for gone in set(_SIZES) - set(serials):
+            _SIZES.pop(gone, None)
+        known = dict(_SIZES)
+    for i, serial in enumerate(serials):
+        size = known.get(serial)
+        if size is None:
+            try:
+                sizes = re.findall(r"(\d+)x(\d+)", _adb(serial, "shell", "wm", "size", timeout=10))
+            except AdbError:
+                continue
+            if not sizes:
+                continue
+            size = tuple(map(int, sizes[-1]))  # Override size 가 있으면 마지막 줄이 실제 값이다
+            with _LOCK:
+                _SIZES[serial] = size
+        w, h = size
+        out.append({"window_id": _window_id(serial), "pid": 0, "serial": serial, "app_name": "Android", "title": serial,
                     "layer": 0, "z_index": 10_000 + i, "bounds": {"x": 0.0, "y": 0.0, "width": w, "height": h}})
-    return out
+    with _LOCK:
+        if _CACHE.get("gen", 0) == gen:  # 읽는 동안 무효화되었으면 담지 않는다
+            _CACHE.update(at=time.monotonic(), devices=out)
+    return copy.deepcopy(out)
 
 
 def screenshot(serial: str, out: str | io.BytesIO) -> None:

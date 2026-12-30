@@ -4,7 +4,9 @@
 - 해상도 낮추기: 창 캡처를 긴 변 MAX_DIM 픽셀로 받는다.
 - 차분 임계치: 1/4 축소 흑백에서 바뀐 픽셀 비율이 CHANGE_MIN 미만이면 '변화 없음'만 돌려준다(이미지 없음).
 - 바뀐 영역만 잘라 보내기: 변화 상자(bbox)에 여백을 붙여 잘라 낸 PNG 를 넘긴다.
-- 겹쳐 돌리기: 조작 직후 다음 프레임 캡처·차분을 백그라운드 스레드로 미리 시작한다(prefetch).
+- relay: 대상마다 계속 도는 relay(relay.py)의 최신 프레임을 쓴다. 조작 결과는 조작 뒤 프레임만 쓴다.
+- 겹쳐 돌리기: relay 를 쓸 수 없을 때만, 조작 직후 다음 프레임 캡처를 백그라운드로 미리 시작한다(prefetch).
+- 접근성 트리 요약은 include_ax=true 로 요청할 때만 읽는다(Android 는 한 번에 2초 넘게 걸린다).
 """
 from __future__ import annotations
 
@@ -69,12 +71,15 @@ sweep_stale()
 
 @dataclass
 class Frame:
-    png: bytes
+    png: bytes                # 이미지 바이트. fmt 가 "jpeg" 면 JPEG(Mac 스트림 relay)
     win: dict
     scale: float              # 이미지 픽셀 / 화면 포인트
     gray: np.ndarray          # 1/4 축소 흑백
     t: float = field(default_factory=time.time)
     capture_ms: float = 0.0
+    mono: float = field(default_factory=time.monotonic)  # 캡처를 시작한 단조 시각. 조작 시각과 비교한다
+    fmt: str = "png"
+    size: tuple[int, int] = (0, 0)  # 이미지 너비, 높이
 
 
 def window_to_screen(win: dict, scale: float, x: float, y: float) -> tuple[float, float]:
@@ -83,7 +88,7 @@ def window_to_screen(win: dict, scale: float, x: float, y: float) -> tuple[float
 
 
 def capture(win: dict, max_dim: int = MAX_DIM) -> Frame:
-    t0 = time.perf_counter()
+    mono, t0 = time.monotonic(), time.perf_counter()
     out = io.BytesIO()
     meta = driver.window_screenshot(win["pid"], win["window_id"], out, max_dim=max_dim)
     png = out.getvalue()
@@ -91,7 +96,8 @@ def capture(win: dict, max_dim: int = MAX_DIM) -> Frame:
     scale = img.width / win["bounds"]["width"]
     small = np.asarray(img.reduce(4), dtype=np.int16)
     return Frame(png=png, win={**win, "title": meta.get("window_title") or win.get("title")},
-                 scale=scale, gray=small, capture_ms=(time.perf_counter() - t0) * 1000)
+                 scale=scale, gray=small, capture_ms=(time.perf_counter() - t0) * 1000, mono=mono,
+                 size=(img.width, img.height))
 
 
 def diff(prev: Frame | None, cur: Frame) -> dict:
@@ -172,21 +178,64 @@ class Observer:
             self.latest = f
         return f
 
-    def observe(self, win: dict, *, include_ax: bool = True, full: bool = False,
-                max_age_s: float = 0.6) -> dict:
+    def _frame(self, win: dict, settle_s: float | None, max_age_s: float,
+               fallback_sleep: float) -> tuple[Frame, dict]:
+        """relay 의 프레임을 먼저 쓰고, 못 쓰면 단발 캡처로 돌아간다. (프레임, relay 정보)"""
+        from fast_device_use import relay  # relay 가 이 모듈의 capture 를 쓴다
+        start, end = relay.action_times(win)
+        r, why = relay.use(win)
+        if r is not None:
+            if settle_s is not None:  # 조작 결과: 조작 뒤 화면만, 바뀌면 멈출 때까지
+                f, state = r.settled(start, end, settle_s)
+            else:
+                f, state = r.current(end)
+            if f is not None:
+                info = {"used": True, "mode": r.mode, "state": state}
+                if f.mono < end:  # 스트림이 조작 뒤 새 프레임을 보내지 않음: 바뀐 양이 문턱 아래일 수 있어 새로 찍는다
+                    f = capture(win)
+                    info["recaptured"] = True
+                fitted = relay.fit(f, win)
+                if fitted:
+                    info["frame_age_ms"] = round((time.monotonic() - fitted.mono) * 1000)
+                    return fitted, info
+                if r.mode == "stream":
+                    r.close(relay.RESIZED_REASON)  # 스트림 크기는 시작 때 정해진다. 다음 호출에서 새로 띄운다
+                why = "창 크기가 바뀌어 relay 프레임을 쓰지 않았습니다"
+            else:
+                why = state
+        if settle_s is not None:
+            time.sleep(fallback_sleep)  # 조작이 화면에 그려질 시간(옛 방식)
+            f = capture(win)
+            with self._lock:
+                self.latest = f
+        else:
+            f = self._fresh(win, max_age_s)
+        return f, {"used": False, "reason": why}
+
+    def observe(self, win: dict, *, include_ax: bool = False, full: bool = False,
+                max_age_s: float = 0.6, settle_s: float | None = None, fallback_sleep: float = 0.15) -> dict:
+        """settle_s 를 주면 조작 결과 관찰이다: 마지막 조작 뒤 화면이 바뀌어 멈출 때까지, 바뀌지 않으면 settle_s 초까지 기다린다."""
         t0 = time.perf_counter()
         self.stats["observe_calls"] += 1
-        cur = self._fresh(win, max_age_s)
+        cur, info = self._frame(win, settle_s, max_age_s, fallback_sleep)
         d = diff(self.reported, cur)
         res = {"window": {k: cur.win.get(k) for k in ("pid", "window_id", "app_name", "title", "bounds")},
                "image_scale": round(cur.scale, 4),
                "coords": "x,y 는 전체 창 이미지 픽셀(왼쪽 위 원점). act 에 그대로 넘기면 된다.",
-               "changed": d["changed"], "changed_fraction": d["fraction"], "changed_bbox": d["bbox"]}
+               "changed": d["changed"], "changed_fraction": d["fraction"], "changed_bbox": d["bbox"],
+               "relay": info}
+        if settle_s is not None and info.get("used"):
+            # no_baseline: 조작 전 relay 프레임이 없었다. 이전에 보고한 화면과 비교한 값으로 답한다.
+            res["changed_after_action"] = d["changed"] if info["state"] == "no_baseline" else info["state"] != "unchanged"
+            if info["state"] == "unchanged":
+                res["note"] = f"조작 뒤 {settle_s:g}초 안에 화면이 바뀌지 않았습니다."
+            elif info["state"] == "changed_unsettled":
+                res["note"] = f"화면이 {settle_s:g}초 넘게 계속 바뀌고 있어 그 시점의 화면을 보냅니다."
         if d["changed"] or full:
             if full or d["bbox"] is None or d.get("reason"):
-                res["image"] = cur.png
+                res["image"], res["image_format"] = cur.png, cur.fmt
             else:
-                res["image"] = crop(cur, d["bbox"])
+                res["image"], res["image_format"] = crop(cur, d["bbox"]), "png"
                 res["image_offset"] = [max(0, d["bbox"][0] - PAD), max(0, d["bbox"][1] - PAD)]
             res["full_image"] = cur.png
             self.stats["images_sent"] += 1
@@ -194,7 +243,7 @@ class Observer:
             self.reported = cur
         else:
             self.stats["skipped_no_change"] += 1
-        if include_ax and (d["changed"] or full):
+        if include_ax:
             res["ax_summary"] = ax_summary(cur.win)
         res["ms"] = round((time.perf_counter() - t0) * 1000)
         return res

@@ -1,0 +1,365 @@
+"""relay 공유 계층 시험: 낡은 프레임, 변화 없음, 끊김 뒤 단발 캡처, 유휴 종료, 대상 여럿, 스트림 정리, Android 목록 캐시.
+
+화면·기기 없이 가짜 캡처로 돈다.
+"""
+import io
+import json
+import stat
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image
+
+from fast_device_use import actions, android, driver, engine, observe, relay, safety, server
+
+WIN = {"window_id": 7, "pid": 3, "app_name": "Editor", "title": "doc", "layer": 0, "z_index": 0,
+       "bounds": {"x": 10.0, "y": 20.0, "width": 400.0, "height": 300.0}}
+WIN2 = {**WIN, "window_id": 8, "title": "other"}
+
+
+class Screen:
+    """창마다 지금 색을 들고 있는 가짜 화면. change() 는 delay 뒤에 색을 바꾼다(늦게 바뀌는 화면)."""
+
+    def __init__(self):
+        self.color = {7: "white", 8: "black"}
+        self.calls = 0
+        self.fail = False
+        self.lock = threading.Lock()
+
+    def shot(self, pid, window_id, out, max_dim=None):
+        with self.lock:
+            self.calls += 1
+            if self.fail:
+                raise driver.DriverError("창 캡처 실패(시험)")
+            color = self.color[window_id]
+        time.sleep(0.01)
+        Image.new("RGB", (400, 300), color).save(out, "PNG")
+        return {"window_title": "doc"}
+
+    def change(self, window_id, color, delay=0.0):
+        def run():
+            time.sleep(delay)
+            with self.lock:
+                self.color[window_id] = color
+        threading.Thread(target=run, daemon=True).start()
+
+
+def color_of(frame):
+    return Image.open(io.BytesIO(frame.png)).convert("RGB").getpixel((5, 5))
+
+
+class Base(unittest.TestCase):
+    def patch(self, obj, name, **kw):
+        p = mock.patch.object(obj, name, **kw)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def setUp(self):
+        safety.clear_stop()
+        self.screen = Screen()
+        self.patch(relay, "ENABLED", new=True)
+        self.patch(relay, "_use_stream", return_value=False)
+        self.patch(driver, "window_screenshot", side_effect=self.screen.shot)
+        self.patch(driver, "window_title", return_value="doc")
+        self.patch(driver, "list_windows", return_value=[WIN, WIN2])
+        self.patch(safety, "overlay_start")
+        self.addCleanup(relay.stop_all)
+        observe.OBSERVER.reported = observe.OBSERVER.latest = None
+
+    def relay_threads(self):
+        return [t for t in threading.enumerate() if t.name.startswith("relay-")]
+
+
+class StaleAndUnchanged(Base):
+    def test_result_after_action_is_never_the_frame_from_before(self):
+        r, _ = relay.use(WIN)
+        first, _ = r.current(float("-inf"))
+        self.assertEqual(color_of(first), (255, 255, 255))
+        start = relay.begin_action(WIN)
+        self.screen.change(7, "red", delay=0.25)  # 조작 뒤 늦게 바뀌는 화면
+        end = relay.note_action(WIN)
+        f, state = r.settled(start, end, 2.0)
+        self.assertEqual(state, "changed")
+        self.assertGreaterEqual(f.mono, end)
+        self.assertEqual(color_of(f), (255, 0, 0))
+
+    def test_change_during_the_action_counts_as_changed(self):
+        r, _ = relay.use(WIN)
+        r.current(float("-inf"))
+        start = relay.begin_action(WIN)
+        self.screen.change(7, "red")  # 버튼처럼 조작이 끝나기 전에 바로 바뀜
+        time.sleep(0.15)  # 조작이 끝나기 전에 relay 가 바뀐 화면을 이미 받는다
+        end = relay.note_action(WIN)
+        f, state = r.settled(start, end, 2.0)
+        self.assertEqual(state, "changed")
+        self.assertGreaterEqual(f.mono, end)
+
+    def test_small_change_below_the_threshold_still_shows_in_the_frame(self):
+        r, _ = relay.use(WIN)
+        r.current(float("-inf"))
+        def tiny(pid, window_id, out, max_dim=None):
+            img = Image.new("RGB", (400, 300), "white")
+            img.putpixel((5, 5), (0, 0, 0))  # 문턱(0.1%)보다 작은 변화
+            img.save(out, "PNG")
+            return {"window_title": "doc"}
+        driver.window_screenshot.side_effect = tiny
+        end = relay.note_action(WIN)
+        f, _ = r.current(end)
+        self.assertEqual(color_of(f), (0, 0, 0))  # 마지막 캡처를 돌려준다
+
+    def test_next_step_reads_a_frame_taken_after_the_previous_step(self):
+        r, _ = relay.use(WIN)
+        r.current(float("-inf"))
+        relay.begin_action(WIN)
+        self.screen.change(7, "red")
+        end = relay.note_action(WIN)  # 1단계가 끝남
+        f = relay.frame_now(WIN, png_only=True)  # 2단계의 글자 찾기가 쓰는 프레임
+        self.assertGreaterEqual(f.mono, end)
+        self.assertEqual(color_of(f), (255, 0, 0))
+
+    def test_fresh_relay_without_a_baseline_says_so(self):
+        start = relay.begin_action(WIN)
+        end = relay.note_action(WIN)
+        r, _ = relay.use(WIN)  # 조작 뒤에야 relay 가 떴다
+        f, state = r.settled(start, end, 0.5)
+        self.assertEqual(state, "no_baseline")
+
+    def test_no_change_is_reported_as_unchanged_after_the_cap(self):
+        r, _ = relay.use(WIN)
+        r.current(float("-inf"))
+        start = relay.begin_action(WIN)
+        end = relay.note_action(WIN)
+        t0 = time.monotonic()
+        f, state = r.settled(start, end, 0.3)
+        self.assertEqual(state, "unchanged")
+        self.assertGreaterEqual(time.monotonic() - t0, 0.29)
+        self.assertGreaterEqual(f.mono, end)  # 조작 뒤에 실제로 다시 찍은 프레임
+
+    def test_change_later_than_the_cap_is_not_waited_for(self):
+        r, _ = relay.use(WIN)
+        r.current(float("-inf"))
+        start = relay.begin_action(WIN)
+        self.screen.change(7, "red", delay=1.5)
+        end = relay.note_action(WIN)
+        f, state = r.settled(start, end, 0.3)
+        self.assertEqual((state, color_of(f)), ("unchanged", (255, 255, 255)))
+
+    def test_act_with_observe_uses_the_relay_and_says_nothing_changed(self):
+        out = server.act([{"wait": 0}], window_id=7, observe=True, settle_timeout=0.3)
+        head = json.loads(out[1])
+        self.assertTrue(head["relay"]["used"])
+        self.assertFalse(head["changed_after_action"])
+        self.assertIn("바뀌지 않았습니다", head["note"])
+
+    def test_act_with_observe_returns_the_changed_screen(self):
+        server.observe(window_id=7)
+        self.screen.change(7, "blue", delay=0.2)
+        out = server.act([{"wait": 0}], window_id=7, observe=True, settle_timeout=2)
+        head = json.loads(out[1])
+        self.assertTrue(head["changed_after_action"])
+        self.assertTrue(head["changed"])
+        self.assertEqual(len(out), 3)  # 결과 JSON, 관찰 JSON, 이미지
+
+    def test_observe_does_not_read_the_accessibility_tree_by_default(self):
+        tree = self.patch(observe, "ax_summary", return_value="")
+        server.observe(window_id=7)
+        tree.assert_not_called()
+        server.observe(window_id=7, include_ax=True)
+        tree.assert_called_once()
+
+
+class Fallback(Base):
+    def test_broken_relay_falls_back_to_single_capture_and_says_so(self):
+        r, _ = relay.use(WIN)
+        r.current(float("-inf"))
+        self.screen.fail = True
+        deadline = time.monotonic() + 2
+        while r.alive and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertFalse(r.alive)
+        self.screen.fail = False
+        res = observe.OBSERVER.observe(WIN, max_age_s=-1)
+        self.assertFalse(res["relay"]["used"])
+        self.assertIn("창 캡처 실패", res["relay"]["reason"])
+        self.assertIn("image", res)  # 단발 캡처로 화면은 받았다
+
+    def test_after_the_retry_wait_a_new_relay_starts(self):
+        r, _ = relay.use(WIN)
+        r.close("시험 끊김")
+        self.assertIsNone(relay.use(WIN)[0])
+        with mock.patch.object(relay, "RETRY_S", 0):
+            r2, _ = relay.use(WIN)
+        self.assertIsNotNone(r2)
+        self.assertIsNot(r2, r)
+
+    def test_disabled_relay_keeps_the_old_path(self):
+        with mock.patch.object(relay, "ENABLED", False):
+            res = observe.OBSERVER.observe(WIN, max_age_s=-1)
+        self.assertEqual(res["relay"], {"used": False, "reason": "relay 를 껐습니다(FAST_DEVICE_USE_RELAY=0)"})
+
+
+class Lifecycle(Base):
+    def test_idle_relay_stops_and_restarts_quietly(self):
+        with mock.patch.object(relay, "IDLE_S", 0.2):
+            r, _ = relay.use(WIN)
+            deadline = time.monotonic() + 3
+            while r.alive and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(r.reason, relay.IDLE_REASON)
+            r.join()
+            self.assertEqual(self.relay_threads(), [])
+            calls = self.screen.calls
+            time.sleep(0.2)
+            self.assertEqual(self.screen.calls, calls)  # 멈춘 뒤에는 캡처하지 않는다
+            r2, why = relay.use(WIN)  # 유휴 종료는 실패가 아니다
+            self.assertIsNotNone(r2)
+            self.assertIsNone(why)
+
+    def test_several_targets_have_their_own_relay_and_stop_together(self):
+        a, _ = relay.use(WIN)
+        b, _ = relay.use(WIN2)
+        self.assertIsNot(a, b)
+        self.assertIs(relay.use(WIN)[0], a)
+        fa, _ = a.current(float("-inf"))
+        fb, _ = b.current(float("-inf"))
+        self.assertEqual((color_of(fa), color_of(fb)), ((255, 255, 255), (0, 0, 0)))
+        self.assertEqual(len(relay.active()), 2)
+        relay.stop_all()
+        self.assertEqual(self.relay_threads(), [])
+        self.assertEqual(relay.active(), [])
+
+    def test_stop_request_ends_relays_and_blocks_new_ones(self):
+        r, _ = relay.use(WIN)
+        server.stop("시험")
+        self.addCleanup(safety.clear_stop)
+        self.assertFalse(r.alive)
+        self.assertEqual(self.relay_threads(), [])
+        self.assertIsNone(relay.use(WIN)[0])
+
+    def test_stop_file_from_another_process_ends_the_relay(self):
+        r, _ = relay.use(WIN)
+        safety.request_stop("Esc")
+        self.addCleanup(safety.clear_stop)
+        deadline = time.monotonic() + 2
+        while r.alive and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(r.reason, "중지 요청")
+
+    def test_moved_window_gets_current_coordinates(self):
+        r, _ = relay.use(WIN)
+        r.current(float("-inf"))
+        moved = {**WIN, "bounds": {**WIN["bounds"], "x": 500.0}}
+        f = relay.frame_now(moved)
+        self.assertEqual(f.win["bounds"]["x"], 500.0)
+        resized = {**WIN, "bounds": {**WIN["bounds"], "width": 800.0}}
+        self.assertIsNone(relay.frame_now(resized))  # 비율이 바뀐 창의 옛 프레임은 쓰지 않는다
+
+
+@unittest.skipIf(sys.platform == "win32", "가짜 스트림 도우미를 셸 스크립트로 띄운다")
+class Stream(Base):
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        jpeg = io.BytesIO()
+        Image.new("RGB", (400, 300), "green").save(jpeg, "JPEG")
+        frame = Path(tmp.name) / "frame.bin"
+        frame.write_bytes(json.dumps({"seq": 1, "len": len(jpeg.getvalue())}).encode() + b"\n" + jpeg.getvalue())
+        helper = Path(tmp.name) / "stream"
+        # 프레임 하나를 쓰고, 진짜 도우미처럼 표준 입력이 닫힐 때까지 기다린다(셸 내장 명령이라 자식 프로세스가 없다)
+        helper.write_text(f"#!/bin/sh\ncat '{frame}'\nwhile read -r line; do :; done\n")
+        helper.chmod(helper.stat().st_mode | stat.S_IEXEC)
+        self.patch(engine, "STREAM_BIN", new=helper)
+        relay._use_stream.return_value = True
+
+    def test_stream_frames_and_cleanup(self):
+        r, _ = relay.use(WIN)
+        f, _ = r.current(float("-inf"))
+        self.assertEqual((r.mode, f.fmt), ("stream", "jpeg"))
+        self.assertGreater(color_of(f)[1], 100)
+        start = relay.begin_action(WIN)
+        end = relay.note_action(WIN)
+        _, state = r.settled(start, end, 0.3)
+        self.assertEqual(state, "unchanged")
+        proc = r._proc
+        relay.stop_all()
+        self.assertIsNotNone(proc.poll())  # 도우미 프로세스가 끝났다
+        self.assertEqual(self.relay_threads(), [])
+
+    def test_closed_window_ends_the_stream(self):
+        with mock.patch.object(relay, "WINDOW_CHECK_S", 0.1):
+            r, _ = relay.use(WIN)
+            r.current(float("-inf"))
+            driver.list_windows.return_value = [WIN2]
+            deadline = time.monotonic() + 3
+            while r.alive and time.monotonic() < deadline:
+                time.sleep(0.05)
+        self.assertEqual(r.reason, "대상 창이 닫혔습니다")
+        r.join()
+        self.assertIsNotNone(r._proc.poll())
+
+
+class AndroidListCache(unittest.TestCase):
+    def setUp(self):
+        android.reset_cache()
+        self.addCleanup(android.reset_cache)
+        self.serials = ["A1", "B2"]
+        self.calls = []
+
+    def fake(self, args, **kw):
+        cmd = " ".join(args)
+        self.calls.append(cmd)
+        out = ("List of devices attached\n" + "".join(f"{s}\tdevice\n" for s in self.serials)) if cmd.endswith("devices") \
+            else "Physical size: 1080x2400\n"
+        if kw.get("text"):
+            return mock.Mock(returncode=0, stdout=out, stderr="")
+        return mock.Mock(returncode=0, stdout=out.encode(), stderr=b"")
+
+    def ids(self):
+        return {d["serial"]: d["window_id"] for d in android.list_devices()}
+
+    def test_short_cache_and_ids_that_never_move_to_another_device(self):
+        with mock.patch.object(android, "ADB", "adb"), mock.patch("subprocess.run", side_effect=self.fake):
+            self.assertEqual(self.ids(), {"A1": -1, "B2": -2})
+            n = len(self.calls)
+            self.ids()
+            self.assertEqual(len(self.calls), n)  # CACHE_S 안에서는 adb 를 다시 부르지 않는다
+            self.serials = ["B2"]  # 첫 기기를 뺐다
+            android.invalidate()
+            self.assertEqual(self.ids(), {"B2": -2})  # -1 이 남은 기기로 옮겨 가지 않는다
+            self.serials = ["C3", "B2"]
+            android.invalidate()
+            self.assertEqual(self.ids(), {"C3": -3, "B2": -2})
+            self.serials = ["A1"]
+            android.invalidate()
+            self.assertEqual(self.ids(), {"A1": -1})  # 다시 꽂으면 같은 번호
+
+    def test_window_id_of_a_removed_device_is_not_resolved_to_another(self):
+        with mock.patch.object(android, "ADB", "adb"), mock.patch("subprocess.run", side_effect=self.fake), \
+                mock.patch.object(driver, "list_windows", side_effect=lambda **kw: android.list_devices()):
+            self.ids()
+            self.serials = ["B2"]
+            android.invalidate()
+            with self.assertRaises(actions.ActionError):
+                actions.resolve_window({"window_id": -1})
+
+    def test_failed_adb_call_drops_the_cache(self):
+        with mock.patch.object(android, "ADB", "adb"), mock.patch("subprocess.run", side_effect=self.fake):
+            self.ids()
+        with mock.patch.object(android, "ADB", "adb"), \
+                mock.patch("subprocess.run", return_value=mock.Mock(returncode=1, stderr=b"device not found")):
+            with self.assertRaises(android.AdbError):
+                android.tap("A1", 1, 1)
+        with mock.patch.object(android, "ADB", "adb"), mock.patch("subprocess.run", side_effect=self.fake):
+            n = len(self.calls)
+            self.ids()
+            self.assertGreater(len(self.calls), n)
+
+
+if __name__ == "__main__":
+    unittest.main()

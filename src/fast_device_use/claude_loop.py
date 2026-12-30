@@ -20,7 +20,7 @@ import io
 import os
 import time
 
-from fast_device_use import actions, driver, safety
+from fast_device_use import actions, driver, relay, safety
 from fast_device_use.observe import capture, window_to_screen
 
 MODEL = os.environ.get("FAST_DEVICE_USE_MODEL", "claude-opus-5-5")
@@ -49,9 +49,11 @@ class Session:
         self.stats = {"model_calls": 0, "input_tokens": 0, "output_tokens": 0, "cache_read": 0, "actions": 0}
 
     def screenshot_block(self) -> list[dict]:
-        self.frame = capture(self.win)
+        # 대상의 relay 가 마지막 조작 뒤에 받은 프레임을 쓰고, 없으면 새로 캡처한다.
+        self.frame = relay.frame_now(self.win) or capture(self.win)
         data = base64.b64encode(self.frame.png).decode()
-        return [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}]
+        media = "image/jpeg" if self.frame.fmt == "jpeg" else "image/png"
+        return [{"type": "image", "source": {"type": "base64", "media_type": media, "data": data}}]
 
     def _pt(self, xy):
         return window_to_screen(self.frame.win, self.frame.scale, xy[0], xy[1])
@@ -72,7 +74,9 @@ class Session:
             if "coordinate" not in inp:
                 raise ValueError("coordinate 가 필요합니다")
             count = {"double_click": 2, "triple_click": 3}.get(name, 1)
+            relay.begin_action(self.win)
             driver.click_screen_point(self.win, *self._pt(inp["coordinate"]), count=count)
+            relay.note_action(self.win)
             return "OK"
         if name == "type":
             r = actions.run_actions(self.target, [{"type": {"text": inp["text"]}}], prefetch=False)
@@ -89,7 +93,9 @@ class Session:
                     raise ValueError(r["error"])
             return "OK"
         if name == "scroll":
+            relay.begin_action(self.win)
             driver.scroll(self.win, inp["scroll_direction"], int(inp.get("scroll_amount", 3)))
+            relay.note_action(self.win)
             return "OK"
         if name == "wait":
             time.sleep(min(float(inp.get("duration", 1)), 10))

@@ -187,6 +187,13 @@ The `agent_task` tool, where a model makes the decisions, and voice input need a
 
 The tools are `status`, `list_targets`, `observe`, `act`, `stop`, `resume`, `run_scenario` and the voice tools. Windows and Linux don't have an accessibility tree or OCR yet, so the agent has to click by coordinates there, and `cmd` in a key combination becomes `ctrl`.
 
+How `observe` and `act` see the screen (since the version after 0.1.2):
+
+- Each target gets one relay that keeps running and hands over a frame only when the screen changes: the ScreenCaptureKit stream for Mac windows, a polling capture for Android, Windows and Linux. `observe`, `act(observe=true)`, `wait_for`, scenarios and `agent_task` share it, and return the latest frame and the changed region.
+- `act(observe=true)` uses only frames captured after the action finished. When the screen changes it waits until it stops changing; when it does not change within `settle_timeout` seconds (default 2) it answers `changed_after_action: false`.
+- The accessibility tree and OCR are read only when asked for (`observe(include_ax=true)`, which defaulted to `true` up to 0.1.2) or when a target is found by name or text (`click` with `element`/`text`, `wait_for`, typing checks).
+- If the relay fails or disconnects, the call falls back to a single capture and says so in `relay: {"used": false, "reason": ...}`. An unused relay stops after 60 seconds (`FAST_DEVICE_USE_RELAY_IDLE_S`); `FAST_DEVICE_USE_RELAY=0` turns it off.
+
 ## Security
 
 - The HTTP server listens on `127.0.0.1` only, and there is no option to use `0.0.0.0` or any other address. The MCP server talks over stdio and opens no port.

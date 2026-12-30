@@ -73,6 +73,7 @@ class AdbHang(unittest.TestCase):
     """2. adb 가 멈춰도 예외가 새지 않고 화면에 오류가 보인다."""
 
     def setUp(self):
+        android.reset_cache()
         hang = subprocess.TimeoutExpired("adb", 20)
         for p in (mock.patch.object(android, "ADB", "adb"), mock.patch("subprocess.run", side_effect=hang)):
             p.start()

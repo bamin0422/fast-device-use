@@ -21,7 +21,7 @@ import time
 
 from PIL import Image
 
-from fast_device_use import driver, fx, ocr, safety
+from fast_device_use import driver, fx, ocr, relay, safety
 from fast_device_use.observe import OBSERVER, capture, window_to_screen
 
 LOG = safety.STATE / "actions.jsonl"
@@ -119,7 +119,9 @@ def _find_near(png: bytes, text: str, last: dict) -> dict | None:
 
 
 def find_text_on_screen(win: dict, text: str) -> tuple[float, float] | None:
-    f = capture(win)
+    # relay 가 마지막 조작 뒤에 받아 둔 PNG 가 있으면 그것을 읽는다(Android 는 캡처 한 번에 0.4초쯤 든다).
+    # Mac 스트림 프레임은 JPEG 이라 작은 한글을 놓칠 수 있어 새로 캡처한다.
+    f = relay.frame_now(win, png_only=True) or capture(win)
     key = (win.get("window_id"), text)
     last = _LAST_HIT.get(key)
     hit = last and _find_near(f.png, text, last)
@@ -174,6 +176,8 @@ def _guard_typing(win: dict, spec: dict, baseline_title: str) -> None:
             raise ActionError(f"확인한 방 이름 '{want}' 이 지금 화면(창 제목 '{title}')에서 보이지 않아 입력하지 않았습니다.")
 
 
+WAIT_RECHECK_S = 1.0
+BASELINE_S = 1.5  # relay 를 막 띄웠을 때 조작 전 첫 프레임을 기다리는 상한
 FX_GLIDE_MS = int(__import__("os").environ.get("FAST_DEVICE_USE_FX_GLIDE_MS", "220"))
 _LAST_FOCUS: list = [None]
 
@@ -274,12 +278,18 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
         spec = spec if isinstance(spec, dict) else {"text": str(spec)}
         deadline = time.monotonic() + float(spec.get("timeout", 8))
         found = None
+        r, _ = relay.use(win)
+        seq = r.seq if r else -1
         while time.monotonic() < deadline:
             safety.checkpoint()
             found = text_visible(win, spec["text"])
             if found:
                 break
-            time.sleep(0.25)
+            if r and r.alive:
+                # 화면이 바뀌면 바로 다시 보고, 바뀌지 않으면 WAIT_RECHECK_S 마다 다시 본다(바뀐 양이 작아 relay 가 못 잡는 경우).
+                seq = r.wait_change(seq, min(WAIT_RECHECK_S, max(0.0, deadline - time.monotonic())))
+            else:
+                time.sleep(0.25)
         if not found:
             raise ActionError(f"'{spec['text']}' 이 {spec.get('timeout', 8)}초 안에 나타나지 않았습니다.")
         info["via"] = found
@@ -296,9 +306,16 @@ def run_actions(target: dict | None, steps: list[dict], *, prefetch: bool = True
     done, t0, win = [], time.perf_counter(), {}
     try:
         win = resolve_window(target)
+        r, _ = relay.use(win)  # 조작 전 화면을 기준으로 받아 두어야 조작 뒤 바뀐 것을 알 수 있다
+        if r is not None and r.latest is None:
+            r.current(float("-inf"), timeout=BASELINE_S)
+        relay.begin_action(win)
         baseline = current_title(win)
         for i, step in enumerate(steps):
-            info = run_one(win, step, baseline)
+            try:
+                info = run_one(win, step, baseline)
+            finally:
+                relay.note_action(win)  # 다음 단계의 글자 찾기·기다림은 이 단계 뒤의 화면만 본다
             done.append(info)
             if info["kind"] == "click":  # 클릭은 창 내용을 바꿀 수 있으므로 다음 입력의 기준 제목을 갱신
                 time.sleep(0.05)
@@ -309,8 +326,9 @@ def run_actions(target: dict | None, steps: list[dict], *, prefetch: bool = True
     if fx.enabled():
         fx.unfocus()
     _LAST_FOCUS[0] = None
-    if prefetch and win:
-        OBSERVER.prefetch(win)
+    if win:
+        if prefetch and relay.get(win) is None:  # relay 가 없을 때만 다음 프레임을 미리 캡처한다
+            OBSERVER.prefetch(win)
     return {"ok": ok, "error": err, "done": done, "failed_index": None if ok else len(done),
             "window": {k: win.get(k) for k in ("pid", "window_id", "app_name", "title")},
             "ms": round((time.perf_counter() - t0) * 1000)}

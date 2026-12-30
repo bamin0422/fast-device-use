@@ -59,6 +59,18 @@ macOS의 `CGWindowListCreateImage`를 쓸 수 없어 `screencapture`로 넘어�
 
 bottle 쪽 근거는 이 Mac의 Homebrew 7.0.24 소스입니다. bottle이 없으면 `FormulaInstaller#install`이 `perform_build_from_source_checks`(Xcode·CLT 최소 버전 검사)를 부르고, macOS에서는 같은 아키텍처의 더 오래된 macOS용 bottle을 새 macOS에도 씁니다(`find_older_compatible_tag`). bottle 내려받기 주소의 파일 이름은 대시 하나(`fast-device-use-0.1.2.arm64_sequoia.bottle.tar.gz`)입니다. `bamin0422/tap`에는 `attestations.json`이 없고 bottle이 GitHub Packages에 있지 않으므로, Homebrew는 이 tap의 bottle을 출처 증명 없이 설치합니다(`UnsupportedTapError`). `brew tap-new`가 만든 시험 tap에는 이 파일이 기본으로 들어 있어, 시험 때 실제 tap과 같게 지웠습니다.
 
+## relay 기본값 (v0.1.2 다음)
+
+| 시나리오 | 환경 | 결과 |
+|---|---|---|
+| 기존 단위 시험 91개와 새 시험 23개(`tests/test_relay.py`: 낡은 프레임, 조작 도중의 변화, 문턱 아래 작은 변화, 단계마다 새 프레임, 기준 프레임 없음, 변화 없음, 상한보다 늦은 변화, 끊김 뒤 단발 캡처, 다시 띄우기, 유휴 종료, 대상 여럿, 중지, 창 이동·크기 변경, 가짜 스트림 도우미 정리, 창 닫힘, Android 목록 캐시와 기기 번호) | macOS 27.2.1, Python 3.13 | 114개 통과. 새 시험은 5회 반복해 모두 통과 |
+| MCP 서버를 띄워 Mac 창을 `observe`만 하고(클릭·키 입력 없음) SIGTERM, SIGKILL로 끝냄 | 같은 Mac, 실제 스트림 도우미 | relay가 스트림으로 돌았고, 두 경우 모두 도우미 프로세스가 남지 않음 |
+| 같은 방법으로 유휴 시간 2초를 주고 기다림 | 같은 Mac | 4초 뒤 도우미가 끝났고, 다시 `observe`하면 새 relay가 뜸 |
+| 실제 Android에서 고치기 전·후 MCP 경로 시간 | — | 아직 재지 않음. 기기가 adb에 연결되지 않았습니다 |
+| Mac 창 클릭 흐름(cua Space) | — | 하지 않음. 해당 Space를 다른 측정이 쓰고 있었습니다 |
+
+adb가 응답하지 않는 중에 MCP가 끝나면, 진행 중이던 `adb` 호출 하나가 adb 자체 제한 시간(20초)까지 남을 수 있습니다.
+
 ## 아직 확인하지 않은 것
 
 - 공개 저장소에서 `releases/latest/download` 주소와 `brew install`로 받는 설치. 저장소가 비공개라 확인할 수 없습니다.

@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image
 
 from fast_device_use import (__main__ as entry, actions, android, claude_loop, cli, engine, fx, observe, ocr,
-                             recorder, safety, scenario, server, voice, web)
+                             recorder, relay, safety, scenario, server, voice, web)
 from fast_device_use import driver
 
 WIN = {"window_id": 7, "pid": 3, "app_name": "Editor", "title": "doc", "layer": 0, "z_index": 0,
@@ -37,6 +37,8 @@ class Patched(unittest.TestCase):
 
     def setUp(self):
         safety.clear_stop()
+        android.reset_cache()
+        self.patch(relay, "ENABLED", new=False)  # relay 경로는 test_relay.py 에서 따로 본다
         self.patch(safety, "overlay_start")
         self.list_windows = self.patch(driver, "list_windows", return_value=[WIN])
         self.patch(driver, "window_title", return_value="doc")
@@ -233,6 +235,9 @@ class Http(Patched):
 
 
 class AndroidCommands(unittest.TestCase):
+    def setUp(self):
+        android.reset_cache()
+
     def fake(self, args, **kw):
         cmd = " ".join(args)
         out = "List of devices attached\nemu-1\tdevice\n" if cmd.endswith("devices") else \

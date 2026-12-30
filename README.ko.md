@@ -187,6 +187,13 @@ claude mcp add fast-device-use -- fast-device-use mcp
 
 도구로는 `status`, `list_targets`, `observe`, `act`, `stop`, `resume`, `run_scenario`와 음성 도구가 있습니다. Windows와 Linux에는 아직 접근성 트리와 OCR이 없어서 에이전트가 좌표를 지정해 눌러야 합니다. 이 두 플랫폼에서는 키 조합의 `cmd`가 `ctrl`로 바뀝니다.
 
+`observe`와 `act`가 화면을 보는 방식(0.1.2 다음 판부터)은 다음과 같습니다.
+
+- 대상마다 relay 하나가 계속 돌며 화면이 바뀔 때만 프레임을 넘깁니다. Mac 창은 ScreenCaptureKit 스트림, Android·Windows·Linux는 폴링 캡처입니다. `observe`, `act(observe=true)`, `wait_for`, 시나리오, `agent_task`가 이것을 함께 쓰고, 최신 프레임과 바뀐 영역을 돌려줍니다.
+- `act(observe=true)`는 조작이 끝난 뒤에 받은 프레임만 씁니다. 화면이 바뀌면 멈출 때까지 기다리고, `settle_timeout`초(기본 2초) 안에 바뀌지 않으면 `changed_after_action: false`로 답합니다.
+- 접근성 트리와 OCR은 요청할 때(`observe(include_ax=true)`, 0.1.2까지는 기본값이 `true`)나 이름·글자로 대상을 찾을 때(`click`의 `element`·`text`, `wait_for`, 입력 확인)만 읽습니다.
+- relay가 실패하거나 끊기면 단발 캡처로 돌아가고 `relay: {"used": false, "reason": ...}`로 알립니다. 쓰지 않는 relay는 60초 뒤 멈춥니다(`FAST_DEVICE_USE_RELAY_IDLE_S`). `FAST_DEVICE_USE_RELAY=0`이면 쓰지 않습니다.
+
 ## 보안
 
 - HTTP 서버는 `127.0.0.1`에서만 열리며 `0.0.0.0` 같은 다른 주소로 여는 옵션은 없습니다. MCP 서버는 stdio로 통신해서 포트를 열지 않습니다.

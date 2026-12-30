@@ -24,7 +24,7 @@ from pathlib import Path
 
 import yaml
 
-from fast_device_use import actions, driver, safety
+from fast_device_use import actions, driver, relay, safety
 from fast_device_use.recorder import ScreenRecorder
 
 ROOT = safety.ROOT
@@ -124,10 +124,15 @@ def run(path: str, *, record: bool = True, keep_open: bool = False) -> dict:
             fails = [] if res["ok"] else [res["error"]]
             if res["ok"]:
                 fails += check_expect(win, st.get("expect") or {})
-            shot = run_dir / "shots" / f"{i:02d}.png"
+            # 단계 화면은 relay 가 조작 뒤에 받아 둔 프레임을 쓴다. 없으면 새로 캡처한다.
+            frame = relay.frame_now(win)
+            shot = run_dir / "shots" / f"{i:02d}.{'jpg' if frame and frame.fmt == 'jpeg' else 'png'}"
             try:
-                driver.window_screenshot(win["pid"], win["window_id"], str(shot), max_dim=1280)
-            except driver.DriverError:
+                if frame:
+                    shot.write_bytes(frame.png)
+                else:
+                    driver.window_screenshot(win["pid"], win["window_id"], str(shot), max_dim=1280)
+            except (driver.DriverError, OSError):
                 shot = None
             step = {"index": i, "name": st.get("name", f"단계 {i}"), "passed": not fails, "fails": fails,
                     "ms": round((time.perf_counter() - t0) * 1000), "action_ms": res["ms"],

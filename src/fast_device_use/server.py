@@ -10,18 +10,18 @@ import json
 import os
 import signal
 import sys
-import time
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP, Image
 
-from fast_device_use import actions, driver, fx, safety, scenario, voice
+from fast_device_use import actions, driver, fx, relay, safety, scenario, voice
 from fast_device_use.observe import OBSERVER
 
 SETTLE_S = 0.15
 mcp = FastMCP("fast-device-use", instructions=(
     "Mac 창, Android 기기, iPhone 미러링 창을 대신 조작합니다. 순서: list_targets → observe → act(여러 동작을 한 번에, observe=true 면 결과 화면까지 함께 받음). "
-    "observe 는 바뀐 영역만 잘라서 보내고, 바뀐 것이 없으면 이미지를 보내지 않습니다. "
+    "observe 는 대상마다 계속 도는 relay 의 최신 프레임에서 바뀐 영역만 잘라서 보내고, 바뀐 것이 없으면 이미지를 보내지 않습니다. "
+    "접근성 트리 요약은 include_ax=true 로 요청할 때만 붙습니다. "
     "act 는 접근성 이름(element)이나 화면 글자(text)로 대상을 찾을 수 있으니, 확실하면 좌표 대신 그것을 쓰십시오. "
     "로그인·비밀번호 입력은 하지 않습니다. 메신저·메일 입력은 confirm_target(방 이름)이 필요합니다. "
     "중지 요청(Esc 길게, 음성 '정지', stop)이 있으면 모든 동작이 거부되며 resume 전까지 유지됩니다."))
@@ -35,7 +35,7 @@ def _target(app, pid, window_id, title_contains) -> dict:
 def _observation(res: dict) -> list:
     out: list = [json.dumps({k: v for k, v in res.items() if k not in ("image", "full_image")}, ensure_ascii=False)]
     if res.get("image"):
-        out.append(Image(data=res["image"], format="png"))
+        out.append(Image(data=res["image"], format=res.get("image_format", "png")))
     return out
 
 
@@ -44,6 +44,7 @@ def status() -> str:
     """준비 상태: 권한(읽기만), Android 기기, 중지 여부, 표시창, 음성, API 자격 증명 유무(값은 보이지 않음)."""
     from fast_device_use import claude_loop
     info: dict = {"ready": driver.available(), "android": [d["serial"] for d in driver.android.list_devices()], "stopped": safety.stop_reason(),
+                  "relays": relay.active(),
                   "overlay": safety.overlay_running(), "voice_listening": voice.voice_running(),
                   "api_credentials_present": claude_loop.has_credentials(),
                   "mode": "agent_task 가능" if claude_loop.has_credentials() else "MCP 전용(판단은 호출한 에이전트)"}
@@ -68,9 +69,11 @@ def list_targets(app: str | None = None) -> str:
 
 @mcp.tool()
 def observe(app: str | None = None, pid: int | None = None, window_id: int | None = None,
-            title_contains: str | None = None, full: bool = False, include_ax: bool = True):
-    """대상 창을 관찰한다. 이전 관찰 이후 바뀐 영역만 잘라 이미지로 주고, 접근성 트리 요약을 붙인다.
+            title_contains: str | None = None, full: bool = False, include_ax: bool = False):
+    """대상 창을 관찰한다. 대상마다 계속 도는 relay 의 최신 프레임을 쓰며, 이전 관찰 이후 바뀐 영역만 잘라 이미지로 준다.
     바뀐 것이 없으면 이미지 없이 changed=false 만 준다. full=true 면 전체 창 이미지를 준다.
+    include_ax 기본값은 false 다(0.1.2 까지는 true). 접근성 트리 요약이 필요할 때만 true 로 준다.
+    결과의 relay 항목: used=true 면 relay 프레임, false 면 단발 캡처로 돌아갔고 reason 에 이유가 있다.
     좌표는 전체 창 이미지 픽셀이다(잘린 이미지라면 image_offset 을 더한다)."""
     win = actions.resolve_window(_target(app, pid, window_id, title_contains))
     return _observation(OBSERVER.observe(win, include_ax=include_ax, full=full))
@@ -78,22 +81,25 @@ def observe(app: str | None = None, pid: int | None = None, window_id: int | Non
 
 @mcp.tool()
 def act(steps: list[dict], app: str | None = None, pid: int | None = None, window_id: int | None = None,
-        title_contains: str | None = None, observe: bool = False):
+        title_contains: str | None = None, observe: bool = False, settle_timeout: float = relay.SETTLE_MAX_S):
     """동작 여러 개를 중간 관찰 없이 차례로 실행한다(첫 실패에서 멈춤). 실제 커서가 대상까지 움직인다.
     동작 형식: {"click": {"x":..,"y":..}} | {"click": {"element": "이름", "role": "AXButton"}} |
     {"click": {"text": "화면 글자"}} | {"type": {"text": "...", "expect_title": "...", "confirm_target": "방 이름"}} |
     {"key": "return"} | {"key": {"key": "l", "modifiers": ["cmd"]}} | {"scroll": {"direction": "down", "amount": 3}} |
     {"wait": 0.5} | {"wait_for": {"text": "...", "timeout": 8}}
-    observe=true 면 조작 뒤 바뀐 영역 이미지까지 함께 돌려준다(결과 확인용 observe 를 따로 부를 필요가 없다)."""
+    observe=true 면 조작 뒤 바뀐 영역 이미지까지 함께 돌려준다(결과 확인용 observe 를 따로 부를 필요가 없다).
+    이때 조작이 끝난 뒤의 프레임만 쓰고, 화면이 바뀌면 멈출 때까지, 바뀌지 않으면 settle_timeout 초(기본 2)까지 기다린다.
+    바뀌지 않았으면 changed_after_action=false 로 알린다. 접근성 트리 요약은 붙이지 않는다."""
     target = _target(app, pid, window_id, title_contains)
     result = actions.run_actions(target, steps, prefetch=not observe)
     out = json.dumps(result, ensure_ascii=False)
     if not observe or not result["window"].get("window_id"):
         return out
-    time.sleep(SETTLE_S)  # 조작이 화면에 그려질 시간
     try:
         win = actions.resolve_window({k: result["window"][k] for k in ("pid", "window_id")})
-        return [out, *_observation(OBSERVER.observe(win, include_ax=False, max_age_s=0))]
+        obs = OBSERVER.observe(win, include_ax=False, settle_s=max(0.0, min(float(settle_timeout), 30.0)),
+                               fallback_sleep=SETTLE_S)
+        return [out, *_observation(obs)]
     except (actions.ActionError, driver.DriverError) as e:  # 조작으로 창이 닫힌 경우: 조작 결과는 그대로 전한다
         return [out, f"관찰 실패: {e}"]
 
@@ -115,6 +121,7 @@ def run_scenario(path: str, record: bool = True) -> str:
 def stop(reason: str = "사용자 요청") -> str:
     """즉시 중지. 이후 모든 조작이 거부된다(resume 으로 해제)."""
     safety.request_stop(reason)
+    relay.stop_all("중지 요청")
     return json.dumps({"stopped": True, "reason": reason}, ensure_ascii=False)
 
 
@@ -155,6 +162,7 @@ def agent_task(goal: str, app: str | None = None, pid: int | None = None, effort
 
 
 def _cleanup() -> None:
+    relay.stop_all()
     safety.stop_children()
     fx.stop()
 
