@@ -33,7 +33,8 @@
       "quiet": "{0} s without a new frame",
       "stop": "Still: return this frame",
       "mac": "Mac window",
-      "android": "Android (+{0} s)",
+      "android": "Android",
+      "lag": "{0} s delay margin: not counted",
       "limit": "Limit {0} s",
       "unit": "s",
       "note": "Time axis is to scale. Frame times are an example."
@@ -73,7 +74,8 @@
       "quiet": "{0}초 동안 새 프레임 없음",
       "stop": "멈춤: 이 화면을 돌려줌",
       "mac": "Mac 창",
-      "android": "Android (+{0}초)",
+      "android": "Android",
+      "lag": "{0}초 지연 여유: 결과로 안 셈",
       "limit": "상한 {0}초",
       "unit": "초",
       "note": "시간 축은 실제 비율입니다. 프레임이 오는 시각은 예시입니다."
@@ -113,7 +115,8 @@
       "quiet": "{0}秒間フレームなし",
       "stop": "停止: この画面を返す",
       "mac": "Mac のウィンドウ",
-      "android": "Android（+{0}秒）",
+      "android": "Android",
+      "lag": "{0}秒の遅延マージン: 結果に数えない",
       "limit": "上限 {0}秒",
       "unit": "秒",
       "note": "時間軸は実際の比率です。フレームの到着時刻は例です。"
@@ -153,7 +156,8 @@
       "quiet": "{0} 秒内无新帧",
       "stop": "静止：返回此画面",
       "mac": "Mac 窗口",
-      "android": "Android（+{0} 秒）",
+      "android": "Android",
+      "lag": "{0} 秒延迟余量：不计为结果",
       "limit": "上限 {0} 秒",
       "unit": "秒",
       "note": "时间轴按实际比例绘制。帧到达时间为示例。"

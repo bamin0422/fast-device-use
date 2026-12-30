@@ -164,8 +164,10 @@ export const Settle = ({lang}) => {
   const now = interpolate(f, [10, 10 + 4 * FPS], [0, d.timeout_s], CLAMP);
   const last = d.example_frames_s[d.example_frames_s.length - 1];
   const lanes = [
-    {key: 'mac', label: t.mac, y: 190, quiet: d.quiet_s},
-    {key: 'android', label: fill(t.android, d.android_extra_s), y: 350, quiet: d.android_quiet_s + d.android_extra_s},
+    {key: 'mac', label: t.mac, y: 190, quiet: d.quiet_s, lag: 0},
+    // Android: frames that arrive within android_extra_s of the tap may show the screen before it, so they do not count
+    // as the result (drawn hollow). The quiet window itself is android_quiet_s.
+    {key: 'android', label: t.android, y: 350, quiet: d.android_quiet_s, lag: d.android_extra_s},
   ];
   return (
     <Frame lang={lang} title={t.title} opacity={opacity}>
@@ -179,9 +181,18 @@ export const Settle = ({lang}) => {
             <div style={{position: 'absolute', left: ax0, top: l.y + 40, width: ax1 - ax0, height: 3, background: LINE}} />
             {/* tap */}
             <div style={{position: 'absolute', left: px(0) - 2, top: l.y + 14, width: 4, height: 56, background: INK}} />
-            {d.example_frames_s.map((s) => (
-              <div key={s} style={{position: 'absolute', left: px(s) - 9, top: l.y + 32, width: 18, height: 18, borderRadius: 9, background: AFTER, opacity: now >= s ? 1 : 0}} />
-            ))}
+            {l.lag > 0 && (
+              <>
+                <div style={{position: 'absolute', left: px(0), top: l.y + 24, width: px(l.lag) - px(0), height: 34, background: '#eef1f4', borderRadius: 4, opacity: now > 0 ? 1 : 0}} />
+                <Text x={48} y={l.y + 62} size={21} color={SUB} w={230} wrap o={now > 0 ? 1 : 0}>○ {fill(t.lag, num(l.lag))}</Text>
+              </>
+            )}
+            {d.example_frames_s.map((s) => {
+              const counted = s >= l.lag;
+              return (
+                <div key={s} style={{position: 'absolute', left: px(s) - 9, top: l.y + 32, width: 18, height: 18, borderRadius: 9, boxSizing: 'border-box', background: counted ? AFTER : '#ffffff', border: `3px solid ${AFTER}`, opacity: now >= s ? 1 : 0}} />
+              );
+            })}
             {/* quiet window */}
             <div style={{position: 'absolute', left: px(last), top: l.y + 60, height: 14, width: (px(stopAt) - px(last)) * quietShown, background: '#ddf4ff', border: quietShown > 0 ? `2px solid ${AFTER}` : 'none', boxSizing: 'border-box', borderRadius: 4}} />
             <Text x={px(last)} y={l.y + 80} size={24} color={SUB} o={quietShown >= 1 ? 1 : 0}>{fill(t.quiet, num(l.quiet))}</Text>

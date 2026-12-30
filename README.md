@@ -18,6 +18,7 @@ Image tokens are the units a model counts when it reads an image. Larger images 
 - Lets an AI agent read the screen and operate it. Buttons can be found by name or by the text on screen instead of coordinates (macOS, Android).
 - Sends several actions in one call and returns the resulting screen from the same call.
 - Replays a sequence of actions written as a YAML scenario (macOS).
+- On macOS, an AI cursor, click ripples and a glow around the window show what the AI is doing. They are on by default, and `FAST_DEVICE_USE_FX=0` turns them off. Each click takes 0.22 s longer, and the effects do not appear in the screen the AI receives.
 - Can be used directly from Python. See [docs/USAGE.md](docs/USAGE.md#english).
 
 ## Supported platforms
@@ -106,7 +107,7 @@ Per-round numbers and measurement conditions are in [docs/BENCHMARKS.md](docs/BE
 
 ## Techniques
 
-![A time axis showing when the screen counts as still after an action. After the tap, new frames arrive; once 0.3 s (0.35 s on Android) pass after the last frame with no new one, the screen counts as still and that frame is returned. Android waits 0.25 s longer. After 2 s it stops waiting. The time axis is to scale; the frame times are an example.](docs/media/en/settle.gif)
+![A time axis showing when the screen counts as still after an action. After the tap, new frames arrive; once 0.3 s (0.35 s on Android) pass after the last frame with no new one, the screen counts as still and that frame is returned. On Android, frames that arrive within 0.25 s of the tap are not counted as the result. After 2 s it stops waiting. The time axis is to scale; the frame times are an example.](docs/media/en/settle.gif)
 
 - **relay**: a background thread, one per target, that keeps receiving the screen. Tools don't start a new capture each time they are called. A relay that nobody uses stops after 60 seconds.
 - **A screen stream that carries only changes**: macOS windows come through a ScreenCaptureKit stream. On Android, the H.264 video from the `screenrecord` tool already on the device is decoded on the Mac with VideoToolbox. Nothing is installed on the phone. Devices without this stream, and Windows and Linux, capture at fixed intervals.
