@@ -35,7 +35,7 @@ def expected_numbers():
     out |= {str(f["calls_before"]), str(f["calls_after"]), f"{f['tokens_before']:,}", f"{f['tokens_after']:,}"}
     for r in DATA["bars"]["rows"]:
         for v in (r["before"], r["after"]):
-            out.add(f"{v:.2f}" if r["unit"] == "s" else f"{v:,}")
+            out.add(f"{v:.{r.get('digits', 2)}f}" if r["unit"] == "s" else f"{v:,}")
     s = DATA["settle"]
     out |= {str(s["quiet_s"]), str(s["android_extra_s"])}
     return out

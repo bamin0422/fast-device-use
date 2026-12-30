@@ -23,6 +23,7 @@ In the table, Verified means it has been run on real hardware. CI means it passe
 | YAML scenarios | Verified | — | — |
 | Android over adb | Verified (Android 15, USB) | Unverified | Unverified |
 | iPhone Mirroring | Unverified | — | — |
+| iPhone cable (WebDriverAgent) | iOS Simulator only | — | — |
 
 ### Supported versions
 
@@ -34,6 +35,7 @@ In the table, Verified means it has been run on real hardware. CI means it passe
 | Linux | x86_64, glibc 2.35 or later, X11 session | — | Ubuntu 22.04 (glibc 2.35) under Xvfb | Real desktops. Wayland is not supported. There is no arm64 build |
 | Android device | 5.0 (API 21) or later | 15 (USB, adb) | — | 14 and earlier. Splicing the continuous screen every 180 seconds (the `screenrecord` limit on 13 and earlier) was tested only with a fake helper |
 | iPhone | Through iPhone Mirroring on a Mac, so Apple's requirements apply (macOS 15 or later, iOS 18 or later, Apple silicon or a Mac with the T2 chip, not offered in every region) | — | — | All |
+| iPhone, USB cable (WebDriverAgent) | macOS with Xcode | — | — | Real iPhones. Checked only on the iOS 27.3 Simulator (iPhone 18 Pro, Xcode 27.3) |
 | Python (source install) | 3.12 or later | 3.13 (unit tests on macOS) | 3.12 | 3.14 |
 
 Where the minimums come from: the bundled macOS helpers (`fast_device_use_stream`, `fast_device_use_h264`, `scu_fx`) are built for macOS 15.0 (`vtool -show-build`). The bundled `libgcc_s` on Linux needs `GLIBC_2.35`. Android needs `adb exec-out`, which arrived in Android 5.0. The Android continuous screen uses the H.264 output of the device's own `screenrecord` and is turned on only on macOS. Devices that cannot provide it fall back to polling capture. The installers stop before downloading anything when the system is older.
@@ -139,6 +141,7 @@ sh scripts/build.sh
 | YAML 시나리오 | 확인됨 | — | — |
 | Android (adb) | 확인됨 (Android 15, USB) | 미확인 | 미확인 |
 | iPhone 미러링 | 미확인 | — | — |
+| iPhone 케이블 연결 (WebDriverAgent) | iOS 시뮬레이터에서만 확인 | — | — |
 
 ### 지원 버전
 
@@ -150,6 +153,7 @@ sh scripts/build.sh
 | Linux | x86_64, glibc 2.35 이상, X11 세션 | — | Ubuntu 22.04(glibc 2.35), Xvfb | 실제 데스크톱. Wayland는 지원하지 않습니다. arm64용 빌드는 없습니다 |
 | Android 기기 | 5.0(API 21) 이상 | 15 (USB, adb) | — | 14 이하. 연속 화면을 180초마다 이어 붙이는 동작(13 이하의 `screenrecord` 최대 길이)은 가짜 도우미로만 시험했습니다 |
 | iPhone | Mac의 iPhone 미러링을 거치므로 Apple의 조건을 따릅니다(macOS 15 이상, iOS 18 이상, Apple Silicon 또는 T2 칩 Mac, 일부 지역 미제공) | — | — | 전체 |
+| iPhone, 케이블 연결 (WebDriverAgent) | Xcode가 있는 macOS | — | — | 실제 iPhone. iOS 27.3 시뮬레이터(iPhone 18 Pro, Xcode 27.3)에서만 확인 |
 | Python (소스 설치) | 3.12 이상 | 3.13 (macOS 단위 시험) | 3.12 | 3.14 |
 
 최소 버전의 근거는 다음과 같습니다. macOS용 도우미(`fast_device_use_stream`, `fast_device_use_h264`, `scu_fx`)는 macOS 15.0용으로 빌드됩니다(`vtool -show-build`). Linux 묶음의 `libgcc_s`는 `GLIBC_2.35`가 필요합니다. Android는 5.0부터 생긴 `adb exec-out`을 씁니다. Android 연속 화면은 기기에 들어 있는 `screenrecord`의 H.264 출력을 쓰며 macOS에서만 켜집니다. 쓸 수 없는 기기는 폴링 캡처로 돌아갑니다. 시스템이 이보다 오래되면 설치 스크립트는 아무것도 받지 않고 멈춥니다.
@@ -255,6 +259,7 @@ sh scripts/build.sh
 | YAML シナリオ | 確認済み | — | — |
 | Android (adb) | 確認済み (Android 15, USB) | 未確認 | 未確認 |
 | iPhone ミラーリング | 未確認 | — | — |
+| iPhone ケーブル接続（WebDriverAgent） | iOS シミュレーターでのみ確認 | — | — |
 
 ### 対応バージョン
 
@@ -266,6 +271,7 @@ sh scripts/build.sh
 | Linux | x86_64、glibc 2.35 以降、X11 セッション | — | Ubuntu 22.04（glibc 2.35）、Xvfb | 実機のデスクトップ。Wayland には対応していません。arm64 版のビルドはありません |
 | Android 端末 | 5.0（API 21）以降 | 15（USB、adb） | — | 14 以前。連続画面を 180 秒ごとにつなぐ動作（13 以前の `screenrecord` の上限）は偽のヘルパーでのみ試験しました |
 | iPhone | Mac の iPhone ミラーリングを使うため Apple の条件に従います（macOS 15 以降、iOS 18 以降、Apple シリコンまたは T2 チップ搭載 Mac、一部地域では提供なし） | — | — | すべて |
+| iPhone、ケーブル接続（WebDriverAgent） | Xcode のある macOS | — | — | 実機の iPhone。iOS 27.3 シミュレーター（iPhone 18 Pro、Xcode 27.3）でのみ確認 |
 | Python（ソースからのインストール） | 3.12 以降 | 3.13（macOS の単体テスト） | 3.12 | 3.14 |
 
 最小バージョンの根拠: 同梱の macOS 用ヘルパー（`fast_device_use_stream`、`fast_device_use_h264`、`scu_fx`）は macOS 15.0 向けにビルドされています（`vtool -show-build`）。Linux 版に同梱の `libgcc_s` は `GLIBC_2.35` を必要とします。Android は 5.0 で追加された `adb exec-out` を使います。Android の連続画面は端末内蔵の `screenrecord` の H.264 出力を使い、macOS でのみ有効です。使えない端末はポーリングでのキャプチャに戻ります。これより古いシステムでは、インストーラーは何もダウンロードせずに止まります。
@@ -371,6 +377,7 @@ sh scripts/build.sh
 | YAML 场景 | 已验证 | — | — |
 | Android (adb) | 已验证 (Android 15, USB) | 未验证 | 未验证 |
 | iPhone 镜像 | 未验证 | — | — |
+| iPhone 数据线连接（WebDriverAgent） | 仅在 iOS 模拟器上验证 | — | — |
 
 ### 支持的版本
 
@@ -382,6 +389,7 @@ sh scripts/build.sh
 | Linux | x86_64，glibc 2.35 及以上，X11 会话 | — | Ubuntu 22.04（glibc 2.35），Xvfb | 真实桌面。不支持 Wayland。没有 arm64 构建 |
 | Android 设备 | 5.0（API 21）及以上 | 15（USB，adb） | — | 14 及以下。每 180 秒接续连续画面（13 及以下 `screenrecord` 的上限）只用假辅助程序测试过 |
 | iPhone | 通过 Mac 的 iPhone 镜像操作，因此须满足 Apple 的条件（macOS 15 及以上、iOS 18 及以上、Apple 芯片或配备 T2 芯片的 Mac，部分地区不提供） | — | — | 全部 |
+| iPhone，数据线连接（WebDriverAgent） | 装有 Xcode 的 macOS | — | — | iPhone 真机。仅在 iOS 27.3 模拟器（iPhone 18 Pro、Xcode 27.3）上验证 |
 | Python（源码安装） | 3.12 及以上 | 3.13（macOS 单元测试） | 3.12 | 3.14 |
 
 最低版本的依据：随附的 macOS 辅助程序（`fast_device_use_stream`、`fast_device_use_h264`、`scu_fx`）按 macOS 15.0 构建（`vtool -show-build`）。Linux 包中随附的 `libgcc_s` 需要 `GLIBC_2.35`。Android 使用 5.0 起才有的 `adb exec-out`。Android 连续画面使用设备自带 `screenrecord` 的 H.264 输出，只在 macOS 上启用。无法使用的设备退回轮询截图。系统低于这些版本时，安装脚本不会下载任何文件并直接停止。

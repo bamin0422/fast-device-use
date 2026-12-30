@@ -91,15 +91,15 @@ export const Flow = ({lang}) => {
     <Frame lang={lang} title={t.title} opacity={opacity}>
       <Lane y={120} title={t.lane_before} sub={t.full} />
       {Array.from({length: d.calls_before}, (_, i) => (
-        <Call key={`b${i}`} x={x0 + i * step} y={120} o={appear(f, 6 + i * 12)} label={`${t.call} ${i + 1}`} />
+        <Call key={`b${i}`} x={x0 + i * step} y={120} o={appear(f, 6 + i * 12)} label={fill(t.call, i + 1)} />
       ))}
       <Lane y={270} title={t.lane_after} sub={t.crop} color={AFTER} />
       {Array.from({length: d.calls_after}, (_, i) => (
-        <Call key={`a${i}`} x={x0 + i * step} y={270} o={appear(f, 70 + i * 14)} label={`${t.call} ${i + 1}`} crop hot />
+        <Call key={`a${i}`} x={x0 + i * step} y={270} o={appear(f, 70 + i * 14)} label={fill(t.call, i + 1)} crop hot />
       ))}
       <Text x={x0 + d.calls_after * step + 8} y={292} w={1152 - (x0 + d.calls_after * step + 8)} wrap size={26} color={SUB} o={appear(f, 100)}>{t.after_note}</Text>
 
-      <Text x={48} y={430} size={30} weight={700} o={appear(f, tokenAt)}>{t.tokens}</Text>
+      <Text x={48} y={430} w={x0 - 64} wrap size={30} weight={700} o={appear(f, tokenAt)}>{t.tokens}</Text>
       <div style={{position: 'absolute', left: x0, top: 428, height: 34, borderRadius: 6, background: BEFORE, width: full * grow(tokenAt)}} />
       <Text x={x0 + full * grow(tokenAt) + 14} y={426} size={30} weight={700} o={appear(f, tokenAt + 20)}>{num(d.tokens_before)}</Text>
       <div style={{position: 'absolute', left: x0, top: 478, height: 34, borderRadius: 6, background: AFTER, width: full * (d.tokens_after / d.tokens_before) * grow(tokenAt + 12)}} />
@@ -118,10 +118,12 @@ export const Bars = ({lang}) => {
   const rows = data.bars.rows;
   const x0 = 360;
   const full = 560;
-  const rowH = 78;
-  const y0 = 128;
-  const unit = (r) => (r.unit === 's' ? ' s' : ' ms');
-  const fmt = (r, v) => (r.unit === 's' ? v.toFixed(2) : num(v)) + unit(r);
+  const rowH = 84;
+  const y0 = 140;
+  const gap = 24; // space between the stability rows and the speed rows
+  const fmt = (r, v) => (r.unit === 'count' ? fill(t.count, num(v)) : r.unit === 's' ? `${v.toFixed(r.digits ?? 2)} s` : `${num(v)} ms`);
+  const rowY = (i) => y0 + i * rowH + (rows.slice(0, i + 1).some((r) => r.group !== rows[0].group) ? gap : 0);
+  const last = rowY(rows.length - 1) + 62;
   return (
     <Frame lang={lang} title={t.title} opacity={opacity}>
       <div style={{position: 'absolute', right: 48, top: 46, display: 'flex', gap: 24, fontSize: 26, color: SUB, alignItems: 'center'}}>
@@ -129,14 +131,14 @@ export const Bars = ({lang}) => {
         <span style={{width: 22, height: 22, background: AFTER, borderRadius: 4, marginLeft: 8}} />{t.after}
       </div>
       {rows.map((r, i) => {
-        const y = y0 + i * rowH;
+        const y = rowY(i);
         const at = 8 + i * 18;
         const gB = interpolate(f, [at, at + 18], [0, 1], CLAMP);
         const gA = interpolate(f, [at + 10, at + 28], [0, 1], CLAMP);
         const wA = full * (r.after / r.before);
         return (
           <React.Fragment key={r.key}>
-            {r.group === 'android' ? <div style={{position: 'absolute', left: 48, right: 48, top: y - 8, height: 2, background: LINE}} /> : null}
+            {i > 0 && r.group !== rows[i - 1].group ? <div style={{position: 'absolute', left: 48, right: 48, top: y - 8 - gap / 2, height: 2, background: LINE, opacity: appear(f, at)}} /> : null}
             <Text x={48} y={y + 10} size={30} weight={700} o={appear(f, at)}>{t.labels[r.key]}</Text>
             <div style={{position: 'absolute', left: x0, top: y + 4, height: 26, borderRadius: 5, background: BEFORE, width: full * gB}} />
             <Text x={x0 + full * gB + 12} y={y} size={26} color={SUB} o={appear(f, at + 12)}>{fmt(r, r.before)}</Text>
@@ -145,8 +147,8 @@ export const Bars = ({lang}) => {
           </React.Fragment>
         );
       })}
-      <Text x={48} y={524} w={1104} wrap size={24} color={SUB}>{t.scale}</Text>
-      <Text x={48} y={558} w={1104} wrap size={22} color={SUB}>{t.foot}</Text>
+      <Text x={48} y={last + 22} w={1104} wrap size={24} color={SUB}>{t.scale}</Text>
+      <Text x={48} y={last + 56} w={1104} wrap size={22} color={SUB}>{t.foot}</Text>
     </Frame>
   );
 };

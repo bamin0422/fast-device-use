@@ -30,6 +30,7 @@ Image tokens are the units a model counts when it reads an image. Larger images 
 | Linux | x86_64, glibc 2.35 or later, X11 session (no Wayland) | CI only |
 | Android | 5.0 or later, connected over adb | Verified on an Android 15 phone (macOS, USB) |
 | iPhone | iPhone Mirroring on a Mac | Not verified |
+| iPhone | USB cable (WebDriverAgent), macOS with Xcode | iOS Simulator only |
 
 Verified means it has been run on real hardware. CI only means it has been tested on GitHub Actions runners and nowhere else. Windows and Linux cannot find targets by name or text, so an agent has to tap by coordinates there. Feature-by-feature status and the reasons for each minimum version are in [docs/INSTALL.md](docs/INSTALL.md#english).
 
@@ -91,17 +92,15 @@ fast-device-use serve            # open the printed address in a browser
 
 ## Benchmark results
 
-![Before and after times for four macOS measurements and four Android steps: noticing a change 280 ms to 28 ms, reading a toast 986 ms to 127 ms, picking an autocomplete entry 1,878 ms to 598 ms, a timed button 1,371 ms to 406 ms, four Android steps 4.34 s to 3.75 s. Each bar is drawn as a share of that row's before value, which is 100%.](docs/media/en/bars.gif)
-
-The four macOS numbers were measured on 2026-12-28 on an Apple M1 with a single test window. Noticing a change is the median of 20 changes, and the other three are medians of 10 runs. Model response time is not included. Under the same conditions, the timed button was missed 5 times out of 10 before and 0 times after.
+![Bar chart comparing 0.2.0 and 0.3.0 on a real Android 15 phone. Of 56 steps in four flows, steps where the continuous screen broke went from 17 to 0, and results returned while the screen was changing went from 4 to 0. The four-step mail flow median went from 3.84 s to 3.64 s, and delivering a tap went from 0.119 s to 0.077 s. Each bar is drawn as a share of that row's 0.2.0 value, which is 100%.](docs/media/en/bars.gif)
 
 <!-- android-numbers: must match docs/motion/src/data.json -->
-The Android numbers come from a real Android 15 phone connected over USB. Running four steps with `act(observe=true)` was timed in 5 alternating runs, and the median is reported. 0.1.2 took 4.34 s and the 0.2.0 continuous screen took 3.75 s. The continuous screen is the H.264 video the device sends whenever its screen changes. Devices that cannot provide it fall back to polling, which captures at fixed intervals. The polling path took 5.05 s, slower than 0.1.2.
+The Android numbers were measured on 2026-12-30 on a real Android 15 phone over USB, alternating 0.2.0 and 0.3.0 on a Mac with a load average of 5 to 20. The biggest gain is stability. Over 56 steps (four flows run four times each: switching tabs, the calendar, a board list and scrolling the org chart), steps handled by polling or a single capture because the continuous screen broke went from 17 to 0. Results returned while the screen was still changing went from 4 to 0. In five runs of a four-step mail flow, 0.2.0 failed once and 0.3.0 succeeded every time. The failure was a result returned before the screen had stopped. Speed is about the same. The mail flow median was 3.84 s for 0.2.0 (its 4 successful runs) and 3.64 s for 0.3.0, and the median step across the four flows was 0.775 s and 0.769 s. Delivering a tap to the device went from 0.119 s to 0.077 s. The continuous screen is the H.264 video the device sends whenever its screen changes. Devices that cannot provide it fall back to polling, which captures at fixed intervals. Measured in 0.2.0, the polling path was slower than 0.1.2.
+
+The four macOS numbers were measured on 2026-12-28 on an Apple M1 with a single test window. Noticing a change went from 280 ms to 28 ms, reading a toast from 986 ms to 127 ms, picking an autocomplete entry from 1,878 ms to 598 ms and pressing a timed button from 1,371 ms to 406 ms. Noticing a change is the median of 20 changes, and the other three are medians of 10 runs. Model response time is not included. Under the same conditions, the timed button was missed 5 times out of 10 before and 0 times after.
 
 <!-- android-ocr-default: if the default changes, edit only this paragraph in all four READMEs -->
 0.3.0 adds an option for Android to find targets by text with OCR, which reads text from images, before anything else; it is off by default. With `FAST_DEVICE_USE_ANDROID_TEXT=ocr`, one text lookup took about 0.08 s on synthetic screens. It can, however, tap a button that is covered by a dialog or a translucent scrim.
-
-All of the 0.3.0 Android improvements were measured on synthetic screens. There are no before and after numbers from a phone yet.
 
 Per-round numbers and measurement conditions are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md#english). The bottleneck analysis is in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). The time breakdown of one Android step is in [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md), and how the phone was measured is in [docs/TESTING.md](docs/TESTING.md).
 
