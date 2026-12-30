@@ -1,0 +1,138 @@
+{
+  "en": {
+    "font": "\"Noto Sans\", \"Helvetica Neue\", Arial, sans-serif",
+    "flow": {
+      "title": "One task: model calls and image tokens",
+      "lane_before": "Screenshot each step",
+      "lane_after": "fast-device-use",
+      "call": "Call",
+      "full": "whole screen",
+      "crop": "changed part",
+      "after_note": "Call 1 sends tap, type, Enter and check together",
+      "tokens": "Image tokens (estimate)",
+      "foot": "Apple M1 macOS, test window, 2026-12-28. Model response time not included."
+    },
+    "bars": {
+      "title": "Time taken, before and after",
+      "before": "Before",
+      "after": "After",
+      "labels": {"change": "Notice a change", "toast": "Read a toast", "auto": "Pick autocomplete", "timer": "Timed button", "android": "Android, 4 steps"},
+      "scale": "Bar length: each row's before value is 100%.",
+      "foot": "Top 4: Apple M1 macOS, test window, 2026-12-28. Last: Android 15 device, USB, median of 5 (0.1.2 vs 0.2.0)."
+    },
+    "settle": {
+      "title": "When the screen counts as still",
+      "tap": "Tap",
+      "frame": "new frame",
+      "quiet": "{0} s without a new frame",
+      "stop": "Still: return this frame",
+      "mac": "Mac window",
+      "android": "Android (+{0} s)",
+      "limit": "Limit {0} s",
+      "unit": "s",
+      "note": "Time axis is to scale. Frame times are an example."
+    }
+  },
+  "ko": {
+    "font": "\"Noto Sans CJK KR\", \"Noto Sans KR\", \"Apple SD Gothic Neo\", sans-serif",
+    "flow": {
+      "title": "작업 하나에 드는 모델 호출과 이미지 토큰",
+      "lane_before": "단계마다 스크린샷",
+      "lane_after": "fast-device-use",
+      "call": "호출",
+      "full": "화면 전체",
+      "crop": "바뀐 곳만",
+      "after_note": "호출 1에 누르기, 입력, Enter, 확인을 함께 보냅니다",
+      "tokens": "이미지 토큰 (추정)",
+      "foot": "Apple M1 macOS 시험 창, 2026-12-28. 모델 응답 시간은 넣지 않았습니다."
+    },
+    "bars": {
+      "title": "걸린 시간, 이전과 이후",
+      "before": "이전",
+      "after": "이후",
+      "labels": {"change": "화면 변화 감지", "toast": "토스트 읽기", "auto": "자동완성 고르기", "timer": "제한 시간 버튼", "android": "Android 4단계"},
+      "scale": "막대 길이: 항목마다 이전 값을 100%로 둔 비율입니다.",
+      "foot": "위 4개: Apple M1 macOS 시험 창, 2026-12-28. 마지막: Android 15 실기, USB, 5회 중앙값 (0.1.2와 0.2.0)."
+    },
+    "settle": {
+      "title": "화면이 멈췄다고 보는 때",
+      "tap": "누르기",
+      "frame": "새 프레임",
+      "quiet": "{0}초 동안 새 프레임 없음",
+      "stop": "멈춤: 이 화면을 돌려줌",
+      "mac": "Mac 창",
+      "android": "Android (+{0}초)",
+      "limit": "상한 {0}초",
+      "unit": "초",
+      "note": "시간 축은 실제 비율입니다. 프레임이 오는 시각은 예시입니다."
+    }
+  },
+  "ja": {
+    "font": "\"Noto Sans CJK JP\", \"Noto Sans JP\", \"Hiragino Sans\", sans-serif",
+    "flow": {
+      "title": "1つの作業にかかるモデル呼び出しと画像トークン",
+      "lane_before": "手順ごとにスクリーンショット",
+      "lane_after": "fast-device-use",
+      "call": "呼び出し",
+      "full": "画面全体",
+      "crop": "変化部分のみ",
+      "after_note": "呼び出し1でタップ、入力、Enter、確認をまとめて送ります",
+      "tokens": "画像トークン（推定）",
+      "foot": "Apple M1 macOS のテストウィンドウ、2026-12-28。モデルの応答時間は含みません。"
+    },
+    "bars": {
+      "title": "所要時間の比較",
+      "before": "以前",
+      "after": "以後",
+      "labels": {"change": "画面の変化検出", "toast": "トースト読み取り", "auto": "補完候補の選択", "timer": "制限時間ボタン", "android": "Android 4手順"},
+      "scale": "棒の長さは各項目の「以前」を100%とした割合です。",
+      "foot": "上の4つ: Apple M1 macOS のテストウィンドウ、2026-12-28。最後: Android 15 実機、USB、5回の中央値（0.1.2と0.2.0）。"
+    },
+    "settle": {
+      "title": "画面が止まったとみなすタイミング",
+      "tap": "タップ",
+      "frame": "新しいフレーム",
+      "quiet": "{0}秒間フレームなし",
+      "stop": "停止: この画面を返す",
+      "mac": "Mac のウィンドウ",
+      "android": "Android（+{0}秒）",
+      "limit": "上限 {0}秒",
+      "unit": "秒",
+      "note": "時間軸は実際の比率です。フレームの到着時刻は例です。"
+    }
+  },
+  "zh-CN": {
+    "font": "\"Noto Sans CJK SC\", \"Noto Sans SC\", \"PingFang SC\", sans-serif",
+    "flow": {
+      "title": "完成一项任务的模型调用与图像 token",
+      "lane_before": "每步截图",
+      "lane_after": "fast-device-use",
+      "call": "调用",
+      "full": "整个屏幕",
+      "crop": "仅变化部分",
+      "after_note": "调用 1 一次发送点击、输入、Enter 和确认",
+      "tokens": "图像 token（估算）",
+      "foot": "Apple M1 macOS 测试窗口，2026-12-28。不含模型响应时间。"
+    },
+    "bars": {
+      "title": "耗时对比",
+      "before": "之前",
+      "after": "之后",
+      "labels": {"change": "检测画面变化", "toast": "读取 Toast", "auto": "选择自动补全", "timer": "限时按钮", "android": "Android 4 步"},
+      "scale": "条形长度：以每项的“之前”值为 100%。",
+      "foot": "前 4 项：Apple M1 macOS 测试窗口，2026-12-28。最后一项：Android 15 真机，USB，5 次中位数（0.1.2 与 0.2.0）。"
+    },
+    "settle": {
+      "title": "何时认定画面已静止",
+      "tap": "点击",
+      "frame": "新帧",
+      "quiet": "{0} 秒内无新帧",
+      "stop": "静止：返回此画面",
+      "mac": "Mac 窗口",
+      "android": "Android（+{0} 秒）",
+      "limit": "上限 {0} 秒",
+      "unit": "秒",
+      "note": "时间轴按实际比例绘制。帧到达时间为示例。"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "_comment": "README 도표의 유일한 수치 원본입니다. 값을 바꾸면 render.sh로 다시 렌더하고 check_readme.py로 네 README와 대조하십시오. 출처는 각 항목의 source에 있습니다.",
+  "flow": {
+    "source": "docs/REPORT.md 「이전과 이후」, Apple M1 macOS 시험 창, 2026-12-28. 모델 응답 시간 제외",
+    "calls_before": 5,
+    "calls_after": 2,
+    "tokens_before": 35154,
+    "tokens_after": 2852
+  },
+  "bars": {
+    "source_mac": "Apple M1 macOS 시험 창, 2026-12-28, 화면 변화 감지는 변화 20번 중앙값, 나머지는 10회 중앙값 (docs/REPORT.md, docs/RESEARCH.md 4절)",
+    "source_android": "Android 15 실기, USB, act(observe=true) 4단계, 번갈아 5회 중앙값, 0.1.2 대비 0.2.0 연속 화면 (docs/TESTING.md)",
+    "rows": [
+      {"key": "change", "group": "mac", "before": 280, "after": 28, "unit": "ms"},
+      {"key": "toast", "group": "mac", "before": 986, "after": 127, "unit": "ms"},
+      {"key": "auto", "group": "mac", "before": 1878, "after": 598, "unit": "ms"},
+      {"key": "timer", "group": "mac", "before": 1371, "after": 406, "unit": "ms"},
+      {"key": "android", "group": "android", "before": 4.34, "after": 3.75, "unit": "s"}
+    ]
+  },
+  "settle": {
+    "source": "src/fast_device_use/relay.py 기본값 QUIET_S, ANDROID_LAG_S, SETTLE_MAX_S. 프레임이 오는 시각은 설명을 위한 예시입니다",
+    "quiet_s": 0.3,
+    "android_extra_s": 0.25,
+    "timeout_s": 2.0,
+    "example_frames_s": [0.04, 0.10, 0.16, 0.22, 0.31, 0.38]
+  }
+}

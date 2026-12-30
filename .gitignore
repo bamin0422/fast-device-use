@@ -19,7 +19,7 @@ __pycache__/
 dist/
 native/bin/
 node_modules/
-video/out/
+docs/motion/out/
 
 # original materials (mail attachments, private references) and packages
 docs/original/
