@@ -30,9 +30,9 @@ fast-device-use 是一个远程操作手机和电脑的工具。你可以在浏�
 | Linux | x86_64，glibc 2.35 及以上，X11 会话（不支持 Wayland） | 仅 CI |
 | Android | 5.0 及以上，通过 adb 连接 | 已在 Android 15 真机上验证（macOS，USB） |
 | iPhone | Mac 上的 iPhone 镜像 | 未验证 |
-| iPhone | 数据线连接（WebDriverAgent），装有 Xcode 的 macOS | 仅在 iOS 模拟器上验证 ([docs/IOS.md](docs/IOS.md)) |
+| iPhone | 数据线连接（WebDriverAgent），装有 Xcode 的 macOS | 已在 iPhone XS Max（iOS 18.7.13）真机上验证 ([docs/IOS.md](docs/IOS.md)) |
 
-“已验证”表示在真实设备上运行过；“仅 CI”表示只在 GitHub Actions 运行器上测试过。Windows 和 Linux 不能按名称或文字查找目标，代理需要指定坐标点击。各功能的验证情况和最低版本的依据见 [docs/INSTALL.md](docs/INSTALL.md#简体中文)。
+“已验证”表示在真实设备上运行过；“仅 CI”表示只在 GitHub Actions 运行器上测试过。Windows 和 Linux 不能按名称或文字查找目标，代理需要指定坐标点击。各功能的验证情况和最低版本的依据见 [docs/INSTALL.md](docs/INSTALL.md#简体中文)。在数据线连接的 iPhone 上，已验证点击、韩文和英文输入、滚动、返回、从主屏幕打开应用以及 Safari。在真机上从点击到拿到停稳的画面，5 次中位数为 2.4 秒，这是在一台设备上测得的值。首次准备需要 Mac 上的 Xcode 和你自己的 Apple 账户，构建时这台 iPhone 会登记为该账户的开发设备。
 
 ## 安装
 

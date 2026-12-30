@@ -30,9 +30,9 @@ fast-device-use は、スマートフォンやコンピューターを遠隔操�
 | Linux | x86_64、glibc 2.35 以降、X11 セッション（Wayland は非対応） | CI のみ |
 | Android | 5.0 以降、adb で接続 | Android 15 の実機で確認済み（macOS、USB） |
 | iPhone | Mac の iPhone ミラーリング | 未確認 |
-| iPhone | ケーブル接続（WebDriverAgent）、Xcode のある macOS | iOS シミュレーターでのみ確認 ([docs/IOS.md](docs/IOS.md)) |
+| iPhone | ケーブル接続（WebDriverAgent）、Xcode のある macOS | iPhone XS Max（iOS 18.7.13）の実機で確認 ([docs/IOS.md](docs/IOS.md)) |
 
-「確認済み」は実機で動かしたという意味です。「CI のみ」は GitHub Actions のランナーでしか試していないという意味です。Windows と Linux では名前や文字で対象を探せないため、エージェントは座標を指定してタップする必要があります。機能ごとの確認状況と最低バージョンの根拠は [docs/INSTALL.md](docs/INSTALL.md#日本語) にあります。
+「確認済み」は実機で動かしたという意味です。「CI のみ」は GitHub Actions のランナーでしか試していないという意味です。Windows と Linux では名前や文字で対象を探せないため、エージェントは座標を指定してタップする必要があります。機能ごとの確認状況と最低バージョンの根拠は [docs/INSTALL.md](docs/INSTALL.md#日本語) にあります。ケーブルでつないだ iPhone では、タップ、韓国語と英語の入力、スクロール、戻る、ホーム画面からのアプリ起動、Safari を確認しました。実機でタップしてから落ち着いた画面を受け取るまでは 5 回の中央値で 2.4 秒で、1 台で測った値です。最初の準備には Mac の Xcode と自分の Apple アカウントが必要で、ビルドするとその iPhone がアカウントの開発用デバイスとして登録されます。
 
 ## インストール
 
