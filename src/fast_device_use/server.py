@@ -14,7 +14,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP, Image
 
-from fast_device_use import actions, driver, fx, relay, safety, scenario, voice
+from fast_device_use import actions, driver, fx, relay, safety, scenario, update, voice
 from fast_device_use.observe import OBSERVER
 
 SETTLE_S = 0.15
@@ -178,6 +178,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, on_term)
     if hasattr(signal, "SIGHUP"):  # 터미널 · SSH 가 닫힐 때
         signal.signal(signal.SIGHUP, on_term)
+    update.start_background()  # 하루 한 번 새 버전 확인(백그라운드, stdout 에는 쓰지 않는다)
     try:
         mcp.run()
     except KeyboardInterrupt:

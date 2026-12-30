@@ -138,6 +138,20 @@ curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download
 $env:FAST_DEVICE_USE_UNINSTALL=1; irm https://github.com/bamin0422/fast-device-use/releases/latest/download/install.ps1 | iex
 ```
 
+### Automatic updates
+
+Installs made with `install.sh` or `install.ps1` update themselves. This is on by default.
+
+- About 5 seconds after `serve` or `mcp` starts, a background thread checks the latest release of this repository once a day. It only contacts `https://api.github.com/repos/bamin0422/fast-device-use/releases/latest` and the release files under `https://github.com/bamin0422/fast-device-use/releases/download/`, and the requests carry no device or user information.
+- A new version is used only if it is a newer stable release (not a draft or prerelease), its archive matches the `.sha256` file of the same release, and the new program starts and reports that version. It takes effect at the next start. If any step fails, the installed version stays as it is.
+- Each version has its own folder (`versions/<version>`) and `current` points to the one in use, so a server that is already running keeps its files. Versions that nothing runs any more are removed later.
+- On Windows the files of a running program cannot be replaced, so the new version is downloaded and takes over once no fast-device-use is running. This has not been checked on a real Windows PC.
+- Homebrew, pip, uv and source checkouts are not changed. They only write the update command (for example `brew upgrade fast-device-use`) to stderr and `~/.fast-device-use/update.log`. Nothing is written to stdout, which MCP uses.
+- Installs of 0.2.0 or earlier have no updater. Run the install command once more; a server that is already running keeps running.
+- Update now: `fast-device-use update`. Check only: `fast-device-use update --check`.
+- Turn the automatic check off with `FAST_DEVICE_USE_AUTO_UPDATE=0` (for MCP, put it in the server's `env`).
+- Limit: the checksum comes from the same release as the archive. It catches broken or cut-off downloads, but not a release replaced by someone who took over the repository account.
+
 ### Install errors
 
 | Message | What to do |

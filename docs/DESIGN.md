@@ -99,7 +99,25 @@ HTTP 입력(`/api/input`)은 화면을 보는 사람이 직접 누르는 경로�
 | 음성은 합성 음성으로만 시험 | 그대로입니다. |
 | 서명 없는 설치 파일 | 배포 파일을 저장소에 넣지 않습니다. 소스에서 설치합니다. |
 
-## 6. 남은 일
+## 6. 자동 업데이트
+
+`src/fast_device_use/update.py`가 맡습니다. 설치 스크립트로 설치한 단독 실행 파일만 스스로 바꾸고, Homebrew·pip·uv·소스 실행은 올리는 명령만 stderr와 로그에 남깁니다.
+
+| 항목 | 방식 |
+|---|---|
+| 설치 구조 | 설치 폴더 아래 `versions/<버전>/`을 버전마다 두고, `current` 링크(Windows는 디렉터리 정션)가 지금 버전을 가리킵니다. `~/.local/bin/fast-device-use`와 Windows PATH는 `current`를 거칩니다. |
+| 실행 중인 프로세스 보호 | 단독 실행 파일은 시작할 때 자기 버전 폴더의 `.leases/<pid>.lock`을 잠급니다. 잠긴 폴더는 지우지 않고, 죽은 프로세스의 잠금은 OS가 풀어 줍니다. PyInstaller 부트로더가 실행 파일 경로의 링크를 풀어 `versions/<버전>`으로 시작하므로, `current`가 바뀌어도 켜져 있던 프로세스는 자기 파일을 계속 읽습니다(macOS에서 확인). |
+| 0.2.0 이하 구조 | 설치 폴더 바로 아래의 실행 파일과 `_internal`은 그 실행 파일로 도는 프로세스가 없을 때 지웁니다. macOS는 libproc, Linux는 `/proc/<pid>/exe`로 확인하며, 확인할 수 없으면 지우지 않습니다. 지운 자리에는 `current`를 가리키는 링크를 두어 예전 절대 경로도 동작하게 합니다. |
+| 확인 시점 | `serve`·`mcp` 시작 5초 뒤 데몬 스레드에서 하루 한 번(`~/.fast-device-use/update-check.json`). 실패해도 그날은 다시 묻지 않습니다. |
+| 받는 곳 | `api.github.com/repos/bamin0422/fast-device-use/releases/latest`와 `github.com/bamin0422/fast-device-use/releases/download/`으로 고정합니다. https가 아닌 곳으로 가는 리디렉션은 거절합니다. 요청 헤더는 `User-Agent: fast-device-use-updater`뿐입니다. |
+| 시험용 주소 | `FAST_DEVICE_USE_UPDATE_URL`은 루프백(127.0.0.1·localhost·::1)의 http만 받습니다. 환경 변수만으로 원격 서버를 가리킬 수 없습니다. |
+| 바꾸는 조건 | 지금보다 높은 정식 릴리스(초안·시험판 제외, 태그 `vX.Y.Z`), 같은 릴리스 `.sha256`과 일치, 안전한 압축 해제(tar는 `filter="data"`), 새 실행 파일의 `--version`이 그 버전. 하나라도 어긋나면 받은 것을 지우고 지금 버전을 그대로 둡니다. |
+| 동시 실행 | `.update.lock`을 잠근 프로세스 하나만 갱신합니다. |
+| Windows | 실행 중인 파일을 바꿀 수 없으므로, 다른 프로세스가 지금 버전을 쓰고 있으면 받아 둔 버전을 `pending`에 적고, 다음 시작에서 아무도 쓰지 않을 때 정션을 바꾼 뒤 새 버전으로 다시 실행합니다. 실제 Windows에서는 확인하지 않았습니다. |
+
+한계와 제안: 체크섬이 압축 파일과 같은 릴리스에서 오므로, 저장소 계정을 빼앗은 사람이 바꾼 릴리스는 막지 못합니다. `release.yml`에 `actions/attest-build-provenance`를 더하면 사용자가 `gh attestation verify <파일> --repo bamin0422/fast-device-use`로 GitHub Actions에서 빌드된 파일인지 확인할 수 있습니다. 갱신기 안에서 같은 검증을 하려면 Sigstore 검증 라이브러리를 실어야 해서 이번에는 넣지 않았습니다.
+
+## 7. 남은 일
 
 1. Android 실기 확인과 `screenrecord` H.264 스트림 적용.
 2. iPhone 미러링 창 조작 확인. Windows·Linux 실제 장비 확인. 성능 개선 순서는 [PERFORMANCE.md](PERFORMANCE.md)를 봅니다.

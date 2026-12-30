@@ -138,6 +138,20 @@ curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download
 $env:FAST_DEVICE_USE_UNINSTALL=1; irm https://github.com/bamin0422/fast-device-use/releases/latest/download/install.ps1 | iex
 ```
 
+### 자동 업데이트
+
+`install.sh`나 `install.ps1`로 설치하면 스스로 새 버전으로 바뀝니다. 기본으로 켜져 있습니다.
+
+- `serve`나 `mcp`가 시작되고 5초쯤 지나면 백그라운드에서 하루 한 번 이 저장소의 최신 릴리스를 확인합니다. 접속하는 곳은 `https://api.github.com/repos/bamin0422/fast-device-use/releases/latest`와 `https://github.com/bamin0422/fast-device-use/releases/download/` 아래 릴리스 파일뿐이며, 요청에 기기 정보나 사용자 정보를 싣지 않습니다.
+- 새 버전은 초안이나 시험판이 아닌 더 높은 정식 릴리스이고, 압축 파일이 같은 릴리스의 `.sha256`과 맞고, 새 프로그램이 시작되어 그 버전을 말할 때만 씁니다. 바뀐 버전은 다음 실행부터 적용됩니다. 어느 단계든 실패하면 설치된 버전이 그대로 남습니다.
+- 버전마다 폴더(`versions/<버전>`)가 따로 있고 `current`가 지금 버전을 가리킵니다. 그래서 이미 켜져 있는 서버의 파일은 그대로 남고, 아무도 쓰지 않는 옛 버전은 나중에 지웁니다.
+- Windows는 실행 중인 프로그램의 파일을 바꿀 수 없어서, 새 버전을 받아 두었다가 켜져 있는 fast-device-use가 없을 때 바꿉니다. 실제 Windows PC에서는 확인하지 않았습니다.
+- Homebrew, pip, uv, 소스 실행은 바꾸지 않습니다. 올리는 명령(예: `brew upgrade fast-device-use`)만 stderr와 `~/.fast-device-use/update.log`에 남기며, MCP가 쓰는 stdout에는 아무것도 쓰지 않습니다.
+- 0.2.0 이하 설치에는 업데이트 기능이 없습니다. 설치 명령을 한 번 더 실행하십시오. 켜져 있던 서버는 계속 동작합니다.
+- 바로 갱신: `fast-device-use update`. 확인만: `fast-device-use update --check`.
+- 자동 확인을 끄려면 `FAST_DEVICE_USE_AUTO_UPDATE=0`을 설정하십시오(MCP는 서버 설정의 `env`에 넣습니다).
+- 한계: 체크섬이 압축 파일과 같은 릴리스에서 옵니다. 깨지거나 끊긴 다운로드는 걸러 내지만, 저장소 계정을 빼앗은 사람이 릴리스를 바꾸면 막지 못합니다.
+
 ### 설치 오류
 
 | 메시지 | 해결 |

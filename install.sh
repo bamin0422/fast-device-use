@@ -74,26 +74,37 @@ main() {
     return 1
   fi
 
-  tar -xzf "$tmp/$asset" -C "$tmp"
-  mkdir -p "$(dirname "$app")" "$bin"
-  rm -rf "$app.new" "$app.old"
-  mv "$tmp/fast-device-use" "$app.new"
+  # Each version gets its own folder, versions/<version>; the current link picks one. A folder that a running
+  # process still uses is never removed, so a server that is already running keeps working.
+  mkdir -p "$app/versions" "$bin"
+  stage="$app/.staging-install-$$"
+  rm -rf "$stage"
+  mkdir -p "$stage"
+  tar -xzf "$tmp/$asset" -C "$stage"
   # Run the new copy before touching the installed one, so a broken download never replaces a working install.
   # It runs from the install folder, not from /tmp, which may be mounted noexec.
-  if ! version=$("$app.new/fast-device-use" --version 2>&1); then
-    rm -rf "$app.new"
+  if ! version=$("$stage/fast-device-use/fast-device-use" --version 2>&1); then
+    rm -rf "$stage"
     echo "The downloaded program did not start on this system, so nothing was changed:" >&2
     echo "$version" >&2
     return 1
   fi
-  if [ -e "$app" ]; then mv "$app" "$app.old"; fi
-  if ! mv "$app.new" "$app"; then
-    if [ -e "$app.old" ]; then mv "$app.old" "$app"; fi
-    echo "Could not move the new files into $app. The previous install was restored." >&2
+  case "$version" in
+    *[!0-9.]* | "" ) rm -rf "$stage"; echo "Unexpected version string: $version. Nothing was changed." >&2; return 1 ;;
+  esac
+  dest="$app/versions/$version"
+  if [ -e "$dest" ] && [ "$("$dest/fast-device-use" --version 2>/dev/null)" = "$version" ]; then
+    rm -rf "$stage"  # the same version is already there and may be running; keep it
+  else
+    if [ -e "$dest" ]; then mv "$dest" "$app/.trash-install-$$"; fi
+    mv "$stage/fast-device-use" "$dest"
+    rm -rf "$stage" "$app/.trash-install-$$"
+  fi
+  # Point current and ~/.local/bin at it, move a 0.2.0-style install over, remove versions nothing uses.
+  if ! "$dest/fast-device-use" update --activate; then
+    echo "Could not switch to $version. The previous install was left as it was." >&2
     return 1
   fi
-  rm -rf "$app.old"
-  ln -sf "$app/fast-device-use" "$bin/fast-device-use"
 
   case ":$PATH:" in
     *":$bin:"*) ;;
@@ -108,7 +119,8 @@ main() {
       ;;
   esac
 
-  echo "Installed $version to $app"
+  echo "Installed $version to $dest"
+  echo "Updates install automatically once a day (turn off with FAST_DEVICE_USE_AUTO_UPDATE=0)."
   if [ "$(uname -s)" = Darwin ]; then
     echo "First run: allow Screen Recording and Accessibility for your terminal in System Settings > Privacy & Security."
   fi

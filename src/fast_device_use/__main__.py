@@ -4,6 +4,7 @@
   fast-device-use mcp                          MCP 서버(stdio)
   fast-device-use run <scenario.yaml>          시나리오 실행 · status · stop · resume
   fast-device-use voice <listen|status|say>    음성(macOS)
+  fast-device-use update [--check]             새 버전 받기 · 확인만
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import sys
 
 from fast_device_use import __version__
 
-SUBCOMMANDS = {"mcp": "server", "run": "cli", "voice": "voice", "overlay": "overlay"}
+SUBCOMMANDS = {"mcp": "server", "run": "cli", "voice": "voice", "overlay": "overlay", "update": "update"}
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -23,6 +24,8 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["--version"]:
         print(__version__)
         return
+    from fast_device_use import update
+    update.startup(args)  # 설치한 실행 파일이면 이 버전 폴더를 쓰고 있다고 표시한다
     name = SUBCOMMANDS.get(args[0]) if args else None
     sys.argv = [f"fast-device-use {args[0]}" if name else "fast-device-use", *(args[1:] if name else args)]
     importlib.import_module(f"fast_device_use.{name or 'web'}").main()
