@@ -4,15 +4,15 @@
 
 # fast-device-use
 
-**fast-device-use quickly operates other phones, tablets and computers for you.** Watch a device screen in a browser and tap on it; AI agents use the same engine over MCP. It is fast because only changed screens travel.
+fast-device-use operates other phones, tablets and computers for you, and does it quickly. You can watch a device screen in a browser and tap on it, and AI agents drive the same engine over MCP. It is fast because it only sends what changed on the screen.
 
-What has been verified differs by platform. Read [Platform support](#platform-support) first.
+How much has been verified differs from platform to platform, so please check [Platform support](#platform-support) first.
 
 ![fast-device-use](docs/media/en/architecture.gif)
 
 ## How fast
 
-Measured on an Apple M1 (macOS) on 2026-12-28, model time excluded.
+These numbers were measured on an Apple M1 running macOS on 2026-12-28. Model response time is not included.
 
 | Item | Before | After |
 |---|---|---|
@@ -24,13 +24,13 @@ Measured on an Apple M1 (macOS) on 2026-12-28, model time excluded.
 | Model calls | 5 | 2 |
 | Screen change detection (screenshot loop → stream) | 280 ms | 28 ms |
 
-On 2026-12-29 the tap round trip on macOS went from 791 ms to 172 ms on a busy machine. Bottlenecks, method and the list of remaining improvements are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) (Korean, with an English summary).
+On 2026-12-29 the tap round trip on a busy Mac dropped from 791 ms to 172 ms. [docs/PERFORMANCE.md](docs/PERFORMANCE.md) describes the bottlenecks, how they were measured and what is still left to improve (in Korean, with an English summary).
 
 ![How fast](docs/media/en/before-after.gif)
 
-In a second round, window capture went from 512 ms to 102 ms and finding an English word on screen from 850 ms to 162 ms (median of 5 alternating pairs).
+A second round brought window capture down from 512 ms to 102 ms, and finding an English word on screen from 850 ms to 162 ms. Both are medians of 5 alternating pairs.
 
-In a third round (2026-12-30, load average above 200, median of 5 alternating pairs): finding the same Korean target again went from 6,679 ms to 442 ms, capturing a window from 1,571 ms to 1,057 ms (20 pairs), and acting plus checking the result from 2 tool calls (2,866 ms) to 1 (1,563 ms).
+The third round was measured on 2026-12-30 with a load average above 200, taking the median of 5 alternating pairs. Finding the same Korean target a second time went from 6,679 ms to 442 ms. Window capture, measured over 20 pairs, went from 1,571 ms to 1,057 ms. Acting and then checking the result used to take 2 tool calls and 2,866 ms; it now takes 1 call and 1,563 ms.
 
 ## Why it is fast
 
@@ -40,11 +40,11 @@ In a third round (2026-12-30, load average above 200, median of 5 alternating pa
 
 ![relay](docs/media/en/relay.gif)
 
-Video originals (mp4) are in `docs/media/<language>/`; the Remotion source is in `video/`.
+The original mp4 videos are in `docs/media/<language>/`, and the Remotion code that renders them is in `video/`.
 
 ## Platform support
 
-**Verified** = run on real hardware. **CI** = passes on GitHub Actions runners only, not on a real desktop. **Unverified** = code exists, never run. — = not available.
+In the table, Verified means it has been run on real hardware. CI means it passes on GitHub Actions runners but has not been checked on a real desktop. Unverified means the code exists but has never been run, and — means the feature is not there.
 
 | Feature | macOS | Windows | Linux (X11) |
 |---|---|---|---|
@@ -62,11 +62,11 @@ Video originals (mp4) are in `docs/media/<language>/`; the Remotion source is in
 
 ## Install and run
 
-No Python or uv needed. The installer puts one self-contained folder in your user directory without sudo or admin rights and checks its SHA-256 first. Open a new terminal after installing.
+You don't need Python or uv. The installer puts one self-contained folder in your user directory, without sudo or admin rights, and only installs it if the SHA-256 matches. Open a new terminal once it finishes.
 
 ### macOS
 
-Checked on Apple Silicon with macOS 15 or later. On first run, allow **Screen Recording** and **Accessibility** for your terminal (System Settings > Privacy & Security). Use Homebrew **or** curl.
+This has been checked on Apple Silicon with macOS 15 or later. The first time you run it, allow **Screen Recording** and **Accessibility** for your terminal under System Settings > Privacy & Security. Install with either Homebrew or curl.
 
 ```bash
 brew install bamin0422/tap/fast-device-use
@@ -78,7 +78,7 @@ curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download
 
 ### Windows
 
-Windows 10 or 11, x64. Run in PowerShell. A normal process cannot send input to a window running as administrator.
+You need Windows 10 or 11 on x64. Run the command in PowerShell. A process without admin rights cannot send input to a window that is running as administrator.
 
 ```powershell
 irm https://github.com/bamin0422/fast-device-use/releases/latest/download/install.ps1 | iex
@@ -86,7 +86,7 @@ irm https://github.com/bamin0422/fast-device-use/releases/latest/download/instal
 
 ### Linux
 
-x64 with an **X11 session** and an EWMH window manager (GNOME, KDE, Xfce, Openbox …). Wayland sessions are not supported. Without a compositor, a covered window is captured with whatever covers it. Use curl **or** Homebrew.
+You need x64, an **X11 session** and a window manager that supports EWMH, such as GNOME, KDE, Xfce or Openbox. Wayland sessions are not supported. With compositing turned off, capturing a covered window also picks up whatever is on top of it. Install with either curl or Homebrew.
 
 ```bash
 curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download/install.sh | sh
@@ -116,7 +116,7 @@ $env:FAST_DEVICE_USE_UNINSTALL=1; irm https://github.com/bamin0422/fast-device-u
 
 ### For developers (run from source)
 
-You need [uv](https://docs.astral.sh/uv/) and the GitHub CLI. macOS also needs the Xcode command line tools; Linux needs a C compiler and Linux headers (for `evdev`).
+You need [uv](https://docs.astral.sh/uv/) and the GitHub CLI. On macOS you also need the Xcode command line tools. On Linux you need a C compiler and the Linux headers to build `evdev`.
 
 ```bash
 gh repo clone bamin0422/fast-device-use
@@ -126,7 +126,7 @@ uv run fast-device-use devices
 uv run fast-device-use serve
 ```
 
-macOS only: build the Swift helpers
+On macOS, also build the Swift helpers:
 
 ```bash
 sh scripts/build.sh
@@ -159,18 +159,18 @@ engine.scroll(dev.id, "down")
 claude mcp add fast-device-use -- fast-device-use mcp
 ```
 
-The model-driven `agent_task` tool and voice input need the source install or extra tools; everything else works from the installed program.
+The `agent_task` tool, where a model makes the decisions, and voice input need a source install or extra tools. Everything else works with the installed program.
 
-Tools: `status`, `list_targets`, `observe`, `act`, `stop`, `resume`, `run_scenario` and the voice tools. On Windows and Linux there is no accessibility tree or OCR yet, so the agent must click by coordinates, and `cmd` in key combinations means `ctrl`.
+The tools are `status`, `list_targets`, `observe`, `act`, `stop`, `resume`, `run_scenario` and the voice tools. Windows and Linux don't have an accessibility tree or OCR yet, so the agent has to click by coordinates there, and `cmd` in a key combination becomes `ctrl`.
 
 ## Security
 
-- The HTTP server binds to `127.0.0.1` only. There is no option to listen on `0.0.0.0` or another address. The MCP server uses stdio and opens no port.
-- Every run of `serve` creates a new random token. Requests without it, or with a `Host` other than `127.0.0.1`/`localhost`, get 403. There is nothing to configure.
-- Do not publish the port through a tunnel, reverse proxy or port forwarding. Anyone who has the URL with its token can see your screen and type into it, and there is no TLS or rate limit. For remote use, go through SSH port forwarding that only you can reach (`ssh -L`), and keep the same port number on both ends.
-- It does not click if another window covers the target point.
-- `stop` halts all input. Holding Esc and saying "stop" work on macOS only.
-- The MCP agent does not type text that looks like a password or token, and asks for the recipient in messenger and mail windows. HTTP input has neither check, so do not give the token to an agent.
+- The HTTP server listens on `127.0.0.1` only, and there is no option to use `0.0.0.0` or any other address. The MCP server talks over stdio and opens no port.
+- Each run of `serve` creates a new random token. A request without it, or with a `Host` other than `127.0.0.1`/`localhost`, gets a 403. There is nothing to configure.
+- Don't expose the port through a tunnel, reverse proxy or port forwarding. There is no TLS or rate limit, so anyone who has the URL with its token can see your screen and type into it. If you need remote access, use SSH port forwarding that only you can reach (`ssh -L`) and keep the same port number on both ends.
+- If another window is covering the target point, it does not click.
+- `stop` halts all input. Stopping by holding Esc or by saying "stop" works on macOS only.
+- The MCP agent won't type text that looks like a password or token, and in messenger and mail windows it asks you to confirm the recipient. HTTP input has neither check, so don't give the token to an agent.
 
 ## Tests
 
@@ -180,7 +180,7 @@ uv run python scripts/smoke.py                  # whole engine flow with a test 
 uv run python scripts/latency_bench.py          # latency per stage (macOS)
 ```
 
-Design: [docs/DESIGN.md](docs/DESIGN.md). Research on models and streaming: [docs/RESEARCH.md](docs/RESEARCH.md) (both in Korean).
+The design is described in [docs/DESIGN.md](docs/DESIGN.md), and the research on models and streaming is in [docs/RESEARCH.md](docs/RESEARCH.md). Both are written in Korean.
 
 ## License
 
