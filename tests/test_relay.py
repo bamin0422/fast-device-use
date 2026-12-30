@@ -407,6 +407,7 @@ esac
         self.assertEqual((r2.mode, "폴링" in (r2.note or "")), ("poll", True))
 
     def test_stream_that_dies_after_a_change_does_not_hand_over_its_last_frame(self):
+        self.patch(relay, "MAX_RESTARTS", new=0)  # 다시 띄우지 않을 때(거듭 끊긴 기기)
         self.decoder(f"cat '{self.dir / 'f1'}'\nsleep 0.3\ncat '{self.dir / 'f2'}'\nexit 2\n")
         r, _ = relay.use(AWIN)
         r.current(float("-inf"))
@@ -415,6 +416,61 @@ esac
         f, why = r.settled(start, end, 2.0)
         self.assertIsNone(f)  # 끊긴 흐름의 마지막 프레임 대신 단발 캡처로 넘긴다
         self.assertIn("멈췄습니다", why)
+
+    def runs(self, *bodies: str) -> None:
+        """디코더가 n 번째로 뜰 때 bodies[n] 을 돈다(마지막 것을 되풀이)."""
+        count = self.dir / "count"
+        cases = "".join(f"  {i + 1}) {body};;\n" for i, body in enumerate(bodies[:-1]))
+        self.decoder(f"n=$(( $(cat '{count}' 2>/dev/null || echo 0) + 1 )); echo $n > '{count}'\n"
+                     f"case $n in\n{cases}  *) {bodies[-1]};;\nesac\n")
+
+    def test_stream_that_breaks_is_restarted_and_the_reason_is_kept(self):
+        # 실제 디코더는 프레임 중간에서 입력이 멈추면 이 메시지를 남기고 코드 2 로 끝난다(RealDecoder)
+        self.runs(f"cat '{self.dir / 'f1'}'; sleep 0.2; echo 'frame split across reads; restart the stream' >&2; exit 2",
+                  f"cat '{self.dir / 'f2'}'; while read -r line; do :; done")
+        r, _ = relay.use(AWIN)
+        r.current(float("-inf"))
+        deadline = time.monotonic() + 5
+        while r.restarts < 1 or len(self.calls("exec-out")) < 2 or r.live_since == float("inf"):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        self.assertTrue(r.alive)
+        self.assertEqual(r.mode, "android_stream")
+        self.assertIn("frame split across reads", r.last_break)
+        self.assertIn("코드 2", r.last_break)
+        res = observe.OBSERVER.observe(AWIN)
+        self.assertEqual((res["relay"]["mode"], res["relay"]["restarts"]), ("android_stream", 1))
+        self.assertIn("frame split", res["relay"]["last_break"])  # 결과에 끊긴 이유가 남는다
+        self.assertEqual(self.screen.calls, 0)  # 폴링·단발 캡처로 떨어지지 않았다
+
+    def test_action_during_the_gap_waits_for_the_new_stream(self):
+        # 조작 직후 흐름이 끊기고 0.6초 뒤 다시 붙는다. 끊기기 전 프레임을 조작 결과로 내면 안 된다
+        self.runs(f"cat '{self.dir / 'f1'}'; sleep 0.3; exit 2",
+                  f"sleep 0.6; cat '{self.dir / 'f2'}'; while read -r line; do :; done")
+        r, _ = relay.use(AWIN)
+        r.current(float("-inf"))
+        start = relay.begin_action(AWIN)
+        end = relay.note_action(AWIN)
+        f, state = r.settled(start, end, 3.0)
+        self.assertEqual(state, "changed")
+        self.assertGreaterEqual(f.mono, end)
+        self.assertEqual(color_of(f), (255, 255, 255))  # 새 흐름의 화면
+        self.assertEqual(r.restarts, 1)
+
+    def test_repeated_breaks_fall_back_to_polling_with_the_reason(self):
+        self.patch(relay, "MAX_RESTARTS", new=2)
+        self.runs(f"cat '{self.dir / 'f1'}'; sleep 0.1; echo 'stalled inside a start code' >&2; exit 2")
+        r, _ = relay.use(AWIN)
+        r.current(float("-inf"))
+        deadline = time.monotonic() + 8
+        while r.alive:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        self.assertIn("3번 끊겼습니다", r.reason)
+        self.assertIn("stalled inside a start code", r.reason)
+        r2, _ = relay.use(AWIN)
+        self.assertEqual(r2.mode, "poll")
+        self.assertIn("끊겼습니다", r2.note)
 
     def test_time_limit_end_is_spliced(self):
         self.patch(relay, "ANDROID_TIME_LIMIT", new=5)  # 끝나면 늘 시간 제한으로 본다
@@ -427,6 +483,52 @@ esac
         self.assertGreaterEqual(len(self.calls("exec-out")), 2)  # 이어 붙였다
         self.assertTrue(r.alive)
         self.assertGreaterEqual(len(self.calls("shell kill -INT 4242")), 1)
+
+
+H264_SAMPLE = Path(__file__).parent / "data" / "testsrc_320x640.h264"  # ffmpeg testsrc 2초, baseline, Annex-B
+
+
+@unittest.skipUnless(engine.H264_BIN.exists(), "native/bin 도우미가 없습니다(scripts/build.sh)")
+class RealDecoder(unittest.TestCase):
+    """실제 디코더 도우미: 프레임 중간에서 입력이 멈추면 반쯤 푼 화면 대신 끝난다(relay 가 다시 띄운다)."""
+
+    def feed(self, pause: float) -> tuple[int, int, str]:
+        import subprocess
+        data = H264_SAMPLE.read_bytes()
+        starts = [i for i in range(len(data) - 3) if data[i:i + 3] == b"\x00\x00\x01"]
+        k = max(range(len(starts) // 2, len(starts) - 1), key=lambda i: starts[i + 1] - starts[i])
+        cut = (starts[k] + starts[k + 1]) // 2  # 가장 큰 슬라이스의 가운데
+        p = subprocess.Popen([str(engine.H264_BIN), "320", "640"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE)
+        frames = []
+        t = threading.Thread(target=lambda: frames.extend(iter(lambda: engine.read_frame(p.stdout), None)), daemon=True)
+        t.start()
+        p.stdin.write(data[:cut])
+        p.stdin.flush()
+        time.sleep(pause)
+        try:
+            p.stdin.write(data[cut:])
+            p.stdin.flush()
+            time.sleep(0.3)
+            p.stdin.close()
+        except BrokenPipeError:
+            pass
+        p.wait(timeout=10)
+        t.join(5)
+        err = p.stderr.read().decode()
+        p.stdout.close()
+        p.stderr.close()
+        return p.returncode, len(frames), err
+
+    def test_whole_stream_decodes(self):
+        code, n, _ = self.feed(0.0)
+        self.assertEqual(code, 0)
+        self.assertGreaterEqual(n, 15)
+
+    def test_pause_inside_a_frame_ends_the_decoder(self):
+        code, _, err = self.feed(0.4)
+        self.assertEqual(code, 2)
+        self.assertIn("frame split across reads", err)
 
 
 class ModeChoice(unittest.TestCase):

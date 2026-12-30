@@ -41,6 +41,11 @@ ANDROID_STREAM = os.environ.get("FAST_DEVICE_USE_ANDROID_STREAM", "1") != "0"
 ANDROID_LAG_S = 0.25   # Android 연속 화면: 기기 인코딩·USB·디코딩 지연을 넉넉히 잡은 값
 ANDROID_TIME_LIMIT = 180  # screenrecord 한 번의 길이(Android 13 이하는 180초가 최대). 끝나면 이어 붙인다
 STREAM_RETRY_S = 60.0  # Android 연속 화면이 실패한 기기는 이 시간 동안 폴링한다
+# 흐름이 시간 제한 전에 끊기면 screenrecord 를 바로 다시 띄운다. RESTART_WINDOW_S 안에 MAX_RESTARTS 번을 넘게 끊기면
+# 그 기기는 폴링으로 돌아간다. 디코더는 프레임 중간에서 입력이 STALL_MS 넘게 멈추면(부하가 높을 때 USB·adb 전달 지연)
+# 반쯤 푼 화면을 내지 않으려고 스스로 끝나므로(native/fast_device_use_h264.swift), 다시 띄워 새 키 프레임부터 받는다.
+MAX_RESTARTS = int(os.environ.get("FAST_DEVICE_USE_STREAM_RESTARTS", "3"))
+RESTART_WINDOW_S = 60.0
 RETRY_S = 5.0          # 끊긴 relay 를 다시 띄우기 전에 단발 캡처로 지내는 시간
 WINDOW_CHECK_S = 2.0   # 스트림: 대상 창이 아직 있는지 보는 간격
 IDLE_REASON = "쓰지 않아 멈춤"
@@ -72,6 +77,26 @@ def _jpeg_frame(jpeg: bytes, win: dict, mono: float) -> Frame:
     gray = np.asarray(img.reduce(4), dtype=np.int16)
     return Frame(png=jpeg, win=win, scale=img.width / win["bounds"]["width"], gray=gray, mono=mono,
                  fmt="jpeg", size=(img.width, img.height))
+
+
+class _tail:
+    """프로세스 stderr 의 마지막 몇 줄을 따로 읽어 둔다(파이프가 차서 도우미가 멈추지 않게)."""
+
+    def __init__(self, pipe, keep: int = 400):
+        self.buf, self.keep = b"", keep
+        self.t = threading.Thread(target=self._run, args=(pipe,), daemon=True)
+        self.t.start()
+
+    def _run(self, pipe) -> None:
+        try:
+            for chunk in iter(lambda: pipe.read1(4096) if hasattr(pipe, "read1") else pipe.read(4096), b""):
+                self.buf = (self.buf + chunk)[-self.keep:]
+        except (OSError, ValueError):
+            pass
+
+    def text(self) -> str:
+        self.t.join(0.5)
+        return " ".join(self.buf.decode(errors="replace").split())
 
 
 class Relay:
@@ -108,6 +133,9 @@ class Relay:
         self._last_gray = None           # Android 연속 화면: 직전에 받은 프레임의 축소 흑백(프레임 사이 움직임)
         self.motions: deque[settle.Motion] = deque(maxlen=600)  # Android 연속 화면: 프레임마다의 움직임(멈춤 판정)
         self.settle_info: dict = {}      # 마지막 settled 판정의 근거(Q, 계속 움직이는 영역)
+        self.restarts = 0                # Android 연속 화면: 끊겨서 다시 띄운 횟수
+        self.last_break: str | None = None  # 마지막으로 끊긴 이유(디코더·adb 종료 코드와 메시지)
+        self._breaks: deque[float] = deque()
 
     # -- 수명 --
     def start(self) -> Relay:
@@ -249,17 +277,28 @@ class Relay:
         threading.Thread(target=run, name=f"relay-kick-{self.key}", daemon=True).start()
 
     def _run_android_stream(self) -> None:
-        """기기의 screenrecord H.264 흐름을 디코더 도우미로 풀어 받는다. 시간 제한으로 끝나면 이어 붙인다."""
+        """기기의 screenrecord H.264 흐름을 디코더 도우미로 풀어 받는다. 시간 제한으로 끝나면 이어 붙이고,
+        그 전에 끊기면 MAX_RESTARTS 번까지 바로 다시 띄운다. 다시 띄우는 동안 live_since 는 inf 라 조작 결과는
+        새 흐름의 프레임을 기다린다(끊기기 전 프레임을 조작 뒤 화면으로 내지 않는다)."""
         try:
             while not self._stop.is_set():
                 t0 = time.perf_counter()
-                got = self._android_stream_once()
+                got, why = self._android_stream_once()
                 if self._stop.is_set():
                     break
                 if not got:
-                    raise RuntimeError("screenrecord 가 화면을 보내지 않았습니다")
-                if time.perf_counter() - t0 < ANDROID_TIME_LIMIT - 10:
-                    raise RuntimeError("화면 흐름이 끊겼습니다")
+                    raise RuntimeError(f"screenrecord 가 화면을 보내지 않았습니다({why})")
+                now = time.perf_counter()
+                if now - t0 < ANDROID_TIME_LIMIT - 10:
+                    with self._cond:
+                        self.restarts += 1
+                        self.last_break = why
+                        self._breaks.append(now)
+                        while self._breaks and now - self._breaks[0] > RESTART_WINDOW_S:
+                            self._breaks.popleft()
+                        too_many = len(self._breaks) > MAX_RESTARTS
+                    if too_many:
+                        raise RuntimeError(f"화면 흐름이 {RESTART_WINDOW_S:g}초 안에 {len(self._breaks)}번 끊겼습니다({why})")
         except Exception as e:  # noqa: BLE001 - 부른 쪽이 폴링·단발 캡처로 돌아간다
             gone = not self._stop.is_set() and self.win["serial"] not in {
                 d["serial"] for d in android.list_devices(fresh=True)}
@@ -267,7 +306,8 @@ class Relay:
         finally:
             self.close("멈춤")
 
-    def _android_stream_once(self) -> bool:
+    def _android_stream_once(self) -> tuple[bool, str]:
+        """screenrecord 한 번. (화면을 받았는가, 끝난 이유)"""
         serial = self.win["serial"]
         b = self.win["bounds"]
         w, h = out_size(b["width"], b["height"])
@@ -290,13 +330,18 @@ class Relay:
                     break
                 line += c
             if not line.strip().isdigit():
-                return False
+                try:
+                    adb.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    pass
+                return False, f"adb 종료(코드 {adb.poll()})"
             remote = line.strip().decode()
             dec = subprocess.Popen([str(engine.H264_BIN), str(w), str(h)], stdin=adb.stdout,
-                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self._procs = [adb, dec]
+            err = _tail(dec.stderr)
             if self._stop.is_set():
-                return False
+                return False, "멈춤"
             while (frame := engine.read_frame(dec.stdout)) is not None:
                 head, body = frame
                 now = time.perf_counter()
@@ -304,7 +349,12 @@ class Relay:
                 # 그래야 조작 직전에 찍혀 조작 뒤에 도착한 프레임을 조작 결과로 쓰지 않는다.
                 self._publish(_raw_frame(body, head["w"], head["h"], self.win, now - self.lag), None, now)
                 got = True
-            return got
+            try:
+                dec.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+            msg = err.text()
+            return got, (f"디코더 종료(코드 {dec.poll()}" + (f": {msg}" if msg else "") + f"), adb 코드 {adb.poll()}")[:200]
         finally:
             self.live_since = float("inf")
             # 시간 제한으로 스스로 끝남(우리가 끝낸 것은 음수 코드): 같은 PID 를 다른 프로세스가 받았을 수 있어 신호를 보내지 않는다
@@ -323,7 +373,7 @@ class Relay:
                     p.wait(timeout=3)
                 except subprocess.TimeoutExpired:
                     pass
-                for pipe in (p.stdout,):
+                for pipe in (p.stdout, p.stderr):
                     if pipe:
                         try:
                             pipe.close()
@@ -591,7 +641,7 @@ def stop_all(reason: str = "종료") -> None:
 def active() -> list[dict]:
     with _LOCK:
         relays = list(_RELAYS.values())
-    return [{"target": ":".join(map(str, r.key)), "mode": r.mode, "frames": r.seq,
+    return [{"target": ":".join(map(str, r.key)), "mode": r.mode, "frames": r.seq, "restarts": r.restarts,
              "idle_s": round(time.perf_counter() - r.last_used, 1)} for r in relays if r.alive]
 
 

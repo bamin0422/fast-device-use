@@ -198,6 +198,8 @@ class Observer:
                         info["moving_bbox_grid"] = r.settle_info["moving_bbox_grid"]
                 if r.note:
                     info["note"] = r.note
+                if getattr(r, "restarts", 0):  # 연속 화면이 끊겨 다시 띄운 적이 있다
+                    info["restarts"], info["last_break"] = r.restarts, r.last_break
                 if f.mono < end and not r.complete:  # Mac 스트림이 조작 뒤 새 프레임을 보내지 않음: 바뀐 양이 문턱 아래일 수 있어 새로 찍는다
                     f = capture(win)
                     info["recaptured"] = True
