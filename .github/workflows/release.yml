@@ -82,4 +82,7 @@ jobs:
             sed "s#releases/latest/download'#releases/download/$TAG'#; s#releases/latest/download}#releases/download/$TAG}#" "$f" > "assets-dl/$f"
           done
           (cd assets-dl && sha256sum install.sh install.ps1 > installers.sha256)
+          # Homebrew bottle 과 체크섬을 채운 formula. bottle 이 없으면 Homebrew 가 Xcode 버전을 검사해 설치를 멈춘다.
+          # 만든 fast-device-use.rb 를 homebrew-tap 저장소의 Formula/ 에 그대로 옮기면 된다.
+          python3 scripts/make_bottles.py assets-dl "$TAG"
           gh release create "$TAG" assets-dl/* --title "$TAG" --generate-notes

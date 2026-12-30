@@ -62,11 +62,25 @@ fast-device-use は、ほかのスマートフォンやタブレット、パソ�
 
 ## インストールと実行
 
+### 対応バージョン
+
+| 対象 | 対応 | 実機で確認 | CI のみ | 未確認 |
+|---|---|---|---|---|
+| macOS（Apple Silicon） | 15.0 以降 | 27.2（install.sh、Homebrew bottle） | 15（リリースビルド） | 実機の 15、26 |
+| macOS（Intel） | 15.0 以降 | — | 15（リリースビルド） | 実機の Intel Mac |
+| Windows | 10、11（x64） | — | Windows Server 2025、x64 | Windows 10・11 のデスクトップ。Arm64 版のビルドはなく、Arm64 上の x64 エミュレーションも未確認です |
+| Linux | x86_64、glibc 2.35 以降、X11 セッション | — | Ubuntu 22.04（glibc 2.35）、Xvfb | 実機のデスクトップ。Wayland には対応していません。arm64 版のビルドはありません |
+| Android 端末 | 5.0（API 21）以降 | — | — | 各バージョン |
+| iPhone | Mac の iPhone ミラーリングを使うため Apple の条件に従います（macOS 15 以降、iOS 18 以降、Apple シリコンまたは T2 チップ搭載 Mac、一部地域では提供なし） | — | — | すべて |
+| Python（ソースからのインストール） | 3.12 以降 | 3.13（macOS の単体テスト） | 3.12 | 3.14 |
+
+最小バージョンの根拠: 同梱の macOS 用ヘルパー（`fast_device_use_stream`、`scu_fx`）は macOS 15.0 向けにビルドされています（`vtool -show-build`）。Linux 版に同梱の `libgcc_s` は `GLIBC_2.35` を必要とします。Android は 5.0 で追加された `adb exec-out` を使います。これより古いシステムでは、インストーラーは何もダウンロードせずに止まります。
+
 Python や uv を用意する必要はありません。インストーラーは sudo や管理者権限を使わず、ユーザーフォルダーの中だけにインストールします。その前に SHA-256 が一致するかを確認します。インストールが終わったら、ターミナルを開き直してください。
 
 ### macOS
 
-Apple Silicon の macOS 15 以降で動作を確認しています。初めて実行するときは、「システム設定 > プライバシーとセキュリティ」でターミナルに**画面収録**と**アクセシビリティ**を許可してください。インストールには Homebrew か curl のどちらかを使います。
+macOS 15.0 以降が必要です（上の表を参照）。初めて実行するときは、「システム設定 > プライバシーとセキュリティ」でターミナルに**画面収録**と**アクセシビリティ**を許可してください。インストールには Homebrew か curl のどちらかを使います。
 
 ```bash
 brew install bamin0422/tap/fast-device-use
@@ -113,6 +127,16 @@ curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download
 ```powershell
 $env:FAST_DEVICE_USE_UNINSTALL=1; irm https://github.com/bamin0422/fast-device-use/releases/latest/download/install.ps1 | iex
 ```
+
+### インストール時のエラー
+
+| メッセージ | 対処 |
+|---|---|
+| `brew install` が "Xcode … is below the minimum supported version" または "Your Command Line Tools are below the minimum supported version" で止まる | 0.1.2 には bottle がないため、Homebrew がソースビルドとみなして Xcode を検査します。bottle 入りのリリースが出るまでは curl でインストールしてください。Xcode を更新する必要はありません。 |
+| `needs macOS 15.0 or later`、`needs glibc 2.35 or later`、`needs Windows 10 or later (x64)`、`needs an x64 (AMD64) PC` | 上の表より古いシステムです。何もダウンロード・変更していません。 |
+| `Checksum mismatch` | ダウンロードしたファイルが壊れているか不完全です。インストーラーをもう一度実行してください。 |
+| `The downloaded program did not start` | 既存のインストールは変わっていません。表示されたメッセージを issue で知らせてください。 |
+| `Unsupported system` | この OS または CPU 向けのビルドはありません。 |
 
 ### 開発者向け（ソースから実行）
 

@@ -62,11 +62,25 @@ fast-device-use 是一个替你快速操作其他手机、平板和电脑的工�
 
 ## 安装与运行
 
+### 支持的版本
+
+| 对象 | 支持 | 已在真机验证 | 仅 CI | 未验证 |
+|---|---|---|---|---|
+| macOS（Apple Silicon） | 15.0 及以上 | 27.2（install.sh、Homebrew bottle） | 15（发布构建） | 真机上的 15、26 |
+| macOS（Intel） | 15.0 及以上 | — | 15（发布构建） | 真机 Intel Mac |
+| Windows | 10、11（x64） | — | Windows Server 2025，x64 | Windows 10、11 桌面版。没有 Arm64 构建，也未验证 Arm64 上的 x64 模拟 |
+| Linux | x86_64，glibc 2.35 及以上，X11 会话 | — | Ubuntu 22.04（glibc 2.35），Xvfb | 真实桌面。不支持 Wayland。没有 arm64 构建 |
+| Android 设备 | 5.0（API 21）及以上 | — | — | 各个版本 |
+| iPhone | 通过 Mac 的 iPhone 镜像操作，因此须满足 Apple 的条件（macOS 15 及以上、iOS 18 及以上、Apple 芯片或配备 T2 芯片的 Mac，部分地区不提供） | — | — | 全部 |
+| Python（源码安装） | 3.12 及以上 | 3.13（macOS 单元测试） | 3.12 | 3.14 |
+
+最低版本的依据：随附的 macOS 辅助程序（`fast_device_use_stream`、`scu_fx`）按 macOS 15.0 构建（`vtool -show-build`）。Linux 包中随附的 `libgcc_s` 需要 `GLIBC_2.35`。Android 使用 5.0 起才有的 `adb exec-out`。系统低于这些版本时，安装脚本不会下载任何文件并直接停止。
+
 不用事先安装 Python 或 uv。安装脚本不需要 sudo 或管理员权限，只安装到当前用户目录，并且要 SHA-256 校验通过才会安装。装好后请重新打开一个终端。
 
 ### macOS
 
-已在搭载 Apple Silicon、系统为 macOS 15 及以上的环境中验证过。第一次运行时，请在“系统设置 > 隐私与安全性”中为终端开启**屏幕录制**和**辅助功能**权限。用 Homebrew 或 curl 安装都可以。
+需要 macOS 15.0 及以上（见上表）。第一次运行时，请在“系统设置 > 隐私与安全性”中为终端开启**屏幕录制**和**辅助功能**权限。用 Homebrew 或 curl 安装都可以。
 
 ```bash
 brew install bamin0422/tap/fast-device-use
@@ -113,6 +127,16 @@ curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download
 ```powershell
 $env:FAST_DEVICE_USE_UNINSTALL=1; irm https://github.com/bamin0422/fast-device-use/releases/latest/download/install.ps1 | iex
 ```
+
+### 安装错误
+
+| 信息 | 处理方法 |
+|---|---|
+| `brew install` 因 "Xcode … is below the minimum supported version" 或 "Your Command Line Tools are below the minimum supported version" 而停止 | 0.1.2 没有 bottle，Homebrew 把它当作源码构建并检查 Xcode。在带 bottle 的版本发布之前，请用 curl 安装。不需要升级 Xcode。 |
+| `needs macOS 15.0 or later`、`needs glibc 2.35 or later`、`needs Windows 10 or later (x64)`、`needs an x64 (AMD64) PC` | 系统低于上表的要求。没有下载或更改任何文件。 |
+| `Checksum mismatch` | 下载的文件损坏或不完整。请重新运行安装脚本。 |
+| `The downloaded program did not start` | 原有安装没有变化。请把输出的信息提交到 issue。 |
+| `Unsupported system` | 没有适用于该操作系统或 CPU 的构建。 |
 
 ### 开发者（从源码运行）
 

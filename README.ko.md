@@ -62,11 +62,25 @@ fast-device-use는 다른 폰, 태블릿, 컴퓨터를 대신 빠르게 눌러 �
 
 ## 설치와 실행
 
+### 지원 버전
+
+| 대상 | 지원 | 실제 기기에서 확인함 | CI만 | 확인 안 함 |
+|---|---|---|---|---|
+| macOS, Apple Silicon | 15.0 이상 | 27.2 (install.sh, Homebrew bottle) | 15 (릴리스 빌드) | 실제 기기의 15, 26 |
+| macOS, Intel | 15.0 이상 | — | 15 (릴리스 빌드) | 실제 Intel Mac |
+| Windows | 10, 11 (x64) | — | Windows Server 2025, x64 | Windows 10·11 데스크톱. Arm64용 빌드는 없고, Arm64의 x64 에뮬레이션도 확인하지 않았습니다 |
+| Linux | x86_64, glibc 2.35 이상, X11 세션 | — | Ubuntu 22.04(glibc 2.35), Xvfb | 실제 데스크톱. Wayland는 지원하지 않습니다. arm64용 빌드는 없습니다 |
+| Android 기기 | 5.0(API 21) 이상 | — | — | 버전별 동작 |
+| iPhone | Mac의 iPhone 미러링을 거치므로 Apple의 조건을 따릅니다(macOS 15 이상, iOS 18 이상, Apple Silicon 또는 T2 칩 Mac, 일부 지역 미제공) | — | — | 전체 |
+| Python (소스 설치) | 3.12 이상 | 3.13 (macOS 단위 시험) | 3.12 | 3.14 |
+
+최소 버전의 근거는 다음과 같습니다. macOS용 도우미(`fast_device_use_stream`, `scu_fx`)는 macOS 15.0용으로 빌드됩니다(`vtool -show-build`). Linux 묶음의 `libgcc_s`는 `GLIBC_2.35`가 필요합니다. Android는 5.0부터 생긴 `adb exec-out`을 씁니다. 시스템이 이보다 오래되면 설치 스크립트는 아무것도 받지 않고 멈춥니다.
+
 Python이나 uv를 미리 설치할 필요는 없습니다. 설치 스크립트는 sudo나 관리자 권한을 쓰지 않으며 사용자 폴더 안에만 설치합니다. 받은 파일은 SHA-256이 맞아야 설치합니다. 설치가 끝나면 터미널을 새로 열어 주세요.
 
 ### macOS
 
-Apple Silicon에 macOS 15 이상인 환경에서 확인했습니다. 처음 실행할 때는 시스템 설정의 개인정보 보호 및 보안에서 터미널에 화면 기록과 손쉬운 사용 권한을 허용해 주세요. 설치는 Homebrew와 curl 가운데 하나를 쓰면 됩니다.
+macOS 15.0 이상이 필요합니다(위 표 참고). 처음 실행할 때는 시스템 설정의 개인정보 보호 및 보안에서 터미널에 화면 기록과 손쉬운 사용 권한을 허용해 주세요. 설치는 Homebrew와 curl 가운데 하나를 쓰면 됩니다.
 
 ```bash
 brew install bamin0422/tap/fast-device-use
@@ -113,6 +127,16 @@ curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download
 ```powershell
 $env:FAST_DEVICE_USE_UNINSTALL=1; irm https://github.com/bamin0422/fast-device-use/releases/latest/download/install.ps1 | iex
 ```
+
+### 설치 오류
+
+| 메시지 | 해결 |
+|---|---|
+| `brew install`이 "Xcode … is below the minimum supported version" 또는 "Your Command Line Tools are below the minimum supported version"으로 멈춤 | 0.1.2에는 bottle이 없어 Homebrew가 소스 빌드로 보고 Xcode를 검사합니다. bottle이 들어간 릴리스가 나오기 전까지는 curl로 설치하십시오. Xcode를 올릴 필요는 없습니다. |
+| `needs macOS 15.0 or later`, `needs glibc 2.35 or later`, `needs Windows 10 or later (x64)`, `needs an x64 (AMD64) PC` | 위 표보다 오래된 시스템입니다. 아무것도 받거나 바꾸지 않았습니다. |
+| `Checksum mismatch` | 받은 파일이 손상되었거나 덜 받았습니다. 설치 스크립트를 다시 실행하십시오. |
+| `The downloaded program did not start` | 기존 설치는 그대로입니다. 출력된 메시지를 이슈로 알려 주십시오. |
+| `Unsupported system` | 이 OS나 CPU용 빌드가 없습니다. |
 
 ### 개발자용 (소스에서 실행)
 

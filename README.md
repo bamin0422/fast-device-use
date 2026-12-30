@@ -62,11 +62,25 @@ In the table, Verified means it has been run on real hardware. CI means it passe
 
 ## Install and run
 
+### Supported versions
+
+| Target | Supported | Checked on real hardware | CI only | Not checked |
+|---|---|---|---|---|
+| macOS, Apple Silicon | 15.0 or later | 27.2 (install.sh, Homebrew bottle) | 15 (release build) | 15 and 26 on real hardware |
+| macOS, Intel | 15.0 or later | — | 15 (release build) | Real Intel Macs |
+| Windows | 10 or 11, x64 | — | Windows Server 2025, x64 | Windows 10 and 11 desktops. There is no Arm64 build, and x64 emulation on Arm64 has not been checked |
+| Linux | x86_64, glibc 2.35 or later, X11 session | — | Ubuntu 22.04 (glibc 2.35) under Xvfb | Real desktops. Wayland is not supported. There is no arm64 build |
+| Android device | 5.0 (API 21) or later | — | — | Each Android version |
+| iPhone | Through iPhone Mirroring on a Mac, so Apple's requirements apply (macOS 15 or later, iOS 18 or later, Apple silicon or a Mac with the T2 chip, not offered in every region) | — | — | All |
+| Python (source install) | 3.12 or later | 3.13 (unit tests on macOS) | 3.12 | 3.14 |
+
+Where the minimums come from: the bundled macOS helpers (`fast_device_use_stream`, `scu_fx`) are built for macOS 15.0 (`vtool -show-build`). The bundled `libgcc_s` on Linux needs `GLIBC_2.35`. Android needs `adb exec-out`, which arrived in Android 5.0. The installers stop before downloading anything when the system is older.
+
 You don't need Python or uv. The installer puts one self-contained folder in your user directory, without sudo or admin rights, and only installs it if the SHA-256 matches. Open a new terminal once it finishes.
 
 ### macOS
 
-This has been checked on Apple Silicon with macOS 15 or later. The first time you run it, allow **Screen Recording** and **Accessibility** for your terminal under System Settings > Privacy & Security. Install with either Homebrew or curl.
+It needs macOS 15.0 or later (see the table above). The first time you run it, allow **Screen Recording** and **Accessibility** for your terminal under System Settings > Privacy & Security. Install with either Homebrew or curl.
 
 ```bash
 brew install bamin0422/tap/fast-device-use
@@ -113,6 +127,16 @@ curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download
 ```powershell
 $env:FAST_DEVICE_USE_UNINSTALL=1; irm https://github.com/bamin0422/fast-device-use/releases/latest/download/install.ps1 | iex
 ```
+
+### Install errors
+
+| Message | What to do |
+|---|---|
+| `brew install` stops with "Xcode … is below the minimum supported version" or "Your Command Line Tools are below the minimum supported version" | Version 0.1.2 has no bottle, so Homebrew treats it as a source build and checks Xcode. Until a release with bottles is out, install with curl. You do not need to update Xcode. |
+| `needs macOS 15.0 or later`, `needs glibc 2.35 or later`, `needs Windows 10 or later (x64)`, `needs an x64 (AMD64) PC` | The system is older than the table above allows. Nothing was downloaded or changed. |
+| `Checksum mismatch` | The download is damaged or incomplete. Run the installer again. |
+| `The downloaded program did not start` | The existing install was not changed. Report the printed message in an issue. |
+| `Unsupported system` | There is no build for this OS or CPU. |
 
 ### For developers (run from source)
 

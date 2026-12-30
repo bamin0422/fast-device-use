@@ -45,6 +45,20 @@ Android 글자 입력은 입력 전후에 화면 구조를 읽어 확인하므�
 
 macOS의 `CGWindowListCreateImage`를 쓸 수 없어 `screencapture`로 넘어가는 경우와, 시나리오 실행의 `runs/` 기록은 파일을 씁니다. 앞의 것은 캡처 직후 지우며, 그 사이에 SIGKILL을 받으면 파일이 남을 수 있습니다.
 
+## 설치 경로 수정 (v0.1.2 다음)
+
+| 시나리오 | 환경 | 결과 |
+|---|---|---|
+| v0.1.2 formula(bottle 없음)를 로컬 시험 tap으로 설치 | macOS 27.2.1 arm64, Xcode 16.2 | 재현: Command Line Tools가 낡았다며 멈춤 |
+| `scripts/make_bottles.py`로 v0.1.2 릴리스 파일에서 만든 bottle formula를 같은 방법으로 설치 | 같은 Mac | 통과. `arm64_sequoia` bottle을 macOS 27에 부었고(`poured_from_bottle: true`), `--version`과 `devices`가 동작. 시험 뒤 설치·tap·캐시를 지움 |
+| 같은 입력으로 bottle을 두 번 만들어 체크섬 비교 | 같은 Mac | 같음 |
+| install.sh: 정상 설치, 재설치, 제거 | 같은 Mac, 임시 HOME | 통과 |
+| install.sh: macOS 14.6, glibc 2.31, glibc 없음(musl)으로 꾸민 환경 | 같은 Mac, 가짜 `sw_vers`·`uname`·`getconf` | 받기 전에 필요한 버전과 현재 버전을 알리고 멈춤 |
+| install.sh: 실행되지 않는 파일이 든 압축(체크섬은 맞음) | 같은 Mac | 기존 설치를 그대로 두고 멈춤 |
+| install.ps1의 버전 검사와 교체 순서 | — | 확인 못 함. 이 Mac에 PowerShell이 없습니다. 릴리스 워크플로의 Windows 단계에서 돕니다 |
+
+bottle 쪽 근거는 이 Mac의 Homebrew 7.0.24 소스입니다. bottle이 없으면 `FormulaInstaller#install`이 `perform_build_from_source_checks`(Xcode·CLT 최소 버전 검사)를 부르고, macOS에서는 같은 아키텍처의 더 오래된 macOS용 bottle을 새 macOS에도 씁니다(`find_older_compatible_tag`). bottle 내려받기 주소의 파일 이름은 대시 하나(`fast-device-use-0.1.2.arm64_sequoia.bottle.tar.gz`)입니다. `bamin0422/tap`에는 `attestations.json`이 없고 bottle이 GitHub Packages에 있지 않으므로, Homebrew는 이 tap의 bottle을 출처 증명 없이 설치합니다(`UnsupportedTapError`). `brew tap-new`가 만든 시험 tap에는 이 파일이 기본으로 들어 있어, 시험 때 실제 tap과 같게 지웠습니다.
+
 ## 아직 확인하지 않은 것
 
 - 공개 저장소에서 `releases/latest/download` 주소와 `brew install`로 받는 설치. 저장소가 비공개라 확인할 수 없습니다.
