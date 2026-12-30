@@ -6,7 +6,7 @@
         ...
     engine.tap(dev.id, 0.5, 0.5)          # 좌표는 화면 크기에 대한 비율(0~1)
 
-기기 id 는 'window:<번호>'(Mac 창, iPhone 미러링 창 포함) 또는 'android:<일련번호>' 다.
+기기 id 는 'window:<번호>'(Mac 창, iPhone 미러링 창 포함), 'android:<일련번호>', 'ios:<UDID>'(케이블 iPhone·시뮬레이터, WDA) 다.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ DESKTOP_KIND = {"darwin": "mac", "win32": "windows"}.get(sys.platform, "linux")
 class Device:
     id: str
     name: str
-    kind: str  # "mac" | "windows" | "linux" | "iphone" | "android"
+    kind: str  # "mac" | "windows" | "linux" | "iphone"(미러링 창) | "android" | "ios"(케이블·시뮬레이터, WDA)
     width: int
     height: int
 
@@ -46,6 +46,8 @@ def _wins(devices: bool = True) -> list[dict]:
 
 def _device(w: dict) -> Device:
     size = (int(w["bounds"]["width"]), int(w["bounds"]["height"]))
+    if w.get("platform") == "ios":
+        return Device(f"ios:{w['serial']}", f"{w['app_name']} {w['serial']}", "ios", *size)
     if w.get("serial"):
         return Device(f"android:{w['serial']}", f"Android {w['serial']}", "android", *size)
     kind = "iphone" if w["app_name"] in ("iPhone Mirroring", "iPhone 미러링") else DESKTOP_KIND
@@ -62,7 +64,7 @@ def devices_json() -> list[dict]:
 
 
 def _window(device_id: str) -> dict:
-    for w in _wins(devices=device_id.startswith("android:")):
+    for w in _wins(devices=device_id.startswith(("android:", "ios:"))):
         if _device(w).id == device_id:
             return w
     raise LookupError(f"기기를 찾지 못했습니다: {device_id}")

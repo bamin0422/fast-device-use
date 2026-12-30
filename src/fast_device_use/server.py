@@ -19,7 +19,7 @@ from fast_device_use.observe import OBSERVER
 
 SETTLE_S = 0.15
 mcp = FastMCP("fast-device-use", instructions=(
-    "Mac 창, Android 기기, iPhone 미러링 창을 대신 조작합니다. 순서: list_targets → observe → act(여러 동작을 한 번에, observe=true 면 결과 화면까지 함께 받음). "
+    "Mac 창, Android 기기, iPhone 미러링 창, 케이블로 연결한 iPhone(WDA)을 대신 조작합니다. 순서: list_targets → observe → act(여러 동작을 한 번에, observe=true 면 결과 화면까지 함께 받음). "
     "observe 는 대상마다 계속 도는 relay 의 최신 프레임에서 바뀐 영역만 잘라서 보내고, 바뀐 것이 없으면 이미지를 보내지 않습니다. "
     "접근성 트리 요약은 include_ax=true 로 요청할 때만 붙습니다. "
     "act 는 접근성 이름(element)이나 화면 글자(text)로 대상을 찾을 수 있으니, 확실하면 좌표 대신 그것을 쓰십시오. "
@@ -41,9 +41,10 @@ def _observation(res: dict) -> list:
 
 @mcp.tool()
 def status() -> str:
-    """준비 상태: 권한(읽기만), Android 기기, 중지 여부, 표시창, 음성, API 자격 증명 유무(값은 보이지 않음)."""
+    """준비 상태: 권한(읽기만), Android 기기, iPhone(WDA), 중지 여부, 표시창, 음성, API 자격 증명 유무(값은 보이지 않음)."""
     from fast_device_use import claude_loop
     info: dict = {"ready": driver.available(), "android": [d["serial"] for d in driver.android.list_devices()], "stopped": safety.stop_reason(),
+                  "ios": [d["title"] for d in driver.ios.list_devices()] if hasattr(driver, "ios") else [],
                   "relays": relay.active(),
                   "overlay": safety.overlay_running(), "voice_listening": voice.voice_running(),
                   "api_credentials_present": claude_loop.has_credentials(),

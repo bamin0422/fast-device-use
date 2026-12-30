@@ -5,6 +5,7 @@
   fast-device-use run <scenario.yaml>          시나리오 실행 · status · stop · resume
   fast-device-use voice <listen|status|say>    음성(macOS)
   fast-device-use update [--check]             새 버전 받기 · 확인만
+  fast-device-use ios <devices|setup|teams|build|start|stop|check>   케이블 iPhone·시뮬레이터(WDA) 준비
 """
 from __future__ import annotations
 
@@ -13,7 +14,8 @@ import sys
 
 from fast_device_use import __version__
 
-SUBCOMMANDS = {"mcp": "server", "run": "cli", "voice": "voice", "overlay": "overlay", "update": "update"}
+SUBCOMMANDS = {"mcp": "server", "run": "cli", "voice": "voice", "overlay": "overlay", "update": "update",
+               "ios": "ios_setup", "ios_setup": "ios_setup"}
 
 
 def main(argv: list[str] | None = None) -> None:

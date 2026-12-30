@@ -23,6 +23,8 @@ from fast_device_use import driver
 WIN = {"window_id": 7, "pid": 3, "app_name": "Editor", "title": "doc", "layer": 0, "z_index": 0,
        "bounds": {"x": 10.0, "y": 20.0, "width": 400.0, "height": 300.0}}
 PHONE = {**WIN, "window_id": -1, "pid": 0, "serial": "emu-1", "app_name": "Android", "title": "emu-1"}
+IPHONE = {**WIN, "window_id": -1000, "pid": 0, "serial": "SIM-1", "platform": "ios", "app_name": "iOS Simulator",
+          "title": "ios:SIM-1", "bounds": {"x": 0.0, "y": 0.0, "width": 400.0, "height": 800.0}}
 
 
 def shot(pid, window_id, out, max_dim=None):
@@ -463,6 +465,17 @@ class FxEffects(Patched):
             fx.phone_mark("emu-1", active=True, x=0.1, y=0.1)  # 끄면 남기지 않는다
         self.assertFalse(fx.phone_state("emu-1")["active"])
 
+    def test_ios_is_marked_for_the_viewer_like_android(self):
+        self.list_windows.return_value = [IPHONE]
+        with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "1"}):
+            res = actions.run_actions({"window_id": -1000}, [{"click": {"x": 100, "y": 200}}], prefetch=False)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(self.sent, [])  # Mac 화면에는 아무것도 그리지 않는다
+        pt = self.click.call_args.args[1:]
+        m = fx.phone_state("SIM-1")
+        self.assertFalse(m["active"])
+        self.assertEqual((m["tap"]["x"], m["tap"]["y"]), (round(pt[0] / 400, 4), round(pt[1] / 800, 4)))
+
     def test_viewer_reads_the_phone_mark(self):
         server_, url = web.serve(token="t")
         threading.Thread(target=server_.serve_forever, daemon=True).start()
@@ -486,6 +499,12 @@ class FxEffects(Patched):
         self.assertLess(m["age"], 5)
         self.assertEqual(get("window:7")[1], {"active": False})
         self.assertEqual(get("android:emu-1", token="x")[0], 403)
+        with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "1"}):
+            fx.phone_mark("SIM-1", active=True, x=0.5, y=0.75)
+        code, m = get("ios:SIM-1")
+        self.assertEqual(code, 200)
+        self.assertTrue(m["active"])
+        self.assertEqual((m["tap"]["x"], m["tap"]["y"]), (0.5, 0.75))
 
 
 class ModelLoop(Patched):

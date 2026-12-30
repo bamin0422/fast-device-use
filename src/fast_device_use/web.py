@@ -78,7 +78,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"frames": self.sent.get(device, 0), "error": self.errors.get(device)})
         if url.path == "/api/fx":
             device = query.get("device", "")
-            if not device.startswith("android:"):
+            if not device.startswith(("android:", "ios:")):
                 return self._json(200, {"active": False})
             return self._json(200, fx.phone_state(device.split(":", 1)[1]))
         if url.path == "/api/stream":

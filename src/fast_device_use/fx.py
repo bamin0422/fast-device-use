@@ -5,7 +5,7 @@ scu_fx 는 화면마다 투명 창을 띄워 좌표가 들어 있는 화면에 �
 바이너리가 없거나 죽으면 조용히 건너뛴다. 효과 창은 마우스를 통과시키고, observe 는 대상 창 하나만
 찍으므로 AI 가 받는 화면에 들어가지 않는다.
 
-Android 는 폰에 그리지 않는다. 누른 자리와 조작 중 여부를 상태 폴더의 작은 파일(phone_mark)에 남기면
+Android·케이블 iPhone(WDA)은 폰에 그리지 않는다. 누른 자리와 조작 중 여부를 상태 폴더의 작은 파일(phone_mark)에 남기면
 조작 화면(viewer.html)이 폰 틀에 커서와 테두리 빛으로 보여 준다.
 """
 from __future__ import annotations
@@ -89,7 +89,7 @@ def unframe(after: float = 0.0) -> None:
 def _phone_file(serial: str):
     safe = "".join(c if c.isalnum() else "_" for c in serial)[:40]
     tag = hashlib.sha1(serial.encode()).hexdigest()[:8]  # emu-1 과 emu_1 이 같은 파일이 되지 않게
-    return safety.STATE / f"fx-android-{safe}-{tag}.json"
+    return safety.STATE / f"fx-phone-{safe}-{tag}.json"
 
 
 def _read(f) -> dict:

@@ -17,7 +17,7 @@ import Quartz
 from AppKit import NSApplicationActivateIgnoringOtherApps, NSRunningApplication
 from PIL import Image
 
-from fast_device_use import android
+from fast_device_use import android, ios
 
 
 class DriverError(RuntimeError):
@@ -65,11 +65,19 @@ def list_windows(app: str | None = None, pid: int | None = None, on_screen_only:
                     "z_index": len(out),
                     "bounds": {"x": float(b["X"]), "y": float(b["Y"]),
                                "width": float(b["Width"]), "height": float(b["Height"])}})
-    if devices and not pid and (not app or app.lower() in "android"):
-        out.extend(android.list_devices())
+    if devices and not pid:
+        if not app or app.lower() in "android":
+            out.extend(android.list_devices())
+        if not app or app.lower() in ("ios", "ios simulator"):  # 케이블 iPhone·시뮬레이터(WDA, ios.py). Mac 의 Simulator·iPhone 미러링 창과 겹치지 않게 정확히 맞춘다
+            out.extend(ios.list_devices())
     elif devices and pid == 0:
-        out = android.list_devices()
+        out = android.list_devices() + ios.list_devices()
     return out
+
+
+def device_module(win: dict):
+    """기기 창의 백엔드: iPhone 이면 ios, 아니면 android."""
+    return ios if win.get("platform") == "ios" else android
 
 
 def window_title(window_id: int) -> str:
@@ -78,7 +86,18 @@ def window_title(window_id: int) -> str:
     return str(info[0].get("kCGWindowName") or "") if info else ""
 
 
+def device_of(window_id: int) -> tuple:
+    """(백엔드 모듈, 일련번호·UDID). iPhone 은 -1001 아래 번호를 쓴다."""
+    if window_id <= -1000:
+        dev = next((w for w in ios.list_devices() if w["window_id"] == window_id), None)
+        if not dev:
+            raise DriverError("iPhone 연결이 끊겼거나 WDA 가 멈췄습니다. fast-device-use ios check 로 확인하십시오.")
+        return ios, dev["serial"]
+    return android, serial_of(window_id)
+
+
 def serial_of(window_id: int) -> str:
+    """Android 기기의 일련번호."""
     dev = next((w for w in android.list_devices() if w["window_id"] == window_id), None)
     if not dev:
         raise DriverError("Android 기기 연결이 끊겼습니다.")
@@ -89,8 +108,14 @@ def window_screenshot(pid: int, window_id: int, out: str | io.BytesIO, max_dim: 
     """창 하나를 PNG 로 out(경로 또는 BytesIO)에 쓴다(가려져 있어도 그 창만). max_dim 은 긴 변 픽셀 상한."""
     t0 = time.perf_counter()
     if window_id < 0:
-        serial = serial_of(window_id)
-        android.screenshot(serial, out)
+        mod, serial = device_of(window_id)
+        try:
+            if mod is ios:
+                ios.screenshot(serial, out, max_dim)
+            else:
+                android.screenshot(serial, out)
+        except ios.IosError as e:
+            raise DriverError(str(e)) from e
         _shrink(out, max_dim)
         return {"window_title": serial}
     img = _capture_window(window_id)
@@ -179,7 +204,8 @@ def window_elements(pid: int, window_id: int, query: str | None = None,
     q = (query or "").replace(" ", "").lower()
     out: list[dict] = []
     if window_id < 0:
-        for e in android.elements(serial_of(window_id)):
+        mod, serial = device_of(window_id)
+        for e in mod.elements(serial):
             if q in (e["label"] + e["description"]).replace(" ", "").lower():
                 out.append(e)
         return "", out[:max_elements], {}
@@ -262,7 +288,7 @@ def click_screen_point(win: dict, sx: float, sy: float, *, count: int = 1, glide
     """대상 앱을 앞으로 가져온 뒤 포인터를 옮겨 누른다. 다른 앱 창이 가리고 있으면 누르지 않는다."""
     if win.get("serial"):
         for _ in range(count):
-            android.tap(win["serial"], sx, sy)
+            _device_call(win, "tap", sx, sy)
         return
     activate(win["pid"])
     top = pid_at(sx, sy)
@@ -284,6 +310,14 @@ def click_screen_point(win: dict, sx: float, sy: float, *, count: int = 1, glide
             time.sleep(0.012)
 
 
+def _device_call(win: dict, name: str, *args, **kw):
+    """Android·iPhone 조작. iPhone 오류는 DriverError 로 바꿔 act 가 실패로 보고하게 한다."""
+    try:
+        return getattr(device_module(win), name)(win["serial"], *args, **kw)
+    except ios.IosError as e:
+        raise DriverError(str(e)) from e
+
+
 def _require_front(win: dict) -> None:
     if frontmost_pid() != win["pid"] and not activate(win["pid"]):
         raise DriverError("대상 앱이 맨 앞이 아니어서 입력하지 않았습니다.")
@@ -291,7 +325,7 @@ def _require_front(win: dict) -> None:
 
 def type_text(win: dict, text: str, seen=None) -> bool | None:
     if win.get("serial"):
-        return android.type_text(win["serial"], text, seen=seen)
+        return _device_call(win, "type_text", text, seen=seen)
     _require_front(win)
     for ch in text:
         for down in (True, False):
@@ -311,7 +345,7 @@ MODS = {"cmd": Quartz.kCGEventFlagMaskCommand, "shift": Quartz.kCGEventFlagMaskS
 
 def press_key(win: dict, key: str, modifiers: list[str] | None = None) -> None:
     if win.get("serial"):
-        return android.press_key(win["serial"], key)
+        return _device_call(win, "press_key", key)
     code = KEYS.get(key.lower())
     if code is None:
         raise DriverError(f"모르는 키: {key}")
@@ -330,7 +364,7 @@ def scroll(win: dict, direction: str, amount: int = 3) -> None:
         w, h = win["bounds"]["width"], win["bounds"]["height"]
         dx, dy = {"up": (0, 1), "down": (0, -1), "left": (1, 0), "right": (-1, 0)}[direction]
         step = min(0.4, 0.1 * amount)
-        return android.swipe(win["serial"], w / 2, h / 2, w / 2 + dx * w * step, h / 2 + dy * h * step)
+        return _device_call(win, "swipe", w / 2, h / 2, w / 2 + dx * w * step, h / 2 + dy * h * step)
     _require_front(win)
     dy = {"up": amount, "down": -amount}.get(direction, 0)
     dx = {"left": amount, "right": -amount}.get(direction, 0)

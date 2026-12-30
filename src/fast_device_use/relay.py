@@ -27,7 +27,7 @@ from dataclasses import replace
 import numpy as np
 from PIL import Image
 
-from fast_device_use import android, driver, engine, safety, settle
+from fast_device_use import android, driver, engine, ios, safety, settle
 from fast_device_use.observe import MAX_DIM, Frame, capture
 
 ENABLED = os.environ.get("FAST_DEVICE_USE_RELAY", "1") != "0"
@@ -55,7 +55,9 @@ QUIET_REASONS = (IDLE_REASON, RESIZED_REASON)  # 실패가 아니므로 다음 �
 
 
 def key_of(win: dict) -> tuple:
-    return ("android", win["serial"]) if win.get("serial") else ("window", win["window_id"])
+    if win.get("serial"):
+        return ("ios" if win.get("platform") == "ios" else "android", win["serial"])
+    return ("window", win["window_id"])
 
 
 def out_size(width: float, height: float) -> tuple[int, int]:
@@ -557,9 +559,12 @@ def use(win: dict) -> tuple[Relay | None, str | None]:
         if failed and now - failed[0] < RETRY_S:
             return None, f"relay 가 끊겨 단발 캡처로 바꿨습니다: {failed[1]}"
         _FAILED.pop(k, None)
-        mode, note = _mode_for(win, now)
-        r = Relay(win, mode=mode)
-        r.note = note
+        if win.get("platform") == "ios":  # WDA MJPEG(ios.py). 끊기면 위의 _FAILED 로 RETRY_S 동안 단발 캡처한다
+            r = ios.make_relay(win)
+        else:
+            mode, note = _mode_for(win, now)
+            r = Relay(win, mode=mode)
+            r.note = note
         _RELAYS[k] = r.start()
         return r, None
 
@@ -641,7 +646,8 @@ def stop_all(reason: str = "종료") -> None:
 def active() -> list[dict]:
     with _LOCK:
         relays = list(_RELAYS.values())
-    return [{"target": ":".join(map(str, r.key)), "mode": r.mode, "frames": r.seq, "restarts": r.restarts,
+    return [{"target": ":".join(map(str, r.key)), "mode": getattr(r, "source", r.mode), "frames": r.seq,
+             "restarts": r.restarts,
              "idle_s": round(time.perf_counter() - r.last_used, 1)} for r in relays if r.alive]
 
 
