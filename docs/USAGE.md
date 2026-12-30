@@ -51,6 +51,7 @@ How `observe` and `act` see the screen (since 0.2.0):
 - `act(observe=true)` uses only frames captured after the action finished. When the screen changes it waits until it stops changing; when it does not change within `settle_timeout` seconds (default 2) it answers `changed_after_action: false`.
 - The accessibility tree and OCR are read only when asked for (`observe(include_ax=true)`, which defaulted to `true` up to 0.1.2 and to `false` from 0.2.0) or when a target is found by name or text (`click` with `element`/`text`, `wait_for`, typing checks).
 - If the relay fails or disconnects, the call falls back to a single capture and says so in `relay: {"used": false, "reason": ...}`. An unused relay stops after 60 seconds (`FAST_DEVICE_USE_RELAY_IDLE_S`); `FAST_DEVICE_USE_RELAY=0` turns it off.
+- When the Android continuous screen breaks, the same relay starts it again. More than 3 breaks within 60 seconds switch it to polling. `observe` reports the count and the last reason in `relay.restarts` and `relay.last_break`.
 - On a real Android 15 device over USB, alternating 5 runs each, four `act(observe=true)` steps had a median of 4.34 seconds with 0.1.2 and 3.75 seconds with the 0.2.0 continuous screen. The returned frame was mid-transition 2 times and 0 times. **Polling with the continuous screen turned off took 5.05 seconds, slower than 0.1.2**, and returned a mid-transition frame 3 times. Android devices that cannot run the continuous screen use this path. During development, a build with only the polling relay slowed to 6.47 seconds (0.1.2 took 4.88 seconds in the same round) because it waited for a capture started before the action and took one more capture to see that the screen had stopped.
 - A default `observe` call went from 3.16 to 3.30 seconds down to 0.04 to 0.05 seconds on a changed screen, and from 0.79 to 0.03 seconds on an unchanged one. **These do not compare the same work: 0.1.2 read the accessibility tree by default and 0.2.0 does not.** With `include_ax=true`, 0.2.0 takes 2.30 seconds. The continuous screen and screencap differed by 2.17/255 per pixel on average. Android 14 and earlier have not been checked. Method and per-phase numbers are in [docs/TESTING.md](TESTING.md).
 
@@ -115,6 +116,7 @@ claude mcp add fast-device-use -- fast-device-use mcp
 - `act(observe=true)`는 조작이 끝난 뒤에 받은 프레임만 씁니다. 화면이 바뀌면 멈출 때까지 기다리고 `settle_timeout`초(기본 2초) 안에 바뀌지 않으면 `changed_after_action: false`로 답합니다.
 - 접근성 트리와 OCR은 요청할 때(`observe(include_ax=true)`, 0.1.2까지는 기본값이 `true`, 0.2.0부터 `false`)나 이름·글자로 대상을 찾을 때(`click`의 `element`·`text`, `wait_for`, 입력 확인)만 읽습니다.
 - relay가 실패하거나 끊기면 단발 캡처로 돌아가고 `relay: {"used": false, "reason": ...}`로 알립니다. 쓰지 않는 relay는 60초 뒤 멈춥니다(`FAST_DEVICE_USE_RELAY_IDLE_S`). `FAST_DEVICE_USE_RELAY=0`이면 쓰지 않습니다.
+- Android 연속 화면이 끊기면 같은 relay가 다시 띄웁니다. 60초 안에 3번을 넘게 끊기면 폴링으로 바꿉니다. `observe`는 다시 띄운 횟수와 마지막으로 끊긴 이유를 `relay.restarts`와 `relay.last_break`에 남깁니다.
 - 실제 Android 15(USB)에서 번갈아 5회 잰 `act(observe=true)` 4단계 시간 중앙값은 0.1.2가 4.34초, 0.2.0의 연속 화면이 3.75초였습니다. 돌려준 프레임이 전환 중이었던 횟수는 2회와 0회였습니다. **연속 화면을 끈 폴링은 5.05초로 0.1.2보다 느렸고** 전환 중 화면을 3회 돌려주었습니다. 연속 화면을 쓸 수 없는 Android 기기가 이 경로를 씁니다. 개발 중 폴링 relay만 넣은 판은 6.47초까지 느려졌고(같은 회차의 0.1.2는 4.88초), 그 원인은 조작 전에 시작한 캡처를 기다리고 화면이 멈췄는지 한 번 더 찍는 것이었습니다.
 - observe 기본 호출은 바뀐 화면에서 3.16~3.30초가 0.04~0.05초로, 그대로인 화면에서 0.79초가 0.03초로 줄었습니다. **다만 0.1.2는 기본으로 접근성 트리를 읽었고 0.2.0은 읽지 않으므로 같은 일을 비교한 값이 아닙니다.** 0.2.0에서 `include_ax=true`를 켜면 2.30초가 걸립니다. 연속 화면과 screencap의 색 차이는 픽셀 평균 2.17/255였습니다. Android 14 이하는 확인하지 않았습니다. 잰 방법과 구간별 값은 [docs/TESTING.md](TESTING.md)에 있습니다.
 
@@ -179,6 +181,7 @@ claude mcp add fast-device-use -- fast-device-use mcp
 - `act(observe=true)` は操作が終わった後に取得したフレームだけを使います。画面が変わったら止まるまで待ち、`settle_timeout` 秒（既定 2 秒）以内に変わらなければ `changed_after_action: false` と答えます。
 - アクセシビリティツリーと OCR は、要求したとき（`observe(include_ax=true)`。0.1.2 までは既定が `true`、0.2.0 から `false`）か、名前や文字で対象を探すとき（`click` の `element`・`text`、`wait_for`、入力の確認）だけ読みます。
 - relay が失敗したり切れたりすると単発キャプチャに戻り、`relay: {"used": false, "reason": ...}` で知らせます。使われない relay は 60 秒後に止まります（`FAST_DEVICE_USE_RELAY_IDLE_S`）。`FAST_DEVICE_USE_RELAY=0` で使わなくなります。
+- Android の連続画面が切れると、同じ relay が起動し直します。60 秒以内に 3 回を超えて切れるとポーリングに切り替えます。`observe` は起動し直した回数と最後に切れた理由を `relay.restarts` と `relay.last_break` に残します。
 - 実機の Android 15（USB）で交互に 5 回ずつ測った `act(observe=true)` 4 ステップの中央値は、0.1.2 が 4.34 秒、0.2.0 の連続画面が 3.75 秒でした。返したフレームが切り替わりの途中だった回数は 2 回と 0 回でした。**連続画面を切ったポーリングは 5.05 秒で 0.1.2 より遅く**、切り替わり途中の画面を 3 回返しました。連続画面を使えない Android 端末はこの経路を使います。開発中にポーリングの relay だけを入れた版は 6.47 秒まで遅くなりました（同じ回の 0.1.2 は 4.88 秒）。原因は、操作前に始まったキャプチャの終了を待ち、画面が止まったかをもう 1 回撮っていたことです。
 - 既定の observe 呼び出しは、変わった画面で 3.16〜3.30 秒から 0.04〜0.05 秒に、変わらない画面で 0.79 秒から 0.03 秒になりました。**ただし 0.1.2 は既定でアクセシビリティツリーを読み、0.2.0 は読まないため、同じ処理の比較ではありません。** 0.2.0 で `include_ax=true` にすると 2.30 秒かかります。連続画面と screencap の色の差はピクセル平均 2.17/255 でした。Android 14 以前は確認していません。測り方と区間ごとの値は [docs/TESTING.md](TESTING.md) にあります。
 
@@ -243,6 +246,7 @@ claude mcp add fast-device-use -- fast-device-use mcp
 - `act(observe=true)` 只使用操作结束之后取得的帧。画面变化时会等到它停止变化；如果 `settle_timeout` 秒（默认 2 秒）内没有变化，就返回 `changed_after_action: false`。
 - 无障碍树和 OCR 只在请求时（`observe(include_ax=true)`，0.1.2 及以前默认是 `true`，0.2.0 起为 `false`）或按名称、文字查找目标时（`click` 的 `element`/`text`、`wait_for`、输入确认）读取。
 - relay 失败或断开时退回单次截图，并在 `relay: {"used": false, "reason": ...}` 中说明。不用的 relay 60 秒后停止（`FAST_DEVICE_USE_RELAY_IDLE_S`）。设置 `FAST_DEVICE_USE_RELAY=0` 即不使用。
+- Android 连续画面中断时，同一个 relay 会重新启动它。60 秒内中断超过 3 次就改用轮询。`observe` 会在 `relay.restarts` 和 `relay.last_break` 中记录重启次数和最后一次中断的原因。
 - 在真实 Android 15 设备（USB）上交替各测 5 次，`act(observe=true)` 4 步耗时中位数：0.1.2 为 4.34 秒，0.2.0 的连续画面为 3.75 秒。返回的帧处于切换途中的次数分别为 2 次和 0 次。**关闭连续画面后的轮询为 5.05 秒，比 0.1.2 慢**，并 3 次返回切换途中的画面。无法使用连续画面的 Android 设备走这条路径。开发过程中只加入轮询 relay 的版本曾慢到 6.47 秒（同一轮 0.1.2 为 4.88 秒），原因是要等操作前开始的截图结束，并再截一次确认画面已停止。
 - 默认的 observe 调用：画面变化后从 3.16～3.30 秒降到 0.04～0.05 秒，画面不变时从 0.79 秒降到 0.03 秒。**但 0.1.2 默认会读取无障碍树，0.2.0 默认不读，所以两者做的事情并不相同。** 0.2.0 打开 `include_ax=true` 时需要 2.30 秒。连续画面与 screencap 的颜色差为每像素平均 2.17/255。未验证 Android 14 及以下。测量方法和分段数值见 [docs/TESTING.md](TESTING.md)。
 

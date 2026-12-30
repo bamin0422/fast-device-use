@@ -19,8 +19,9 @@
     ]
   },
   "settle": {
-    "source": "src/fast_device_use/relay.py 기본값 QUIET_S, ANDROID_LAG_S, SETTLE_MAX_S. 프레임이 오는 시각은 설명을 위한 예시입니다",
+    "source": "src/fast_device_use/relay.py 기본값 QUIET_S(Mac), ANDROID_LAG_S, SETTLE_MAX_S. src/fast_device_use/settle.py 기본값 QUIET_S(Android 연속 화면). 프레임이 오는 시각은 설명을 위한 예시입니다",
     "quiet_s": 0.3,
+    "android_quiet_s": 0.35,
     "android_extra_s": 0.25,
     "timeout_s": 2.0,
     "example_frames_s": [0.04, 0.10, 0.16, 0.22, 0.31, 0.38]

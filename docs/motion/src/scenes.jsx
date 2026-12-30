@@ -165,7 +165,7 @@ export const Settle = ({lang}) => {
   const last = d.example_frames_s[d.example_frames_s.length - 1];
   const lanes = [
     {key: 'mac', label: t.mac, y: 190, quiet: d.quiet_s},
-    {key: 'android', label: fill(t.android, d.android_extra_s), y: 350, quiet: d.quiet_s + d.android_extra_s},
+    {key: 'android', label: fill(t.android, d.android_extra_s), y: 350, quiet: d.android_quiet_s + d.android_extra_s},
   ];
   return (
     <Frame lang={lang} title={t.title} opacity={opacity}>

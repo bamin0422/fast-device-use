@@ -106,11 +106,11 @@ Per-round numbers and measurement conditions are in [docs/BENCHMARKS.md](docs/BE
 
 ## Techniques
 
-![A time axis showing when the screen counts as still after an action. After the tap, new frames arrive; once 0.3 s pass after the last frame with no new one, the screen counts as still and that frame is returned. Android waits 0.25 s longer. After 2 s it stops waiting. The time axis is to scale; the frame times are an example.](docs/media/en/settle.gif)
+![A time axis showing when the screen counts as still after an action. After the tap, new frames arrive; once 0.3 s (0.35 s on Android) pass after the last frame with no new one, the screen counts as still and that frame is returned. Android waits 0.25 s longer. After 2 s it stops waiting. The time axis is to scale; the frame times are an example.](docs/media/en/settle.gif)
 
 - **relay**: a background thread, one per target, that keeps receiving the screen. Tools don't start a new capture each time they are called. A relay that nobody uses stops after 60 seconds.
 - **A screen stream that carries only changes**: macOS windows come through a ScreenCaptureKit stream. On Android, the H.264 video from the `screenrecord` tool already on the device is decoded on the Mac with VideoToolbox. Nothing is installed on the phone. Devices without this stream, and Windows and Linux, capture at fixed intervals.
-- **Deciding the screen is still**: as in the diagram, the screen counts as still when no new frame arrives for 0.3 s. This keeps half-drawn screens from being returned.
+- **Deciding the screen is still**: as in the diagram, the screen counts as still when no new frame arrives for 0.3 s (0.35 s on Android). This keeps half-drawn screens from being returned.
 - **Sending only the changed region**: if less than 0.4% of the pixels changed, it returns "no change" with no image. Otherwise it crops and sends only the box that changed.
 - **Finding targets without an image**: on macOS, names come from the accessibility tree and text comes from Vision OCR. On Android, both come from `uiautomator dump`.
 
