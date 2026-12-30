@@ -143,12 +143,15 @@ def find_text_on_screen(win: dict, text: str) -> tuple[float, float] | None:
     return window_to_screen(f.win, f.scale, (x0 + x1) / 2, (y0 + y1) / 2)
 
 
-# ---- Android: OCR 먼저, 확실하지 않을 때만 uiautomator --------------------------------
-# uiautomator 덤프는 실기 2.30초, 연속 화면 프레임 OCR 은 0.1초 안팎이다. OCR 이 한 자리를 확실히 찾았을 때만
+# ---- Android: OCR 먼저, 확실하지 않을 때만 uiautomator (기본 끔) ------------------------
+# FAST_DEVICE_USE_ANDROID_TEXT=ocr 로 켠다. 기본값 uiautomator 는 0.2.0 과 같다(이름·글자 찾기, wait_for, 입력 확인 모두).
+# uiautomator 덤프는 실기 2.30초, 연속 화면 프레임 OCR 은 0.1초 안팎이다. 켜면 OCR 이 한 자리를 확실히 찾았을 때만
 # 그 자리를 쓰고(screen_text.locate 의 unique), 못 찾음·후보 둘 이상·신뢰도 낮음·어둡게 덮임·대비 3:1 미만·같은 그림 반복이면
-# uiautomator 로 넘어간다. 근거와 합성 화면 측정: docs/PERFORMANCE_RESEARCH.md 6.4절.
+# uiautomator 로 넘어간다. 옅은 막 뒤 글자를 누를 수 있어(합성 확인용 14질의 중 1회) 기본으로 켜지 않는다.
+# 근거와 합성 화면 측정: docs/PERFORMANCE_RESEARCH.md 6.4절.
 
-ANDROID_OCR = os.environ.get("FAST_DEVICE_USE_ANDROID_OCR", "1") != "0"
+ANDROID_TEXT = os.environ.get("FAST_DEVICE_USE_ANDROID_TEXT", "uiautomator")  # "uiautomator"(기본) | "ocr"
+ANDROID_OCR = ANDROID_TEXT == "ocr"
 
 
 def android_ocr(win: dict) -> bool:

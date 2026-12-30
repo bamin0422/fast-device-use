@@ -121,7 +121,8 @@ class AndroidFind(unittest.TestCase):
         ImageDraw.Draw(img).rectangle((110, 210, 190, 230), fill=(30, 30, 30))   # 「배터리」 자리의 글자 획
         self.f = Frame(img)
         self.p = [mock.patch.object(actions, "_android_frame", return_value=self.f),
-                  mock.patch.object(actions.sys, "platform", "darwin")]
+                  mock.patch.object(actions.sys, "platform", "darwin"),
+                  mock.patch.object(actions, "ANDROID_OCR", True)]   # FAST_DEVICE_USE_ANDROID_TEXT=ocr
         for p in self.p:
             p.start()
 
@@ -164,6 +165,53 @@ class AndroidFind(unittest.TestCase):
     def test_disabled_by_env(self):
         with mock.patch.object(actions, "ANDROID_OCR", False):
             self.assertFalse(actions.android_ocr(PHONE))
+
+
+class DefaultOff(unittest.TestCase):
+    """0.3.0 기본(OCR 우선 끔)에서는 이름·글자 찾기, wait_for, 입력 확인이 0.2.0 과 같은 길(uiautomator)로 간다."""
+    BATTERY = {"role": "TextView", "label": "배터리", "frame": {"x": 100, "y": 200, "w": 100, "h": 40}}
+
+    def setUp(self):
+        self.p = [mock.patch.object(actions.sys, "platform", "darwin"),
+                  mock.patch.object(actions, "ANDROID_OCR", False),
+                  mock.patch.object(screen_text, "read", side_effect=AssertionError("OCR 을 읽으면 안 됩니다")),
+                  mock.patch.object(actions, "android_find", side_effect=AssertionError("OCR 우선 경로")),
+                  mock.patch.object(actions, "android_seen", side_effect=AssertionError("OCR 입력 확인"))]
+        for p in self.p:
+            p.start()
+
+    def tearDown(self):
+        for p in self.p:
+            p.stop()
+
+    @unittest.skipIf("FAST_DEVICE_USE_ANDROID_TEXT" in __import__("os").environ, "환경 변수로 바꿔 둔 실행")
+    def test_default_value(self):
+        self.assertEqual(actions.ANDROID_TEXT, "uiautomator")
+
+    def test_click_by_name_uses_uiautomator(self):
+        for spec in ({"element": "배터리"}, {"element": "배터리", "role": "TextView"}):
+            with mock.patch.object(actions.driver, "window_elements", return_value=(None, [self.BATTERY], None)) as we, \
+                 mock.patch.object(actions.driver, "click_screen_point") as click:
+                info = actions.run_one(PHONE, {"click": spec}, "")
+            we.assert_called_once()
+            click.assert_called_once()
+            self.assertEqual((info["via"], click.call_args.args[1:]), ("ax", (150.0, 220.0)))
+
+    def test_wait_for_reads_the_tree(self):
+        with mock.patch.object(actions.driver, "window_elements", return_value=(None, [self.BATTERY], None)) as we:
+            self.assertEqual(actions.text_visible(PHONE, "배터리"), "ax")
+        we.assert_called_once()
+
+    def test_type_check_uses_the_focused_field(self):
+        with mock.patch.object(actions.driver, "type_text", return_value=True) as tt, \
+             mock.patch.object(actions, "_guard_typing"):
+            actions.run_one(PHONE, {"type": {"text": "hello"}}, "")
+        self.assertIsNone(tt.call_args.kwargs.get("seen"))   # seen 없음 = 0.2.0 의 입력란 앞뒤 비교
+        with mock.patch.object(android, "_input"), \
+             mock.patch.object(android, "focused_text", side_effect=["", "hello"]) as ft, \
+             mock.patch.object(android.time, "sleep"):
+            self.assertTrue(android.type_text("emu-1", "hello"))
+        self.assertEqual(ft.call_count, 2)
 
 
 class TypeCheck(unittest.TestCase):
