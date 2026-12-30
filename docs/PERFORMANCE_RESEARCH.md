@@ -2,7 +2,7 @@
 
 [English](../README.md) | [한국어](../README.ko.md) | [日本語](../README.ja.md) | [简体中文](../README.zh-CN.md)
 
-*English summary: one Android step (tap and get the settled result screen) takes 0.97 s on a real Android 15 phone. About a third of it is the 0.3 s quiet window used to decide that the screen has stopped changing. This round wakes the settle check exactly when the quiet window ends instead of every 50 ms, sends input through one persistent `adb shell` per device instead of a new adb process per command, and adds an opt-in adaptive quiet window that ignores small persistent motion (spinners, cursors). The adaptive window is off by default because synthetic two-phase screens showed it can return a screen between phases; real-device frame timelines decide its threshold.*
+*English summary: one Android step (tap and get the settled result screen) takes 0.97 s on a real Android 15 phone. About a third of it is the 0.3 s quiet window used to decide that the screen has stopped changing. This round wakes the settle check exactly when the quiet window ends instead of every 50 ms, sends input through one persistent `adb shell` per device instead of a new adb process per command, and adds an opt-in adaptive quiet window that ignores small persistent motion (spinners, cursors). The adaptive window is off by default because synthetic two-phase screens showed it can return a screen between phases; real-device frame timelines decide its threshold. A safety fallback now keeps the fixed 0.3 s window whenever small motion follows the last wide change (spinners), which removed the spinner failure, but two-phase screens still return early, including on six held-out scenes built after tuning (2 of 6), so it stays off. Android text lookups (`click` by text, `wait_for`, typing checks) now read the latest stream frame with macOS Vision OCR (about 80 ms, a repeated screen reuses the result) and fall back to `uiautomator dump` (2.3 s on the phone) only when the text is missing, appears more than once, has low confidence, or sits behind a dimming scrim. On synthetic screens it found 18 of 25 development queries and 12 to 13 of 21 held-out queries, handed the rest to uiautomator, and mis-tapped once (text behind a white translucent loading overlay).*
 
 측정한 Mac은 Apple Silicon이며, 측정하는 동안 1분 부하 평균이 12\~140으로 높았습니다. 그래서 전후 비교는 같은 장면을 번갈아 잰 값으로 하고, 절대값보다 차이를 봅니다. 폰 실기 측정은 이번에 하지 않았습니다(9절의 명령으로 합니다). 이 문서는 [PERFORMANCE.md](PERFORMANCE.md)(macOS 개선 기록)와 [RESEARCH.md](RESEARCH.md)(모델·스트리밍 조사)에 이어 Android 단계 시간만 다룹니다.
 
@@ -12,7 +12,8 @@
 |---|---|---|
 | 멈춤 판정을 정확한 시각에 다시 보기 | 0.05초마다 깨어나 보던 것을, 조용한 시간(Q)이 끝나는 그 시각에 깨어나 보게 했습니다. 합성 장면 11개에서 장면당 11\~27ms 줄었고 전환 중 화면은 0회 그대로입니다 | 켬 |
 | 상주 adb 셸 입력 | tap·swipe·text·keyevent를 기기마다 열어 둔 `adb shell` 하나로 보냅니다. 호스트 adb 클라이언트 한 번이 약 14ms이고, `adb shell true` 왕복이 0.04\~0.06초입니다. 실기 효과는 아직 재지 않았습니다 | 켬 (`FAST_DEVICE_USE_ADB_PERSIST=0`으로 끔) |
-| 적응형 멈춤 판정 | 이번 전환의 프레임 간격으로 Q를 0.15\~0.3초에서 고르고, 넓은 변화가 멈춘 뒤 1초 동안 좁은 영역만 움직이면(로딩 표시·커서) 그 화면을 돌려줍니다. 합성 11장면 합계 11.47초 → 8.45초였으나 위험 장면 3개에서 전환 중 화면을 돌려줬습니다 | 끔 (`FAST_DEVICE_USE_SETTLE_POLICY=adaptive`로 켬) |
+| 적응형 멈춤 판정 | 이번 전환의 프레임 간격으로 Q를 0.15\~0.3초에서 고르고, 넓은 변화가 멈춘 뒤 1초 동안 좁은 영역만 움직이면(로딩 표시·커서) 그 화면을 돌려줍니다. 합성 11장면 합계 11.47초 → 8.45초였으나 위험 장면 3개에서 전환 중 화면을 돌려줬습니다. 로딩 표시 뒤에는 고정 0.3초로 돌아가는 안전장치를 넣어 1개를 없앴지만, 조정에 쓰지 않은 새 6장면에서도 2개가 전환 중이었습니다(6.3절) | 끔 (`FAST_DEVICE_USE_SETTLE_POLICY=adaptive`로 켬) |
+| Android 글자 찾기를 Vision OCR로 먼저 | `click`의 text, `wait_for`, 입력 확인이 연속 화면의 최신 프레임을 Vision으로 읽습니다(전체 약 80ms, 같은 화면은 다시 읽지 않음). 글자가 없거나, 두 곳 이상이거나, 신뢰도가 낮거나, 어두운 막 뒤에 있으면 `uiautomator dump`(실기 2.30초)로 넘깁니다. 합성 화면 질의 46개에서 잘못 누름 1회(흰 반투명 막 뒤 글자)였습니다 | 켬 (`FAST_DEVICE_USE_ANDROID_OCR=0`으로 끔) |
 | Android 클릭 뒤 0.05초 쉼 제거 | Android는 창 제목이 일련번호라 쉬어도 얻는 것이 없습니다. 한 act에 단계가 여럿일 때만 줄어듭니다(단계 하나짜리는 멈춤 대기와 겹쳐 효과 없음) | 켬 |
 
 ## 2. 한 단계 0.97초의 시간 분해
@@ -51,7 +52,7 @@
 
 ## 3. 조사 범위와 확인 방법
 
-"직접 확인"은 이번 작업에서 원문(arXiv 초록 페이지의 서지 정보, 공식 저장소의 소스 파일, 공식 문서)을 내려받아 제목·저자·해당 줄을 읽은 자료입니다. 논문은 **초록만** 읽었고 본문 표는 확인하지 않았습니다. "보조 조사"는 조사를 돕는 하위 에이전트가 읽었다고 보고한 자료로, 이 문서에서 근거로 인용하지 않고 후보를 고르는 데만 썼습니다. 검색에는 일반 기술 용어만 썼습니다.
+"직접 확인"은 이번 작업에서 원문(arXiv 초록 페이지의 서지 정보, 공식 저장소의 소스 파일, 공식 문서)을 내려받아 제목·저자·해당 줄을 읽은 자료입니다. 논문은 AdaT와 WaitLens만 공개 PDF 본문을 읽고 인용한 수치를 표와 절에서 찾아 맞췄습니다. 나머지 논문은 초록만 읽었습니다. "보조 조사"는 조사를 돕는 하위 에이전트가 읽었다고 보고한 자료로, 이 문서에서 근거로 인용하지 않고 후보를 고르는 데만 썼습니다. 검색에는 일반 기술 용어만 썼습니다.
 
 ## 4. 조사표
 
@@ -64,9 +65,9 @@
 | Maestro `waitUntilScreenIsStatic` | [ScreenshotUtils.kt](https://github.com/mobile-dev-inc/maestro/blob/main/maestro-client/src/main/java/maestro/utils/ScreenshotUtils.kt), [Maestro.kt](https://github.com/mobile-dev-inc/maestro/blob/main/maestro-client/src/main/java/maestro/Maestro.kt) | main | Apache-2.0 | 스크린샷 두 장의 차이가 0.5%(`SCREENSHOT_DIFF_THRESHOLD = 0.005`) 이하가 될 때까지 다시 찍습니다 | 작은 변화를 정지로 보는 기준. 우리는 넓이 비율 대신 바뀐 영역의 외접 사각형을 씁니다 | 직접 확인 |
 | AndroidWorld `_get_stable_state` | [interface.py](https://github.com/google-research/android_world/blob/main/android_world/env/interface.py) | main | Apache-2.0 | UI 요소 목록이 연속 3회 같으면 안정. 간격 최소 0.5초, 상한 6초 | 접근성 트리를 쓰므로 한 번에 2초가 넘는 우리 환경에는 느립니다 | 직접 확인 |
 | Playwright actionability | [문서](https://playwright.dev/docs/actionability) | 현행 | Apache-2.0 | 요소의 외접 사각형이 연속 두 애니메이션 프레임 동안 같으면 stable | 화면 전체가 아니라 누를 요소 단위로 보는 발상 | 직접 확인 |
-| AdaT (Feng, Xie, Chen) | [arXiv 2212.05203](https://arxiv.org/abs/2212.05203) | 2022-12, ICSE 2023 | 논문 | 화면 흐름에서 렌더링 상태를 딥러닝으로 추론해 다음 이벤트 시점을 정합니다 | 학습 모델이 필요합니다 | 직접 확인(초록) |
+| AdaT (Feng, Xie, Chen) | [arXiv 2212.05203](https://arxiv.org/abs/2212.05203) | 2022-12, ICSE 2023 | 논문 | 화면을 MobileNetV2 이진 분류(다 그려짐, 덜 그려짐)로 판정해 다음 이벤트 시점을 정합니다(§III-B). 판정 정밀도 0.999, 재현율 0.996, 추론 43.02ms(Table I). Consecutive Frame 방식보다 시간을 평균 30% 줄였습니다(§IV-B) | 학습 모델이 필요하고, 판정 한 번이 우리 프레임 판정(1ms 안팎)보다 깁니다 | 직접 확인(본문) |
 | WeReplay (Feng, Lu, Xiong, Deng, Chen) | [arXiv 2308.06657](https://arxiv.org/abs/2308.06657) | 2023-08 | 논문 | 렌더링 상태 판별 정밀도 92.1%, 재현율 93.3%, 시나리오 23개 | 같음 | 직접 확인(초록) |
-| WaitLens (Ikeura 외 8명) | [arXiv 2610.32482](https://arxiv.org/abs/2610.32482) | 2026-10 | 논문 | 산업 표본에서 고정 대기가 시간의 42.3%, 그중 62.9%는 화면 로딩이 끝난 뒤. 경량 VLM으로 대기 종료를 판정해 20초 고정 대기 대비 초과 대기 94.98% 감소 | 고정 대기가 낭비라는 근거. 모델 판정은 프레임 판정보다 느려 쓰지 않습니다 | 직접 확인(초록) |
+| WaitLens (Ikeura 외 8명) | [arXiv 2610.32482](https://arxiv.org/abs/2610.32482) | 2026-10, 프리프린트 | 논문 | 산업 녹화 100건(클릭 468회, 고정 대기 20초)에서 화면이 Ready가 된 뒤 남은 대기가 클릭당 평균 12.58초로 고정 대기의 62.9%였습니다(§II-B). Ready는 로딩이 완전히 끝난 시점이 아니라 에이전트가 다음 판단을 내리기에 충분한 시점입니다. 경량 VLM으로 Ready를 판정해 상호작용 3,868건에서 평균 대기 20.000초 → 2.222초, 불필요한 대기 94.98% 감소, 조기 반환율 0.13% → 15.64%였습니다(Table II) | 고정 대기가 낭비라는 근거이고, 줄이면 조기 반환이 늘어난다는 근거이기도 합니다. 모델 판정은 프레임 판정보다 느려 쓰지 않습니다 | 직접 확인(본문) |
 | H.264 압축 영역 움직임(매크로블록 종류 등) | 보조 조사 | — | — | 움직임 벡터 없이 매크로블록 종류로 움직임을 찾는 연구들 | 디코딩이 이미 프레임당 0.6ms라 속도 이득이 없습니다. VideoToolbox 디코더가 움직임 벡터를 내주는 API는 확인하지 못했습니다 | 보조 조사 |
 
 깜박이는 커서·로딩 표시처럼 주기적이거나 좁은 영역의 움직임만 따로 빼는 방법을 다룬 1차 자료는 찾지 못했습니다.
@@ -88,7 +89,9 @@
 
 | 자료 | 링크 | 시기 | 라이선스 | 요지 | 우리 환경 | 확인 |
 |---|---|---|---|---|---|---|
-| Apple Vision `VNRecognizeTextRequest` | [문서](https://developer.apple.com/documentation/vision/vnrecognizetextrequest) | macOS 10.15 이후 | OS 내장 | 이미지의 글자를 찾고 읽는 요청. 속도 수치는 문서에 없습니다 | 이 Mac에서 591×1280 합성 화면(한글·영문 22줄)을 정확 모드로 118ms, 22줄 모두 읽었습니다. 빠른 모드는 19ms였으나 14줄만 읽었고 한글을 읽지 못했습니다. `uiautomator dump`(실기 2.30초)보다 약 20배 빠릅니다. `click: {text}` 경로가 이미 이 방법을 씁니다 | 직접 확인, 직접 측정 |
+| Apple Vision `VNRecognizeTextRequest` | [문서](https://developer.apple.com/documentation/vision/vnrecognizetextrequest) | macOS 10.15 이후 | OS 내장 | 이미지의 글자를 찾고 읽는 요청. 속도 수치는 문서에 없습니다 | 이 Mac에서 591×1280 합성 화면(한글·영문 22줄)을 정확 모드로 118ms, 22줄 모두 읽었습니다. 빠른 모드는 19ms였으나 14줄만 읽었고 한글을 읽지 못했습니다. `uiautomator dump`(실기 2.30초)보다 약 20배 빠릅니다. macOS의 `click: {text}` 경로가 이미 이 방법을 썼고, 이번에 Android 글자 찾기도 이 방법을 먼저 씁니다(6.4절) | 직접 확인, 직접 측정 |
+| Apple Vision `VNRecognizedText.boundingBox(for:)` | [문서](https://developer.apple.com/documentation/vision/vnrecognizedtext/boundingbox(for:)) | macOS 10.15 이후 | OS 내장 | 인식한 줄 안에서 글자 범위의 상자를 돌려줍니다 | Vision이 떨어진 두 요소("사진.jpg"와 "삭제" 버튼)를 한 줄로 묶는 경우가 있어, 줄 가운데가 아니라 찾는 단어의 상자를 누릅니다 | 직접 확인 |
+| Material Components 대화상자 막 토큰 | [tokens.xml](https://github.com/material-components/material-components-android/blob/master/lib/java/com/google/android/material/dialog/res/values/tokens.xml) | master | Apache-2.0 | `m3_comp_scrim_container_opacity`가 0.32입니다. 대화상자 문서도 Dim amount를 32%로 적습니다 | 막 뒤 글자는 밝기가 0.68배가 됩니다. 글자 상자의 밝기가 화면 최대 밝기의 0.8배보다 낮으면 막 뒤로 보고 넘기는 기준의 근거입니다 | 직접 확인 |
 | OmniParser (Lu, Yang, Shen, Awadallah) | [arXiv 2408.00203](https://arxiv.org/abs/2408.00203), [저장소](https://github.com/microsoft/OmniParser) | 2024-08 | 저장소 LICENSE 파일은 CC-BY-4.0. README는 `icon_detect_v3`와 캡션 모델이 MIT이고 이전 Ultralytics 기반 검출기는 AGPL이라고 적습니다 | 화면을 요소로 나누고 아이콘을 설명합니다 | 라이선스 표기가 파일마다 달라 기본 설치에 넣지 않습니다 | 직접 확인(README, 서지) |
 
 ### 4.4 누를 곳 찾기(GUI grounding)와 벤치마크
@@ -114,8 +117,8 @@
 |---|---|---|---|---|---|
 | 1 | 멈춤 판정을 Q가 끝나는 시각에 다시 보기 | 단계당 11\~27ms(합성 측정) | 없음. 판정 규칙은 그대로입니다 | 10줄 | 적용, 기본 켬 |
 | 2 | 상주 adb 셸 입력 | 단계당 0.03\~0.05초(추정: 클라이언트 14ms + 세션 열기) | 셸이 멈추거나 끊김 → 그 셸을 버리고 그 명령만 새 프로세스로 보냅니다 | 80줄 | 적용, 기본 켬. 실기 확인 필요 |
-| 3 | 적응형 멈춤 판정(프레임 간격으로 Q, 좁은 움직임 무시) | 합성: 전환이 끝난 장면에서 단계당 0.15\~0.4초, 끝없는 로딩 표시에서 0.63초 | 두 단계로 그려지는 화면의 사이(0.12\~0.25초 멈춤)와 1초 넘는 로딩에서 덜 그려진 화면을 돌려줌(합성 3/11) | 90줄 | 구현, 기본 끔. 실기 시각표로 문턱을 정합니다 |
-| 4 | Android 화면 글자를 OCR로 요약(접근성 트리 대체) | 2.30초 → 약 0.12초(합성 화면 측정) | 아이콘·누를 수 있는지 여부를 모릅니다 | 30줄 | 다음 후보. 이번에는 넣지 않았습니다 |
+| 3 | 적응형 멈춤 판정(프레임 간격으로 Q, 로딩 표시 뒤는 고정 Q) | 합성: 전환이 끝난 장면에서 단계당 0.15\~0.4초 | 두 단계로 그려지는 화면의 사이에서 덜 그려진 화면을 돌려줌(개발 2/11, 새 장면 2/6) | 110줄 | 구현, 기본 끔. 실기 시각표로 문턱을 정합니다 |
+| 4 | Android 글자 찾기를 OCR로 먼저(접근성 트리는 대체 경로) | 글자 찾기 한 번 2.30초 → 약 0.08초(합성 화면, 찾은 경우) | 아이콘·누를 수 있는지 여부를 모릅니다. 막 뒤 글자를 누를 수 있습니다 | 약 260줄(`screen_text.py`, 시험 18개) | 적용, 기본 켬. 확실하지 않으면 uiautomator로 넘깁니다(6.4절) |
 | 5 | 이미지 해상도 낮추기 | 토큰 38\~64% 감소(계산) | 작은 글자 인식 저하(미측정) | 설정만 | 넣지 않음. `FAST_DEVICE_USE_MAX_DIM`으로 이미 바꿀 수 있습니다 |
 
 ## 6. 적용한 것과 근거
@@ -135,10 +138,10 @@
 - 우리 수치: 호스트 adb 클라이언트 한 번 약 14ms(이 Mac, 15회 중앙값). 실기 누르기 전달 시간의 전후는 9절의 `tap` 측정으로 잽니다.
 - 남는 몫: `INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH`로 앱 처리 완료를 기다리는 시간은 그대로입니다.
 
-### 6.3 적응형 멈춤 판정 (`settle.py`, 기본 끔)
+### 6.3 적응형 멈춤 판정과 안전장치 (`settle.py`, 기본 끔)
 
 - 방법의 출처: 경험. 구현을 먼저 만들고 비슷한 방법을 찾았으므로 아래는 근거가 아니라 관련 방법입니다.
-- 관련 방법: Maestro `waitUntilScreenIsStatic`(스크린샷 차이 0.5% 이하를 정지로 봄), Playwright actionability(요소 외접 사각형이 두 프레임 동안 같으면 stable), AndroidWorld `_get_stable_state`(요소 목록 3회 같음). 고정 대기의 낭비는 WaitLens(arXiv 2610.32482, 초록)가 산업 표본으로 보였습니다.
+- 관련 방법: Maestro `waitUntilScreenIsStatic`(스크린샷 차이 0.5% 이하를 정지로 봄), Playwright actionability(요소 외접 사각형이 두 프레임 동안 같으면 stable), AndroidWorld `_get_stable_state`(요소 목록 3회 같음). 고정 대기의 낭비와, 대기를 줄이면 조기 반환이 늘어난다는 점은 WaitLens(arXiv 2610.32482, 본문 §II-B, Table II)가 산업 표본으로 보였습니다.
 - 우리 방식: ① 이번 전환에서 넓은 변화 프레임 사이 간격의 최대값 × 3을 Q로 쓰되 0.15\~0.3초로 묶습니다. 넓은 변화 프레임이 하나뿐이면 0.3초입니다. ② 프레임마다 직전 프레임과 다른 영역의 외접 사각형이 화면의 2% 미만이면 좁은 움직임으로 봅니다. 넓은 변화가 끝나고 1초 동안 좁은 움직임만 있으면 그 화면을 `changed_moving`과 움직이는 영역(`moving_bbox`)으로 돌려줍니다. Maestro와 달리 넓이 비율이 아니라 사각형을 보는 것은, 넓은 화면의 미세한 변화(전환 끝의 감속 구간)를 좁은 움직임으로 오판하지 않기 위해서입니다.
 - 원문 수치와 우리 수치: 관련 방법들은 대기 시간 수치를 내지 않습니다. 합성 11장면(`scripts/settle_bench.py`) 결과는 아래와 같습니다.
 
@@ -157,7 +160,68 @@
 | 로딩 1.3초 뒤 내용 | 2.00초(상한) | 1.37초, **전환 중**(로딩 화면) |
 | 합계 / 전환 중 | 11.47초 / 0회 | 8.45초 / 3회 |
 
-전환 중 화면이 늘었으므로 기본으로 켜지 않았습니다. 실제 앱에서 두 단계 사이 멈춤이 얼마나 자주, 얼마나 길게 생기는지는 모릅니다. 실기 시각표(9절)를 `scripts/settle_replay.py --grid`로 다시 돌려 하한·배수 조합마다 시간과 전환 중 횟수를 보고, 전환 중이 0회인 조합이 있을 때만 기본값으로 켭니다. 재생기는 합성 장면에서 실시간 측정과 같은 결과를 냈습니다(합계 8.43초 대 8.45초, 전환 중 3회 대 3회).
+위 표는 안전장치를 넣기 전 결과입니다. 실패한 장면 셋 가운데 「로딩 1.3초 뒤 내용」은 로딩 표시가 1초를 넘겨 `changed_moving`이 로딩 화면을 돌려준 경우이고, 나머지 둘은 두 단계 사이의 멈춤을 끝으로 본 경우입니다.
+
+**안전장치(`FAST_DEVICE_USE_SETTLE_SAFE`, 적응형 안에서 기본 켬).** 마지막 넓은 변화 뒤에 좁은 움직임이 한 번이라도 있으면 그 전환에서는 Q를 고정 0.3초로 두고 `changed_moving`을 내지 않습니다. 로딩 표시가 돌면 내용이 올 때까지 기다리거나 상한까지 기다립니다. 결과의 `settle` 정보에 `safe: "minor_motion"`이 붙습니다.
+
+| 장면(개발 11개, 조정에 쓴 장면) | 고정 0.3초 | 적응형 + 안전장치 |
+|---|---|---|
+| 60fps 0.3초 전환 | 0.71초 | 0.52초 |
+| 프레임 5장 0.25초 전환 | 0.65초 | 0.52초 |
+| 30fps 0.4초 + 100ms 빈틈 | 0.81초 | 0.75초 |
+| 한 프레임 전환 | 0.41초 | 0.41초 |
+| 누름 효과 뒤 80ms 후 전환 | 0.93초 | 0.75초 |
+| 두 단계, 사이 0.12초 멈춤 | 0.78초 | 0.47초, **전환 중** |
+| 두 단계, 사이 0.25초 멈춤 | 0.90초 | 0.47초, **전환 중** |
+| 전환 뒤 커서 깜박임 | 0.96초 | 0.52초 |
+| 전환 뒤 끝없는 로딩 표시 | 2.00초(상한) | 2.00초(상한) |
+| 로딩 0.6초 뒤 내용 | 1.31초 | 1.32초 |
+| 로딩 1.3초 뒤 내용 | 2.01초(상한) | 2.00초(상한) |
+| 합계 / 전환 중 | 11.47초 / 0회 | 9.72초 / 2회 |
+
+로딩 장면의 실패는 없어졌고, 그 대가로 끝없는 로딩 장면은 1.37초에서 상한 2.00초로 늘었습니다. 3회 반복에서도 같았습니다(고정 11.49초·전환 중 0회, 적응형 9.74초·전환 중 6회 = 두 단계 장면 2개 × 3회).
+
+조정에 쓴 장면으로만 판단하지 않도록, 안전장치를 넣은 뒤 새 장면 6개를 따로 만들어 돌렸습니다(`settle_bench.py --held-out`).
+
+| 장면(확인용 6개) | 고정 0.3초 | 적응형 + 안전장치 |
+|---|---|---|
+| 30fps 0.2초 페이드 | 0.60초 | 0.46초 |
+| 목록을 두 번에 나눠 그림, 사이 0.18초 | 0.79초 | 0.43초, **전환 중** |
+| 전환 0.2초 뒤 알림 | 0.91초 | 0.53초, **전환 중** |
+| 전환, 진행 막대 0.8초, 내용 | 1.52초 | 1.52초 |
+| 자판이 열리고 커서 깜박임 | 0.96초 | 0.95초 |
+| 당겨서 새로고침, 로딩 0.5초, 내용 | 1.24초 | 1.23초 |
+| 합계 / 전환 중 | 6.01초 / 0회 | 5.12초 / 2회 |
+
+새 장면에서도 전환 중 화면이 0회가 아니므로 **적응형은 기본으로 켜지 않습니다.** 줄어드는 시간은 Q를 0.15초까지 내려서 얻는 것이고, 그만큼 0.15\~0.25초 쉬었다가 다시 그리는 화면을 끝난 화면으로 봅니다. 프레임만으로는 이 둘을 가를 수 없다는 점이 두 장면 묶음에서 같게 나왔습니다. 실제 앱에서 이런 멈춤이 얼마나 자주 생기는지는 모릅니다. 실기 시각표(9절)를 `scripts/settle_replay.py --grid`로 다시 돌려 하한·배수 조합마다 시간과 전환 중 횟수를 보고, 전환 중이 0회인 조합이 있을 때만 기본값으로 켭니다. 재생기는 합성 장면에서 실시간 측정과 같은 결과를 냈습니다(안전장치 전 합계 8.43초 대 8.45초, 전환 중 3회 대 3회).
+
+### 6.4 Android 글자 찾기를 Vision OCR로 먼저 (`screen_text.py`, `actions.android_find`)
+
+- 바꾼 이유: Android에서 `click: {text}`와 `wait_for`는 매번 `uiautomator dump`를 불렀고, 덤프는 앞에 1초 idle 대기가 있어 실기에서 2.30초가 걸렸습니다(4.1절 `DumpCommand.java`). 연속 화면은 이미 최신 프레임을 들고 있으므로 그 프레임을 읽으면 됩니다.
+- 근거(공식 문서·소스): Vision `VNRecognizeTextRequest`(글자 인식), `VNRecognizedText.boundingBox(for:)`(단어 상자), Material 대화상자 막 토큰 0.32(막 뒤 판정), AOSP `DumpCommand.java`(대체 경로가 느린 이유). 링크는 4.3절과 4.1절에 있습니다.
+- 방법: 최신 프레임 PNG를 Vision 정확 모드로 읽고 단어 상자를 얻습니다. 같은 프레임이면 결과를 다시 씁니다. 바로 전에 읽은 화면과 달라진 가로 띠가 화면 높이의 절반 이하이면 그 띠만 읽고 나머지는 이전 결과를 씁니다.
+- 판정: 찾는 글자가 한 곳에서만 나오고, 신뢰도가 0.5 이상이고, 아래 두 검사를 통과할 때만 OCR 좌표를 누릅니다. 그 밖에는 `uiautomator dump`로 넘깁니다. `role`을 준 찾기도 OCR이 역할을 모르므로 처음부터 넘깁니다.
+  - 막 뒤 글자(`dimmed`): 원래 해상도 글자 상자의 밝기 98번째 백분위가 프레임 최대 밝기의 0.8배보다 낮으면 막 뒤로 봅니다. Material 막 0.32를 지나면 밝기가 0.68배가 되므로 그 사이에 기준을 두었습니다.
+  - 같은 그림 반복(`repeated`): 같은 열 위아래에서 글자 상자와 같은 그림을 찾으면 넘깁니다. Vision이 같은 버튼 두 개 가운데 하나만 읽는 경우가 있어 넣었습니다.
+- 입력 확인: `type`은 입력 전후 프레임에서 그 글자가 나오는 횟수를 세어 늘었으면 확인으로 봅니다. 늘지 않았으면 예전처럼 포커스된 칸의 글자를 한 번 읽습니다.
+- 시간(이 Mac, 합성 591×1280): 전체 읽기 76\~91ms, 같은 화면 0ms, 바뀐 띠만 41\~79ms(결과는 전체 읽기와 같음), 빠른 모드 13\~33ms(한글을 놓쳐 쓰지 않음). `uiautomator dump`는 실기 2,300ms입니다. 프로세스를 띄운 뒤 첫 인식은 모델을 올리느라 0.5초가 걸렸고, 부하 평균이 700을 넘은 상태에서는 14초가 걸리거나 아무것도 읽지 못했습니다. 읽지 못하면 모두 넘김이 되어 uiautomator로 갑니다.
+- 결과(`scripts/ocr_bench.py`): 맞음은 OCR 좌표가 정답 요소 안에 든 경우, 넘김은 uiautomator로 보낸 경우, 잘못 누름은 OCR이 확실하다고 보고 다른 곳을 고른 경우입니다.
+
+| 장면 묶음 | 질의 | 맞음 | 넘김 | 잘못 누름 |
+|---|---|---|---|---|
+| 개발 8장면(설정 목록, 대화, 같은 버튼 둘, 아이콘, 비밀번호 칸, 반쯤 가려진 버튼, 어두운 막, 작은 글자) | 25 | 18 | 7 | 0 |
+| 확인용 1(다크 모드 막, 밝은 막과 시트, 같은 버튼 셋, 아래 탭 막대, 자판) | 12 | 5\~7 | 5\~7 | 0 |
+| 확인용 2(팔로우 버튼 넷, 색 바탕 칩, 다크 모드 40% 막과 시트, 흰 반투명 막) | 9 | 6 | 2 | 1 |
+
+- 넘김은 비용이 예전과 같고(uiautomator 한 번), 잘못 누름은 다른 화면으로 가 버리므로 잘못 누름 0을 먼저 봅니다. 확인용 1의 맞음 개수는 실행마다 Vision이 아래 탭 이름(20px)을 읽는지에 따라 달랐습니다.
+- 확인용 1을 처음 돌렸을 때 다크 모드 32% 막 뒤 글자를 1회 잘못 눌렀습니다. 막 판정의 기준 밝기를 프레임 백분위로 잡아, 어두운 화면에서 기준이 같이 낮아진 결함이었습니다. 기준을 최대 밝기로 고친 뒤 0회가 되었습니다. 확인용 1은 이 수정에 쓰였으므로 확인용 2를 새로 만들었습니다.
+- 확인용 2의 잘못 누름 1회는 흰 반투명 「불러오는 중」 막 뒤의 글자입니다. 흰 막은 글자를 어둡게 하지 않고 흐리게 하므로 밝기 검사에 걸리지 않습니다. 확인용 장면에 맞춰 규칙을 고치지 않고 약점으로 남겼습니다. uiautomator도 같은 창 안의 행을 돌려줄 것으로 추정하지만 재지 않았습니다.
+- 남은 약점
+  - 흰 반투명 막 뒤 글자를 누를 수 있습니다.
+  - 같은 글자가 두 곳 이상이면 언제나 uiautomator로 넘어가므로 그 경우는 빨라지지 않습니다.
+  - 작은 글자(20px 안팎)는 Vision이 놓치면 넘김이 됩니다.
+  - 입력 확인의 대체 경로는 칸에 원래 있던 글자와 새로 친 글자를 구분하지 못합니다. 자판 추천 단어 줄에 친 글자가 떠서 개수가 늘 수도 있습니다.
+  - 실기 정확도는 아직 재지 않았습니다(9절 `ocr`).
 
 ## 7. 버린 후보와 이유
 
@@ -166,19 +230,27 @@
 | `sendevent`·minitouch로 터치 장치에 직접 쓰기 | AOSP `shell.te`, minitouch README | shell 사용자의 입력 장치 쓰기가 SELinux로 막혀 있고, minitouch는 Android 10부터 APK가 필요합니다 |
 | scrcpy 제어 채널 | scrcpy `develop.md` | 기기에 서버 파일을 올려야 하고 판을 맞춰야 합니다. 앱 설치 금지 조건의 취지에 어긋나 이번에는 쓰지 않았습니다 |
 | H.264 움직임 벡터·매크로블록 정보 | 보조 조사 | 디코딩이 이미 프레임당 0.6ms라 속도 이득이 없고, 비트스트림 파서를 새로 짜야 합니다 |
-| 렌더링 상태를 학습 모델로 판정(AdaT, WeReplay, WaitLens) | arXiv 2212.05203, 2308.06657, 2610.32482(초록) | 모델 추론이 프레임 하나 판정(1ms 안팎)보다 느리고 학습 자료가 필요합니다 |
+| 렌더링 상태를 학습 모델로 판정(AdaT, WeReplay, WaitLens) | arXiv 2212.05203(본문), 2308.06657(초록), 2610.32482(본문) | 모델 추론이 프레임 하나 판정(1ms 안팎)보다 느리고 학습 자료가 필요합니다 |
 | OmniParser 등 화면 요소 검출 모델 | OmniParser 저장소 | 라이선스 표기가 파일마다 다르고(CC-BY-4.0, MIT, 이전 판 AGPL), 글자 대상은 OCR이 이미 처리합니다 |
 | 소형 위치 찾기 모델 | 보조 조사 | Apple Silicon 지연 공개 자료가 없고, OCR보다 낫다는 근거를 찾지 못했습니다 |
 | 다음 화면 미리 실행 | 보조 조사 | 탭은 되돌릴 수 없습니다 |
 | `uiautomator dump --compressed` | AOSP `DumpCommand.java` | 덤프 전의 1초 idle 대기는 옵션과 상관없이 남습니다 |
+| OCR 찾기에서 정확히 같은 줄을 먼저 고르기 | 개발 장면 「같은 버튼 두 개」 | Vision이 「사진.jpg 삭제」를 한 줄로 묶자 다른 「삭제」 후보가 지워져 잘못 눌렀습니다. 단어 상자와 나오는 자리 수로 바꿨습니다 |
+| 막 판정 기준을 프레임 밝기 백분위로 | 확인용 1 「다크 모드 막」 | 어두운 화면에서 기준이 같이 낮아져 막 뒤 글자를 통과시켰습니다. 최대 밝기로 바꿨습니다 |
+| 안전장치 아래에서 로딩 표시만 남으면 바로 돌려주기(`changed_moving`) | 개발 장면 「로딩 1.3초 뒤 내용」 | 1초 넘게 도는 로딩에서 로딩 화면을 끝으로 봤습니다. 안전장치를 켜면 내지 않습니다 |
 
 ## 8. 재현과 시험
 
 ```sh
 uv run python scripts/settle_bench.py                 # 합성 11장면, 고정·적응 번갈아 약 25초
 uv run python scripts/settle_bench.py --dump | uv run python scripts/settle_replay.py -   # 재생기 확인, 1초
-uv run python -m unittest tests.test_perf             # 적응형 판정·상주 셸 13개, 약 5초
-uv run python -m unittest discover -s tests           # 전체
+uv run python scripts/settle_bench.py --held-out      # 조정에 쓰지 않은 새 6장면, 약 15초
+uv run python scripts/ocr_bench.py                    # OCR 개발 8장면 25질의, 약 5초
+uv run python scripts/ocr_bench.py --held-out 1       # 확인용 1(12질의)
+uv run python scripts/ocr_bench.py --held-out 2       # 확인용 2(9질의)
+uv run python -m unittest tests.test_perf             # 적응형 판정·안전장치·상주 셸 14개, 약 5초
+uv run python -m unittest tests.test_android_text     # OCR 판정·캐시·대체 경로·입력 확인 18개
+uv run python -m unittest discover -s tests           # 전체 154개, 약 60초
 ```
 
 ## 9. 실기 측정(다음 단계)
@@ -187,6 +259,7 @@ uv run python -m unittest discover -s tests           # 전체
 
 ```sh
 cd fdu-bench
+sh ab_perf.sh ocr <화면이름>  # 지금 화면에서 OCR과 uiautomator 위치 비교(누르지 않음), 약 20초. 화면을 바꿔 3~5번
 sh ab_perf.sh tap 1          # 누르기 전달: 새 adb 프로세스 ↔ 상주 셸 20쌍, 약 15초
 sh ab_perf.sh timeline 1     # 프레임 시각표 5바퀴(조작 20개), 약 70초
 sh ab_perf.sh act 1          # act 4단계: 기준(v0.2.0, 49947a5) → 고친 판(고정) → 고친 판(적응형), 약 75초. 1부터 5까지
@@ -199,3 +272,4 @@ sh ab_perf.sh summary
 | act 4단계 중앙값 | 아직 재지 않음 | 아직 재지 않음 | 아직 재지 않음 |
 | 전환 중 화면 수 | 아직 재지 않음 | 아직 재지 않음 | 아직 재지 않음 |
 | 누르기 전달 중앙값 | 아직 재지 않음 | 아직 재지 않음 | — |
+| 글자 찾기(OCR 맞음·넘김·어긋남, 시간) | — | 아직 재지 않음 | — |
