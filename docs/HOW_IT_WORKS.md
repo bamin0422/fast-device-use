@@ -1,4 +1,4 @@
-# How it works / 어떤 기술로 빠른가 / どの技術で速いのか / 用了哪些技术
+# Techniques / 적용 기술 / 適用技術 / 所用技术
 
 [English](#english) | [한국어](#한국어) | [日本語](#日本語) | [简体中文](#简体中文)
 
@@ -35,7 +35,7 @@ Measured values (the linked documents give the full conditions; model response t
 | Item | Before | After | Conditions |
 |---|---|---|---|
 | Noticing a screen change (macOS) | 280 ms (repeated screenshots) | 28 ms (stream) | Apple M1, 20 changes, 2026-12-28 ([RESEARCH.md](RESEARCH.md) section 4) |
-| Image tokens / model calls for one task | 35,154 / 5 | 2,852 / 2 | Apple M1, 2026-12-28 ([How fast](BENCHMARKS.md#english)) |
+| Image tokens / model calls for one task | 35,154 / 5 | 2,852 / 2 | Apple M1, 2026-12-28 ([Measurements](BENCHMARKS.md#english)) |
 | Tap round trip (macOS) | 791 ms | 172 ms | Busy Mac, median of 3 alternating rounds, 2026-12-29 ([PERFORMANCE.md](PERFORMANCE.md)) |
 | `act(observe=true)`, 4 steps (Android 15, USB) | 4.34 s (0.1.2) | 3.75 s (0.2.0, continuous screen) | Median of 5 alternating runs; transitional screens returned 2 → 0 ([TESTING.md](TESTING.md)) |
 
@@ -72,7 +72,7 @@ flowchart LR
 | 항목 | 전 | 후 | 조건 |
 |---|---|---|---|
 | 화면 변화 감지 (macOS) | 280ms (스크린샷 반복) | 28ms (스트림) | Apple M1, 변화 20번, 2026-12-28 ([RESEARCH.md](RESEARCH.md) 4절) |
-| 작업 하나의 이미지 토큰 / 모델 호출 | 35,154 / 5회 | 2,852 / 2회 | Apple M1, 2026-12-28 ([얼마나 빨라졌나](BENCHMARKS.md#한국어)) |
+| 작업 하나의 이미지 토큰 / 모델 호출 | 35,154 / 5회 | 2,852 / 2회 | Apple M1, 2026-12-28 ([측정 기록](BENCHMARKS.md#한국어)) |
 | 탭 왕복 (macOS) | 791ms | 172ms | 부하가 높은 Mac, 번갈아 3회의 중앙값, 2026-12-29 ([PERFORMANCE.md](PERFORMANCE.md)) |
 | `act(observe=true)` 4단계 (Android 15, USB) | 4.34초 (0.1.2) | 3.75초 (0.2.0 연속 화면) | 번갈아 5회의 중앙값, 전환 중 화면 2회 → 0회 ([TESTING.md](TESTING.md)) |
 
@@ -109,7 +109,7 @@ flowchart LR
 | 項目 | 前 | 後 | 条件 |
 |---|---|---|---|
 | 画面変化の検出（macOS） | 280ms（スクリーンショットの繰り返し） | 28ms（ストリーム） | Apple M1、変化 20 回、2026-12-28（[RESEARCH.md](RESEARCH.md) 4 節） |
-| 1 つの作業の画像トークン / モデル呼び出し | 35,154 / 5 回 | 2,852 / 2 回 | Apple M1、2026-12-28（[どれくらい速いか](BENCHMARKS.md#日本語)） |
+| 1 つの作業の画像トークン / モデル呼び出し | 35,154 / 5 回 | 2,852 / 2 回 | Apple M1、2026-12-28（[測定記録](BENCHMARKS.md#日本語)） |
 | タップの往復（macOS） | 791ms | 172ms | 高負荷の Mac、交互 3 回の中央値、2026-12-29（[PERFORMANCE.md](PERFORMANCE.md)） |
 | `act(observe=true)` 4 ステップ（Android 15、USB） | 4.34 秒（0.1.2） | 3.75 秒（0.2.0 の連続画面） | 交互 5 回の中央値、遷移中の画面 2 回 → 0 回（[TESTING.md](TESTING.md)） |
 
@@ -146,6 +146,6 @@ flowchart LR
 | 项目 | 之前 | 之后 | 条件 |
 |---|---|---|---|
 | 检测画面变化（macOS） | 280ms（反复截图） | 28ms（流） | Apple M1，变化 20 次，2026-12-28（[RESEARCH.md](RESEARCH.md) 第 4 节） |
-| 一项任务的图片 token / 模型调用 | 35,154 / 5 次 | 2,852 / 2 次 | Apple M1，2026-12-28（[快了多少](BENCHMARKS.md#简体中文)） |
+| 一项任务的图片 token / 模型调用 | 35,154 / 5 次 | 2,852 / 2 次 | Apple M1，2026-12-28（[测量记录](BENCHMARKS.md#简体中文)） |
 | 点击往返（macOS） | 791ms | 172ms | 高负载的 Mac，交替 3 轮的中位数，2026-12-29（[PERFORMANCE.md](PERFORMANCE.md)） |
 | `act(observe=true)` 4 步（Android 15，USB） | 4.34 秒（0.1.2） | 3.75 秒（0.2.0 连续画面） | 交替 5 次的中位数，过渡画面 2 次 → 0 次（[TESTING.md](TESTING.md)） |

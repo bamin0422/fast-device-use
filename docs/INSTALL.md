@@ -1,4 +1,4 @@
-# Install in detail / 설치 자세히 / インストールの詳細 / 安装详解
+# Installation details / 설치 상세 / インストールの詳細 / 安装详解
 
 [English](#english) | [한국어](#한국어) | [日本語](#日本語) | [简体中文](#简体中文)
 
@@ -6,7 +6,7 @@
 
 [README](../README.md)
 
-### Platform support
+### Feature support
 
 In the table, Verified means it has been run on real hardware. CI means it passes on GitHub Actions runners but has not been checked on a real desktop. Unverified means the code exists but has never been run, and — means the feature is not there.
 
@@ -100,7 +100,7 @@ $env:FAST_DEVICE_USE_UNINSTALL=1; irm https://github.com/bamin0422/fast-device-u
 | `The downloaded program did not start` | The existing install was not changed. Report the printed message in an issue. |
 | `Unsupported system` | There is no build for this OS or CPU. |
 
-### For developers (run from source)
+### Running from source
 
 You need [uv](https://docs.astral.sh/uv/) and the GitHub CLI. On macOS you also need the Xcode command line tools. On Linux you need a C compiler and the Linux headers to build `evdev`.
 
@@ -122,7 +122,7 @@ sh scripts/build.sh
 
 [README](../README.ko.md)
 
-### 지원 범위
+### 기능별 지원 범위
 
 표에서 확인됨은 실제 장비에서 실행해 봤다는 뜻입니다. CI는 GitHub Actions 러너에서만 통과했고 실제 데스크톱에서는 아직 확인하지 못했다는 뜻입니다. 미확인은 코드는 있지만 실행해 보지 않았다는 뜻입니다. —는 기능이 없다는 표시입니다.
 
@@ -216,7 +216,7 @@ $env:FAST_DEVICE_USE_UNINSTALL=1; irm https://github.com/bamin0422/fast-device-u
 | `The downloaded program did not start` | 기존 설치는 그대로입니다. 출력된 메시지를 이슈로 알려 주십시오. |
 | `Unsupported system` | 이 OS나 CPU용 빌드가 없습니다. |
 
-### 개발자용 (소스에서 실행)
+### 소스 실행
 
 [uv](https://docs.astral.sh/uv/)와 GitHub CLI가 필요합니다. macOS에서는 Xcode 명령줄 도구도 있어야 합니다. Linux에서는 `evdev`를 빌드할 C 컴파일러와 Linux 헤더가 더 필요합니다.
 
@@ -238,7 +238,7 @@ sh scripts/build.sh
 
 [README](../README.ja.md)
 
-### 対応状況
+### 機能別の対応状況
 
 表の「確認済み」は実機で実行したという意味です。「CI」は GitHub Actions のランナーでは成功したものの、実際のデスクトップではまだ確認していないという意味です。「未確認」はコードはあるが一度も実行していないもの、「—」は機能自体がないものです。
 
@@ -322,7 +322,7 @@ curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download
 $env:FAST_DEVICE_USE_UNINSTALL=1; irm https://github.com/bamin0422/fast-device-use/releases/latest/download/install.ps1 | iex
 ```
 
-### インストール時のエラー
+### インストールエラー
 
 | メッセージ | 対処 |
 |---|---|
@@ -332,7 +332,7 @@ $env:FAST_DEVICE_USE_UNINSTALL=1; irm https://github.com/bamin0422/fast-device-u
 | `The downloaded program did not start` | 既存のインストールは変わっていません。表示されたメッセージを issue で知らせてください。 |
 | `Unsupported system` | この OS または CPU 向けのビルドはありません。 |
 
-### 開発者向け（ソースから実行）
+### ソースからの実行
 
 [uv](https://docs.astral.sh/uv/) と GitHub CLI が必要です。macOS では Xcode コマンドラインツールも必要です。Linux ではさらに、`evdev` をビルドするための C コンパイラーと Linux ヘッダーを用意してください。
 
@@ -354,7 +354,7 @@ sh scripts/build.sh
 
 [README](../README.zh-CN.md)
 
-### 支持范围
+### 功能支持范围
 
 表中的“已验证”表示在真实设备上运行过。“CI”表示只在 GitHub Actions 运行器上通过，还没有在真实桌面上确认过。“未验证”表示代码写了但从没运行过，“—”表示没有这个功能。
 
@@ -448,7 +448,7 @@ $env:FAST_DEVICE_USE_UNINSTALL=1; irm https://github.com/bamin0422/fast-device-u
 | `The downloaded program did not start` | 原有安装没有变化。请把输出的信息提交到 issue。 |
 | `Unsupported system` | 没有适用于该操作系统或 CPU 的构建。 |
 
-### 开发者（从源码运行）
+### 从源码运行
 
 需要 [uv](https://docs.astral.sh/uv/) 和 GitHub CLI。macOS 上还要装 Xcode 命令行工具。Linux 上则需要 C 编译器和 Linux 头文件来构建 `evdev`。
 

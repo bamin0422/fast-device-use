@@ -12,7 +12,7 @@ fast-device-use は、スマートフォンやコンピューターを遠隔操�
 
 画像トークンは、モデルが画像を読むときに数える単位です。画像が大きいほど増え、料金もこの数で計算されます。図の値は Anthropic のドキュメントにある計算式で出した推定値です。
 
-## できること
+## 主な機能
 
 - ブラウザーで端末の画面を見ながら、タップ、文字入力、キー送信ができます。
 - AI エージェントが画面を読み取って操作します。ボタンは座標の代わりに名前や画面上の文字で探せます（macOS、Android）。
@@ -60,7 +60,7 @@ irm https://github.com/bamin0422/fast-device-use/releases/latest/download/instal
 
 ## はじめに
 
-### AI エージェントにつなぐ
+### AI エージェントとの接続
 
 Claude Code では、次のコマンドで MCP サーバーを登録します。
 
@@ -79,7 +79,7 @@ claude mcp add fast-device-use -- fast-device-use mcp
 
 エージェントをつなぐと、操作する画面の画像と文字は、そのエージェントが使う AI モデルに送られます。パスワードや個人情報が表示される画面は操作対象に選ばないでください。
 
-### ブラウザーで操作する
+### ブラウザーでの操作
 
 ```bash
 fast-device-use devices          # 操作できるウィンドウと端末の一覧
@@ -88,7 +88,7 @@ fast-device-use serve            # 表示されたアドレスをブラウザー
 
 `serve` は、このコンピューターの中からしか接続できないアドレス（`127.0.0.1`）で待ち受けます。実行するたびに新しいトークン付きのアドレスを表示します。
 
-## どれくらい速いか
+## 性能測定の結果
 
 ![macOS で測った 4 項目と Android の 4 手順の、以前と以後の時間です。画面の変化検出は 280ms から 28ms、トースト読み取りは 986ms から 127ms、補完候補の選択は 1,878ms から 598ms、制限時間ボタンは 1,371ms から 406ms、Android の 4 手順は 4.34 秒から 3.75 秒です。棒の長さは各項目の以前の値を 100% とした割合です。](docs/media/ja/bars.gif)
 
@@ -104,7 +104,7 @@ Android で画像の文字を読む OCR を使って対象を先に探す機能�
 
 回ごとの値と測定条件は [docs/BENCHMARKS.md](docs/BENCHMARKS.md#日本語) にあります。ボトルネックの分析は [docs/PERFORMANCE.md](docs/PERFORMANCE.md) にあります。Android の 1 手順の時間の内訳は [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md) に、実機での測り方は [docs/TESTING.md](docs/TESTING.md) にまとめました。
 
-## どの技術で速いのか
+## 適用技術
 
 ![操作の後に画面が止まったとみなすタイミングを示す時間軸です。タップの後に新しいフレームが届き、最後のフレームから 0.3 秒間新しいフレームがなければ止まった画面とみなして、その画面を返します。Android は 0.25 秒長く待ちます。2 秒を過ぎるとそれ以上は待ちません。時間軸は実際の比率で、フレームの到着時刻は例です。](docs/media/ja/settle.gif)
 
@@ -116,16 +116,16 @@ Android で画像の文字を読む OCR を使って対象を先に探す機能�
 
 技術ごとに減らせる時間、コードの場所、全体の構成図は [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md#日本語) にあります。設計は [docs/DESIGN.md](docs/DESIGN.md)、モデルとストリーミングの調査は [docs/RESEARCH.md](docs/RESEARCH.md) にあります。
 
-## 制限と安全
+## 制約事項とセキュリティ
 
-### 未確認の点と制約
+### 未検証の環境と制約事項
 
 - Windows と Linux は実際のデスクトップで確認していません。スクロール、操作インジケーター、Esc での停止、音声、iPhone ミラーリングも実機では確認していません。
 - Android 14 以前は確認していません。
 - モデルが自分で判断する `agent_task` と音声入力を使うには、ソースからのインストールか追加のツールが必要です。
 - 自動アップデートのチェックサムは、アーカイブと同じリリースから取得します。壊れたダウンロードは弾けます。しかし、リポジトリのアカウントを乗っ取った人がリリースを差し替えた場合は防げません。
 
-### 安全のための仕組みと注意点
+### セキュリティ機構と注意事項
 
 - HTTP サーバーは `127.0.0.1` でのみ待ち受けます。`0.0.0.0` などほかのアドレスで公開するオプションはありません。MCP サーバーは stdio で通信するため、ポートを開きません。
 - `serve` を実行するたびに新しいトークンを発行します。トークンのないリクエストや、`Host` が `127.0.0.1`/`localhost` 以外のリクエストには 403 を返します。設定する項目はありません。
@@ -138,7 +138,7 @@ Android で画像の文字を読む OCR を使って対象を先に探す機能�
 
 文書と論文はすべて 2026-12-30 に直接開きました。論文は arXiv のページにある書誌情報と要旨で確認し、21 番と 22 番だけは公開 PDF の本文を読み、引用した数値を表と節で確かめました。
 
-**そのまま実装したもの**
+**実装の根拠**
 
 1. Apple. "SCStream". ScreenCaptureKit ドキュメント. <https://developer.apple.com/documentation/screencapturekit/scstream>（macOS ウィンドウのストリーム）
 2. Apple. "VTDecompressionSession". VideoToolbox ドキュメント. <https://developer.apple.com/documentation/videotoolbox/vtdecompressionsession>（Android の H.264 デコード）
@@ -155,12 +155,12 @@ Android で画像の文字を読む OCR を使って対象を先に探す機能�
 13. Apple. "boundingBox(for:)". Vision ドキュメント, `VNRecognizedText`. <https://developer.apple.com/documentation/vision/vnrecognizedtext/boundingbox(for:)>（OCR の行の中で単語の枠を得る）
 14. Material Components for Android. dialog `tokens.xml`. master ブランチ. <https://github.com/material-components/material-components-android/blob/master/lib/java/com/google/android/material/dialog/res/values/tokens.xml>（`m3_comp_scrim_container_opacity` 0.32。幕の後ろの文字を判定する基準）
 
-**基準や考え方を借りたもの**
+**判定基準と着想**
 
 15. T. Ding, J. Zhou, L. Liang. "Clicking the Past: When Screen History Misdirects Computer-Use Agents". arXiv:2612.33907, 2026. <https://arxiv.org/abs/2612.33907>（過去の画面を積み重ねて送らず、今の画面だけを返す）
 16. W3C. "Web Content Accessibility Guidelines (WCAG) 2.2". 達成基準 1.4.3、1.4.11. <https://www.w3.org/TR/WCAG22/#contrast-minimum>（大きな文字と UI 部品の最低コントラスト 3:1。線と背景のコントラストがこれより低い文字は幕の後ろとみなして回す）
 
-**比較だけしたもの**
+**比較研究**
 
 17. B. Li, N. Shi. "Agent-Computer Observation Interfaces Enable Dynamic Computer Use". arXiv:2606.29472, 2026. <https://arxiv.org/abs/2606.29472>（操作と切り離した観察の層。relay に最も近い構造）
 18. Z. Zhu, J. Jiang, Y. Xia. "GUI-Geass: Reducing the Cost of GUI Agents via Region-of-Interest Observation". arXiv:2612.08556, 2026. <https://arxiv.org/abs/2612.08556>（低解像度の全画面と高解像度の注目領域を一緒に送る）

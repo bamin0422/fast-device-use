@@ -12,7 +12,7 @@ fast-device-use 是一个远程操作手机和电脑的工具。你可以在浏�
 
 图像 token 是模型读取图像时计数的单位。图像越大，token 越多，费用也按这个数量计算。图中的数值是按 Anthropic 文档中的公式算出的估算值。
 
-## 能做什么
+## 主要功能
 
 - 在浏览器中查看设备画面，并进行点击、输入文字和发送按键。
 - 让 AI 代理读取画面并操作。按钮可以按名称或画面上的文字查找，不必指定坐标（macOS、Android）。
@@ -20,7 +20,7 @@ fast-device-use 是一个远程操作手机和电脑的工具。你可以在浏�
 - 把操作步骤写成 YAML 场景，之后可以重复执行（macOS）。
 - 可以在 Python 中直接调用引擎，用法见 [docs/USAGE.md](docs/USAGE.md#简体中文)。
 
-## 支持的环境
+## 支持环境
 
 | 对象 | 环境要求 | 验证程度 |
 |---|---|---|
@@ -60,7 +60,7 @@ irm https://github.com/bamin0422/fast-device-use/releases/latest/download/instal
 
 ## 快速上手
 
-### 接入 AI 代理
+### AI 代理接入
 
 在 Claude Code 中用下面的命令注册 MCP 服务器：
 
@@ -75,11 +75,11 @@ claude mcp add fast-device-use -- fast-device-use mcp
 
 `app` 填列表中显示的应用名。macOS 用系统语言显示应用名，所以简体中文系统上是“国际象棋”，英文系统上是 "Chess"。宽度不超过 300 像素的小窗口不会出现在列表中，计算器窗口就是这样。这两个工具已于 2026-12-30 在 macOS 27.2 上直接调用确认。点击和输入通过 `act` 完成，工具列表和各工具的行为见 [docs/USAGE.md](docs/USAGE.md#简体中文)。
 
-`observe` 默认返回画面图像和变化区域的信息，不附带无障碍树。无障碍树是读屏软件读取的按钮和文字列表；如果也需要它，请调用 `observe(include_ax=true)`。从 0.1.2 升级时的变化见 [docs/USAGE.md](docs/USAGE.md#简体中文) 中的“0.2.0 的变化”。
+`observe` 默认返回画面图像和变化区域的信息，不附带无障碍树。无障碍树是读屏软件读取的按钮和文字列表；如果也需要它，请调用 `observe(include_ax=true)`。从 0.1.2 升级时的变化见 [docs/USAGE.md](docs/USAGE.md#简体中文) 中的“0.2.0 变更”。
 
 接入代理后，被操作画面的图像和文字会发送给该代理使用的 AI 模型。不要把显示密码或个人信息的画面选为操作对象。
 
-### 在浏览器中操作
+### 浏览器操作
 
 ```bash
 fast-device-use devices          # 可操作的窗口和设备列表
@@ -88,7 +88,7 @@ fast-device-use serve            # 用浏览器打开输出的地址
 
 `serve` 只监听本机才能访问的地址（`127.0.0.1`），每次运行都会输出一个带新令牌的地址。
 
-## 有多快
+## 性能测试结果
 
 ![在 macOS 上测的 4 项和 Android 4 步操作的前后耗时：检测画面变化从 280ms 到 28ms，读取 Toast 从 986ms 到 127ms，选择自动补全从 1,878ms 到 598ms，限时按钮从 1,371ms 到 406ms，Android 4 步从 4.34 秒到 3.75 秒。条形长度以每项的“之前”值为 100%。](docs/media/zh-CN/bars.gif)
 
@@ -104,7 +104,7 @@ Android 数据在通过 USB 连接的 Android 15 真机上测得。用 `act(obse
 
 各轮数据和测量条件见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md#简体中文)。瓶颈分析见 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)。Android 一步操作的耗时拆分见 [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)，真机测量方法见 [docs/TESTING.md](docs/TESTING.md)。
 
-## 用了哪些技术
+## 所用技术
 
 ![一条时间轴，说明操作后何时认定画面已静止。点击后新帧陆续到来，最后一帧之后 0.3 秒内没有新帧，就认定画面已静止并返回该画面。Android 多等 0.25 秒。超过 2 秒就不再等待。时间轴按实际比例绘制，帧到达时间为示例。](docs/media/zh-CN/settle.gif)
 
@@ -116,9 +116,9 @@ Android 数据在通过 USB 连接的 Android 15 真机上测得。用 `act(obse
 
 各技术节省的时间、代码位置和完整结构图见 [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md#简体中文)。设计见 [docs/DESIGN.md](docs/DESIGN.md)，模型与流式传输的调研见 [docs/RESEARCH.md](docs/RESEARCH.md)。
 
-## 限制与安全
+## 限制事项与安全
 
-### 尚未验证的部分与限制
+### 未验证环境与限制事项
 
 - Windows 和 Linux 尚未在真实桌面上验证。滚动、操作提示窗、按 Esc 停止、语音和 iPhone 镜像也没有在真实设备上验证。
 - Android 14 及以下尚未验证。
@@ -138,7 +138,7 @@ Android 数据在通过 USB 连接的 Android 15 真机上测得。用 `act(obse
 
 所有文档和论文都在 2026-12-30 直接打开过。论文依据 arXiv 页面上的书目信息和摘要核对；只有第 21、22 条读了公开 PDF 的正文，引用的数字已在对应的表和章节中核对。
 
-**照着实现的**
+**实现依据**
 
 1. Apple. "SCStream". ScreenCaptureKit 文档. <https://developer.apple.com/documentation/screencapturekit/scstream>（macOS 窗口流）
 2. Apple. "VTDecompressionSession". VideoToolbox 文档. <https://developer.apple.com/documentation/videotoolbox/vtdecompressionsession>（Android H.264 解码）
@@ -155,12 +155,12 @@ Android 数据在通过 USB 连接的 Android 15 真机上测得。用 `act(obse
 13. Apple. "boundingBox(for:)". Vision 文档, `VNRecognizedText`. <https://developer.apple.com/documentation/vision/vnrecognizedtext/boundingbox(for:)>（在 OCR 的一行中取得单词框）
 14. Material Components for Android. dialog `tokens.xml`. master 分支. <https://github.com/material-components/material-components-android/blob/master/lib/java/com/google/android/material/dialog/res/values/tokens.xml>（`m3_comp_scrim_container_opacity` 0.32，判定遮罩后文字的依据）
 
-**借用了标准或思路的**
+**判定标准与思路来源**
 
 15. T. Ding, J. Zhou, L. Liang. "Clicking the Past: When Screen History Misdirects Computer-Use Agents". arXiv:2612.33907, 2026. <https://arxiv.org/abs/2612.33907>（不叠加发送过去的画面，只返回当前画面）
 16. W3C. "Web Content Accessibility Guidelines (WCAG) 2.2". 成功标准 1.4.3、1.4.11. <https://www.w3.org/TR/WCAG22/#contrast-minimum>（大字和 UI 组件的最低对比度 3:1。笔画与背景对比度低于此值的文字视为在遮罩后面，交给 uiautomator）
 
-**仅作比较的**
+**对比研究**
 
 17. B. Li, N. Shi. "Agent-Computer Observation Interfaces Enable Dynamic Computer Use". arXiv:2606.29472, 2026. <https://arxiv.org/abs/2606.29472>（与操作分开的观察层，和 relay 最接近的结构）
 18. Z. Zhu, J. Jiang, Y. Xia. "GUI-Geass: Reducing the Cost of GUI Agents via Region-of-Interest Observation". arXiv:2612.08556, 2026. <https://arxiv.org/abs/2612.08556>（同时发送低分辨率全屏和高分辨率关注区域）

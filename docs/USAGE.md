@@ -6,13 +6,13 @@
 
 [README](../README.md)
 
-### What changed in 0.2.0
+### Changes in 0.2.0
 
 > **Heads-up: the default of `include_ax` in `observe` changed from `true` to `false`.** Call `observe(include_ax=true)` when you need the accessibility tree. `click` with `element`/`text`, `wait_for` and typing checks still read it when they need it.
 
 - MCP `observe`, `act(observe=true)`, `wait_for` and scenarios share one relay per target and only receive frames when the screen changes. On macOS, Android devices use a continuous screen from `screenrecord` H.264.
 - Homebrew installs a bottle, so Xcode is no longer needed. The install scripts check the supported versions before downloading. The Homebrew install also needs macOS 15.0 or later.
-- Numbers and conditions measured on a real Android 15 device are at the end of [Use it from an AI agent (MCP)](#use-it-from-an-ai-agent-mcp). The polling path, used by Android devices that cannot run the continuous screen, was slower than 0.1.2.
+- Numbers and conditions measured on a real Android 15 device are at the end of [MCP tools](#mcp-tools). The polling path, used by Android devices that cannot run the continuous screen, was slower than 0.1.2.
 
 ### Engine API
 
@@ -35,7 +35,7 @@ engine.scroll(dev.id, "down")
 | `GET /api/stream?device=…&token=…` | MJPEG stream |
 | `POST /api/input` | input |
 
-### Use it from an AI agent (MCP)
+### MCP tools
 
 ```bash
 claude mcp add fast-device-use -- fast-device-use mcp
@@ -70,13 +70,13 @@ The design is described in [docs/DESIGN.md](DESIGN.md), and the research on mode
 
 [README](../README.ko.md)
 
-### 0.2.0에서 바뀐 점
+### 0.2.0 변경 사항
 
 > **주의: `observe`의 `include_ax` 기본값이 `true`에서 `false`로 바뀌었습니다.** 접근성 트리가 필요하면 `observe(include_ax=true)`로 부르십시오. 이름이나 글자로 대상을 찾는 `click`(`element`·`text`), `wait_for`, 입력 확인은 지금도 필요할 때 접근성 트리를 읽습니다.
 
 - MCP의 `observe`, `act(observe=true)`, `wait_for`, 시나리오가 대상마다 relay 하나를 함께 쓰고, 화면이 바뀔 때만 프레임을 받습니다. macOS에서 Android 기기는 `screenrecord` H.264 연속 화면을 씁니다.
 - Homebrew 설치가 bottle을 받으므로 Xcode가 필요 없습니다. 설치 스크립트는 받기 전에 지원 버전을 확인합니다. Homebrew 설치도 macOS 15.0 이상이 필요합니다.
-- 실제 Android 15에서 잰 값과 조건은 [AI 에이전트에 붙이기 (MCP)](#ai-에이전트에-붙이기-mcp) 절 끝에 있습니다. 연속 화면을 쓸 수 없는 Android 기기의 폴링 경로는 0.1.2보다 느렸습니다.
+- 실제 Android 15에서 잰 값과 조건은 [MCP 도구](#mcp-도구) 절 끝에 있습니다. 연속 화면을 쓸 수 없는 Android 기기의 폴링 경로는 0.1.2보다 느렸습니다.
 
 ### 엔진 API
 
@@ -99,7 +99,7 @@ engine.scroll(dev.id, "down")
 | `GET /api/stream?device=…&token=…` | MJPEG 스트림 |
 | `POST /api/input` | 입력 |
 
-### AI 에이전트에 붙이기 (MCP)
+### MCP 도구
 
 ```bash
 claude mcp add fast-device-use -- fast-device-use mcp
@@ -118,7 +118,7 @@ claude mcp add fast-device-use -- fast-device-use mcp
 - 실제 Android 15(USB)에서 번갈아 5회 잰 `act(observe=true)` 4단계 시간 중앙값은 0.1.2가 4.34초, 0.2.0의 연속 화면이 3.75초였습니다. 돌려준 프레임이 전환 중이었던 횟수는 2회와 0회였습니다. **연속 화면을 끈 폴링은 5.05초로 0.1.2보다 느렸고** 전환 중 화면을 3회 돌려주었습니다. 연속 화면을 쓸 수 없는 Android 기기가 이 경로를 씁니다. 개발 중 폴링 relay만 넣은 판은 6.47초까지 느려졌고(같은 회차의 0.1.2는 4.88초), 그 원인은 조작 전에 시작한 캡처를 기다리고 화면이 멈췄는지 한 번 더 찍는 것이었습니다.
 - observe 기본 호출은 바뀐 화면에서 3.16~3.30초가 0.04~0.05초로, 그대로인 화면에서 0.79초가 0.03초로 줄었습니다. **다만 0.1.2는 기본으로 접근성 트리를 읽었고 0.2.0은 읽지 않으므로 같은 일을 비교한 값이 아닙니다.** 0.2.0에서 `include_ax=true`를 켜면 2.30초가 걸립니다. 연속 화면과 screencap의 색 차이는 픽셀 평균 2.17/255였습니다. Android 14 이하는 확인하지 않았습니다. 잰 방법과 구간별 값은 [docs/TESTING.md](TESTING.md)에 있습니다.
 
-### 시험
+### 시험 명령
 
 ```bash
 uv run python -m unittest discover -s tests     # 단위 시험
@@ -140,7 +140,7 @@ uv run python scripts/ocr_bench.py              # Android 글자 찾기(OCR), �
 
 - MCP の `observe`、`act(observe=true)`、`wait_for`、シナリオは対象ごとに relay を 1 つ共有し、画面が変わったときだけフレームを受け取ります。macOS では Android 端末に `screenrecord` H.264 の連続画面を使います。
 - Homebrew のインストールは bottle を受け取るので、Xcode は不要になりました。インストールスクリプトはダウンロードの前に対応バージョンを確認します。Homebrew のインストールにも macOS 15.0 以降が必要です。
-- 実機の Android 15 で測った値と条件は [AI エージェントから使う（MCP）](#ai-エージェントから使うmcp) の節の終わりにあります。連続画面を使えない Android 端末のポーリング経路は 0.1.2 より遅くなりました。
+- 実機の Android 15 で測った値と条件は [MCP ツール](#mcp-ツール) の節の終わりにあります。連続画面を使えない Android 端末のポーリング経路は 0.1.2 より遅くなりました。
 
 ### エンジン API
 
@@ -163,7 +163,7 @@ engine.scroll(dev.id, "down")
 | `GET /api/stream?device=…&token=…` | MJPEG ストリーム |
 | `POST /api/input` | 入力 |
 
-### AI エージェントから使う（MCP）
+### MCP ツール
 
 ```bash
 claude mcp add fast-device-use -- fast-device-use mcp
@@ -198,13 +198,13 @@ uv run python scripts/ocr_bench.py              # Android の文字探し（OCR�
 
 [README](../README.zh-CN.md)
 
-### 0.2.0 的变化
+### 0.2.0 变更
 
 > **注意：`observe` 的 `include_ax` 默认值从 `true` 改为 `false`。** 需要无障碍树时，请调用 `observe(include_ax=true)`。按名称或文字查找目标的 `click`（`element`/`text`）、`wait_for` 和输入确认，仍会在需要时读取无障碍树。
 
 - MCP 的 `observe`、`act(observe=true)`、`wait_for` 和场景按目标共用一个 relay，只在画面变化时接收帧。在 macOS 上，Android 设备使用 `screenrecord` H.264 连续画面。
 - Homebrew 安装会下载 bottle，不再需要 Xcode。安装脚本在下载前先检查支持的版本。Homebrew 安装同样需要 macOS 15.0 及以上。
-- 在真实 Android 15 设备上测得的数值和条件见 [接入 AI 代理（MCP）](#接入-ai-代理mcp) 一节末尾。无法使用连续画面的 Android 设备走轮询路径，比 0.1.2 慢。
+- 在真实 Android 15 设备上测得的数值和条件见 [MCP 工具](#mcp-工具) 一节末尾。无法使用连续画面的 Android 设备走轮询路径，比 0.1.2 慢。
 
 ### 引擎 API
 
@@ -227,7 +227,7 @@ engine.scroll(dev.id, "down")
 | `GET /api/stream?device=…&token=…` | MJPEG 流 |
 | `POST /api/input` | 输入 |
 
-### 接入 AI 代理（MCP）
+### MCP 工具
 
 ```bash
 claude mcp add fast-device-use -- fast-device-use mcp

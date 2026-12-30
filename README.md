@@ -12,7 +12,7 @@ It does not take a full screenshot after every action. It sends only the part of
 
 Image tokens are the units a model counts when it reads an image. Larger images use more of them, and usage is billed by that count. The numbers in the diagram are estimates from the formula in Anthropic's documentation.
 
-## What it does
+## Features
 
 - Shows a device's screen in the browser, where you can tap, type text and send keys.
 - Lets an AI agent read the screen and operate it. Buttons can be found by name or by the text on screen instead of coordinates (macOS, Android).
@@ -32,7 +32,7 @@ Image tokens are the units a model counts when it reads an image. Larger images 
 
 Verified means it has been run on real hardware. CI only means it has been tested on GitHub Actions runners and nowhere else. Windows and Linux cannot find targets by name or text, so an agent has to tap by coordinates there. Feature-by-feature status and the reasons for each minimum version are in [docs/INSTALL.md](docs/INSTALL.md#english).
 
-## Install
+## Installation
 
 On macOS and Linux, run this in a terminal:
 
@@ -60,7 +60,7 @@ Uninstalling, install errors and their fixes, and running from source are covere
 
 ## Getting started
 
-### Connect an AI agent
+### AI agent connection
 
 In Claude Code, register the MCP server with:
 
@@ -75,11 +75,11 @@ Then try asking your agent something like the following. Both requests only read
 
 For `app`, use the app name shown in the list. macOS shows app names in the system language, so it is "Chess" on an English system and "체스" on a Korean one. Windows 300 pixels wide or narrower are left out of the list; the Calculator window is one of them. Both tools were called directly on macOS 27.2 on 2026-12-30 to confirm this. Taps and typing go through `act`; the full tool list and what each tool does are in [docs/USAGE.md](docs/USAGE.md#english).
 
-By default `observe` returns a screenshot and the changed region, without the accessibility tree. If you also need the accessibility tree, the list of buttons and text that screen readers use, call `observe(include_ax=true)`. If you are upgrading from 0.1.2, see "What changed in 0.2.0" in [docs/USAGE.md](docs/USAGE.md#english).
+By default `observe` returns a screenshot and the changed region, without the accessibility tree. If you also need the accessibility tree, the list of buttons and text that screen readers use, call `observe(include_ax=true)`. If you are upgrading from 0.1.2, see "Changes in 0.2.0" in [docs/USAGE.md](docs/USAGE.md#english).
 
 Once an agent is connected, the images and text of the screen it operates are sent to the AI model that agent uses. Don't pick a screen that shows passwords or personal information as a target.
 
-### Control it from a browser
+### Browser control
 
 ```bash
 fast-device-use devices          # windows and devices you can control
@@ -88,7 +88,7 @@ fast-device-use serve            # open the printed address in a browser
 
 `serve` listens on an address reachable only from this computer (`127.0.0.1`). Each run prints an address with a new token.
 
-## How fast it is
+## Benchmark results
 
 ![Before and after times for four macOS measurements and four Android steps: noticing a change 280 ms to 28 ms, reading a toast 986 ms to 127 ms, picking an autocomplete entry 1,878 ms to 598 ms, a timed button 1,371 ms to 406 ms, four Android steps 4.34 s to 3.75 s. Each bar is drawn as a share of that row's before value, which is 100%.](docs/media/en/bars.gif)
 
@@ -104,7 +104,7 @@ All of the 0.3.0 Android improvements were measured on synthetic screens. There 
 
 Per-round numbers and measurement conditions are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md#english). The bottleneck analysis is in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). The time breakdown of one Android step is in [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md), and how the phone was measured is in [docs/TESTING.md](docs/TESTING.md).
 
-## How it works
+## Techniques
 
 ![A time axis showing when the screen counts as still after an action. After the tap, new frames arrive; once 0.3 s pass after the last frame with no new one, the screen counts as still and that frame is returned. Android waits 0.25 s longer. After 2 s it stops waiting. The time axis is to scale; the frame times are an example.](docs/media/en/settle.gif)
 
@@ -116,9 +116,9 @@ Per-round numbers and measurement conditions are in [docs/BENCHMARKS.md](docs/BE
 
 What each technique saves, where it lives in the code, and the full diagram are in [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md#english). The design is in [docs/DESIGN.md](docs/DESIGN.md), and the research on models and streaming is in [docs/RESEARCH.md](docs/RESEARCH.md).
 
-## Limits and safety
+## Limitations and security
 
-### Not yet verified, and other limits
+### Unverified environments and limitations
 
 - Windows and Linux have not been checked on real desktops. Scrolling, the action indicator, stopping with Esc, voice and iPhone Mirroring have not been checked on real hardware either.
 - Android 14 and earlier have not been checked.
@@ -138,7 +138,7 @@ What each technique saves, where it lives in the code, and the full diagram are 
 
 All documentation pages and papers were opened on 2026-12-30. Papers were checked against the bibliographic details and abstract on their arXiv pages; only 21 and 22 were read in full, and each quoted number was matched to its table or section in the public PDF.
 
-**Implemented as described**
+**Implementation sources**
 
 1. Apple. "SCStream". ScreenCaptureKit documentation. <https://developer.apple.com/documentation/screencapturekit/scstream> (macOS window stream)
 2. Apple. "VTDecompressionSession". VideoToolbox documentation. <https://developer.apple.com/documentation/videotoolbox/vtdecompressionsession> (Android H.264 decoding)
@@ -155,12 +155,12 @@ All documentation pages and papers were opened on 2026-12-30. Papers were checke
 13. Apple. "boundingBox(for:)". Vision documentation, `VNRecognizedText`. <https://developer.apple.com/documentation/vision/vnrecognizedtext/boundingbox(for:)> (word boxes inside an OCR line)
 14. Material Components for Android. dialog `tokens.xml`. master branch. <https://github.com/material-components/material-components-android/blob/master/lib/java/com/google/android/material/dialog/res/values/tokens.xml> (`m3_comp_scrim_container_opacity` 0.32; the basis for telling text behind a scrim)
 
-**Criteria or ideas borrowed**
+**Criteria and inspiration**
 
 15. T. Ding, J. Zhou, L. Liang. "Clicking the Past: When Screen History Misdirects Computer-Use Agents". arXiv:2612.33907, 2026. <https://arxiv.org/abs/2612.33907> (return only the current screen, not a stack of past ones)
 16. W3C. "Web Content Accessibility Guidelines (WCAG) 2.2". Success criteria 1.4.3 and 1.4.11. <https://www.w3.org/TR/WCAG22/#contrast-minimum> (minimum contrast of 3:1 for large text and UI components; text whose stroke contrast is below this is treated as behind an overlay and handed over)
 
-**Compared only**
+**Comparative studies**
 
 17. B. Li, N. Shi. "Agent-Computer Observation Interfaces Enable Dynamic Computer Use". arXiv:2606.29472, 2026. <https://arxiv.org/abs/2606.29472> (an observation layer separate from actions; the closest design to the relay)
 18. Z. Zhu, J. Jiang, Y. Xia. "GUI-Geass: Reducing the Cost of GUI Agents via Region-of-Interest Observation". arXiv:2612.08556, 2026. <https://arxiv.org/abs/2612.08556> (sending a low-resolution full screen with a high-resolution region)

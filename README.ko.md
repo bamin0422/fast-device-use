@@ -12,7 +12,7 @@ fast-device-use는 폰과 컴퓨터를 원격으로 조작하는 도구입니다
 
 이미지 토큰은 모델이 이미지를 읽을 때 세는 단위입니다. 이미지가 클수록 많아지며 요금도 이 수로 계산됩니다. 도표의 값은 Anthropic 문서의 계산식으로 낸 추정값입니다.
 
-## 할 수 있는 일
+## 주요 기능
 
 - 브라우저에서 기기 화면을 보며 누르고, 글자를 입력하고, 키를 보냅니다.
 - AI 에이전트가 화면을 읽고 조작합니다. 버튼은 좌표 대신 이름이나 화면의 글자로 찾을 수 있습니다(macOS, Android).
@@ -58,9 +58,9 @@ irm https://github.com/bamin0422/fast-device-use/releases/latest/download/instal
 
 제거 방법, 설치 오류와 해결, 소스에서 실행하는 방법은 [docs/INSTALL.md](docs/INSTALL.md#한국어)에 있습니다.
 
-## 첫 사용
+## 시작하기
 
-### AI 에이전트에 연결하기
+### AI 에이전트 연결
 
 Claude Code에서는 다음 명령으로 MCP 서버를 등록합니다.
 
@@ -75,11 +75,11 @@ claude mcp add fast-device-use -- fast-device-use mcp
 
 `app`에는 목록에 나온 앱 이름을 씁니다. macOS는 앱 이름을 시스템 언어로 보여 주므로 한국어 macOS에서는 "체스", 영어 macOS에서는 "Chess"입니다. 폭이 300픽셀 이하인 작은 창은 목록에 나오지 않습니다. 계산기 창이 여기에 해당합니다. 두 도구는 2026-12-30에 macOS 27.2에서 직접 불러 확인했습니다. 누르기와 입력은 `act`로 하며, 도구 목록과 각 도구의 동작은 [docs/USAGE.md](docs/USAGE.md#한국어)에 있습니다.
 
-`observe`는 기본으로 화면 이미지와 바뀐 영역 정보를 돌려주며 접근성 트리는 붙이지 않습니다. 버튼과 글자 목록인 접근성 트리도 필요하면 `observe(include_ax=true)`로 부르십시오. 0.1.2에서 올리는 경우에 달라지는 점은 [docs/USAGE.md](docs/USAGE.md#한국어)의 「0.2.0에서 바뀐 점」에 있습니다.
+`observe`는 기본으로 화면 이미지와 바뀐 영역 정보를 돌려주며 접근성 트리는 붙이지 않습니다. 버튼과 글자 목록인 접근성 트리도 필요하면 `observe(include_ax=true)`로 부르십시오. 0.1.2에서 올리는 경우에 달라지는 점은 [docs/USAGE.md](docs/USAGE.md#한국어)의 「0.2.0 변경 사항」에 있습니다.
 
 에이전트를 연결하면 조작하는 화면의 이미지와 글자가 그 에이전트가 쓰는 AI 모델로 전달됩니다. 비밀번호나 개인 정보가 보이는 화면은 조작 대상으로 고르지 마십시오.
 
-### 브라우저에서 조작하기
+### 브라우저 조작
 
 ```bash
 fast-device-use devices          # 조작할 수 있는 창과 기기 목록
@@ -88,7 +88,7 @@ fast-device-use serve            # 출력된 주소를 브라우저로 열기
 
 `serve`는 이 컴퓨터 안에서만 접속할 수 있는 주소(`127.0.0.1`)에 열립니다. 실행할 때마다 새 토큰이 든 주소를 출력합니다.
 
-## 얼마나 빠른가
+## 성능 측정 결과
 
 ![macOS에서 잰 네 항목과 Android 조작 4단계의 이전과 이후 시간입니다. 화면 변화 감지 280ms에서 28ms, 토스트 읽기 986ms에서 127ms, 자동완성 고르기 1,878ms에서 598ms, 제한 시간 버튼 1,371ms에서 406ms, Android 4단계 4.34초에서 3.75초입니다. 막대 길이는 항목마다 이전 값을 100%로 둔 비율입니다.](docs/media/ko/bars.gif)
 
@@ -104,7 +104,7 @@ Android에서 이미지의 글자를 읽는 OCR로 대상을 먼저 찾는 기�
 
 회차별 값과 측정 조건은 [docs/BENCHMARKS.md](docs/BENCHMARKS.md#한국어)에 있습니다. 병목 분석은 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)에서 다룹니다. Android 한 단계의 시간 분해는 [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)에, 실기 측정 방법은 [docs/TESTING.md](docs/TESTING.md)에 정리했습니다.
 
-## 어떤 기술로 빠른가
+## 적용 기술
 
 ![조작한 뒤 화면이 멈췄다고 보는 때를 보여 주는 시간 축입니다. 누른 뒤 새 프레임이 들어오다가 마지막 프레임 뒤 0.3초 동안 새 프레임이 없으면 멈춘 화면으로 보고 그 화면을 돌려줍니다. Android는 0.25초를 더 기다립니다. 2초가 지나면 더 기다리지 않습니다. 시간 축은 실제 비율입니다. 프레임이 오는 시각은 예시입니다.](docs/media/ko/settle.gif)
 
@@ -116,16 +116,16 @@ Android에서 이미지의 글자를 읽는 OCR로 대상을 먼저 찾는 기�
 
 기술별로 줄이는 시간, 코드 위치, 전체 구조도는 [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md#한국어)에 있습니다. 설계 문서는 [docs/DESIGN.md](docs/DESIGN.md)입니다. 모델과 스트리밍을 조사한 내용은 [docs/RESEARCH.md](docs/RESEARCH.md)에 정리했습니다.
 
-## 한계와 안전
+## 제약 사항과 보안
 
-### 확인하지 않은 것과 제약
+### 미검증 환경과 제약 사항
 
 - Windows와 Linux는 실제 데스크톱에서 확인하지 않았습니다. 스크롤, 조작 표시창, Esc 중지, 음성, iPhone 미러링도 실제 장비에서 확인하지 않았습니다.
 - Android 14 이하는 확인하지 않았습니다.
 - 모델이 직접 판단하는 `agent_task`와 음성 입력은 소스로 설치하거나 도구를 더 갖춰야 씁니다.
 - 자동 업데이트의 체크섬은 압축 파일과 같은 릴리스에서 옵니다. 깨진 다운로드는 걸러 냅니다. 그러나 저장소 계정을 빼앗은 사람이 릴리스를 바꾸면 막지 못합니다.
 
-### 안전 장치와 주의할 점
+### 보안 장치와 주의 사항
 
 - HTTP 서버는 `127.0.0.1`에서만 열리며 `0.0.0.0` 같은 다른 주소로 여는 옵션은 없습니다. MCP 서버는 stdio로 통신해서 포트를 열지 않습니다.
 - `serve`를 실행할 때마다 토큰을 새로 만듭니다. 토큰이 없거나 `Host`가 `127.0.0.1`이나 `localhost`가 아닌 요청은 403으로 거절합니다.
@@ -138,7 +138,7 @@ Android에서 이미지의 글자를 읽는 OCR로 대상을 먼저 찾는 기�
 
 모든 문서와 논문은 2026-12-30에 직접 열었습니다. 논문은 arXiv의 서지와 초록으로 확인했고 21번과 22번만 공개 PDF 본문에서 인용한 수치를 표와 절까지 찾아 맞췄습니다.
 
-**그대로 구현한 것**
+**구현 근거**
 
 1. Apple. "SCStream". ScreenCaptureKit 문서. <https://developer.apple.com/documentation/screencapturekit/scstream> (macOS 창 스트림)
 2. Apple. "VTDecompressionSession". VideoToolbox 문서. <https://developer.apple.com/documentation/videotoolbox/vtdecompressionsession> (Android H.264 풀기)
@@ -155,12 +155,12 @@ Android에서 이미지의 글자를 읽는 OCR로 대상을 먼저 찾는 기�
 13. Apple. "boundingBox(for:)". Vision 문서, `VNRecognizedText`. <https://developer.apple.com/documentation/vision/vnrecognizedtext/boundingbox(for:)> (OCR 줄 안에서 단어 상자 얻기)
 14. Material Components for Android. dialog `tokens.xml`. master 브랜치. <https://github.com/material-components/material-components-android/blob/master/lib/java/com/google/android/material/dialog/res/values/tokens.xml> (`m3_comp_scrim_container_opacity` 0.32. 막 뒤 글자를 가르는 기준)
 
-**기준이나 생각을 빌린 것**
+**판정 기준과 착안점**
 
 15. T. Ding, J. Zhou, L. Liang. "Clicking the Past: When Screen History Misdirects Computer-Use Agents". arXiv:2612.33907, 2026. <https://arxiv.org/abs/2612.33907> (지난 화면을 쌓아 보내지 않고 지금 화면만 돌려주기)
 16. W3C. "Web Content Accessibility Guidelines (WCAG) 2.2". 성공 기준 1.4.3, 1.4.11. <https://www.w3.org/TR/WCAG22/#contrast-minimum> (큰 글자와 UI 부품의 최소 대비 3:1. 획과 바탕의 대비가 이보다 낮은 글자는 막 뒤로 보고 넘김)
 
-**비교만 한 것**
+**비교 연구**
 
 17. B. Li, N. Shi. "Agent-Computer Observation Interfaces Enable Dynamic Computer Use". arXiv:2606.29472, 2026. <https://arxiv.org/abs/2606.29472> (조작과 분리된 관찰 층. relay와 가장 가까운 구조)
 18. Z. Zhu, J. Jiang, Y. Xia. "GUI-Geass: Reducing the Cost of GUI Agents via Region-of-Interest Observation". arXiv:2612.08556, 2026. <https://arxiv.org/abs/2612.08556> (저해상도 전체 화면과 고해상도 관심 영역을 함께 보내기)
