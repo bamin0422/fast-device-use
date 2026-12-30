@@ -78,6 +78,24 @@
   @keyframes ring { from { transform: scale(.8); opacity: .9; } to { transform: scale(3.6); opacity: 0; } }
   @keyframes dot { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
 
+  /* AI 가 이 폰을 조작하는 동안: 폰 틀 둘레를 도는 파랑·보라 빛(Mac 창 둘레 빛·상단 배너와 같은 색)과 누른 자리 커서.
+     폰 자체에는 그리지 않는다. 표시는 /api/fx 를 읽어 그린다. */
+  @property --glow-a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+  .glow { position: absolute; inset: -7px; border-radius: 47px; padding: 3px; pointer-events: none; opacity: 0; transition: opacity .35s;
+          background: conic-gradient(from var(--glow-a), rgb(102 128 255 / 0) 0deg, rgb(77 140 255) 43deg, rgb(168 102 255) 94deg,
+                                     rgb(102 128 255 / 0) 144deg, rgb(102 128 255 / 0) 360deg), rgb(77 140 255 / .3);
+          -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+          mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+          filter: drop-shadow(0 0 6px rgb(168 102 255 / .8)); animation: glow-spin 4s linear infinite; }
+  .frame[data-shape="window"] .glow { border-radius: 22px; }
+  .frame[data-ai="on"] .glow { opacity: 1; transition-duration: .2s; }
+  @keyframes glow-spin { to { --glow-a: -360deg; } }
+  .ai-cursor { position: absolute; width: 22px; height: 30px; margin: 0; pointer-events: none; opacity: 0; z-index: 2;
+               transition: left .22s ease-in-out, top .22s ease-in-out, opacity .3s; filter: drop-shadow(0 1px 3px rgb(0 0 0 / .22)); }
+  .frame[data-ai="on"] .ai-cursor { opacity: 1; }
+  .ai-ripple { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; pointer-events: none;
+               background: rgb(59 130 246 / .16); border: 2.5px solid rgb(139 92 246); animation: ai-ripple .6s ease-out forwards; }
+  @keyframes ai-ripple { from { transform: scale(.25); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
   .empty { max-width: 360px; padding: 24px; text-align: center; }
   .empty .art { width: 96px; height: 96px; margin: 0 auto 24px; border-radius: 30px; display: grid; place-items: center; background: var(--panel); color: var(--blue); box-shadow: var(--float); }
   .empty .art svg { width: 44px; height: 44px; stroke-width: 1.5; }
@@ -97,7 +115,8 @@
   :disabled { opacity: .4; cursor: default; }
 
   @media (max-width: 720px) { aside { width: 220px; } .chip:not(#state) { display: none; } }
-  @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } .ripple::before, .ripple::after { display: none; } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } .ripple::before, .ripple::after { display: none; }
+                                            .glow { animation: none; } .ai-cursor { transition: opacity .3s; } }
 </style>
 </head>
 <body>
@@ -133,8 +152,13 @@
       <button class="primary" id="again" type="button" hidden>다시 찾기</button>
     </div>
     <div class="frame" id="frame" hidden>
+      <div class="glow" aria-hidden="true"></div>
       <div class="glass" id="glass">
         <img id="screen" alt="선택한 기기 화면">
+        <svg class="ai-cursor" id="aiCursor" viewBox="0 0 22 30" aria-hidden="true" style="width:22px;height:30px;stroke:none">
+          <defs><linearGradient id="ai-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#3b82f6"/></linearGradient></defs>
+          <path d="M1 1 L1 24 L7 19 L11.2 27.5 L15.6 25.4 L11.6 17.2 L19 17 Z" fill="url(#ai-grad)" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>
+        </svg>
         <div class="veil" id="veil"><div class="spinner" id="spinner"></div><span id="veilText">연결 중</span></div>
       </div>
     </div>
@@ -240,7 +264,9 @@ function select(d) {
   $("title").textContent = d.name;
   $("latency").textContent = $("fps").textContent = "–";
   $("msg").textContent = "";
-  $("glass").querySelectorAll(".ripple").forEach((r) => r.remove());
+  $("glass").querySelectorAll(".ripple, .ai-ripple").forEach((r) => r.remove());
+  $("frame").dataset.ai = "off";
+  lastTap = 0;
   setState("connecting");
   $("screen").src = `/api/stream?device=${encodeURIComponent(d.id)}&token=${encodeURIComponent(token)}`;
 }
@@ -269,6 +295,39 @@ setInterval(async () => {
   lastFrames = frames;
 }, 1000);
 
+// AI 조작 표시: 엔진이 남긴 마지막 표시를 읽어 폰 틀에 빛과 커서를 그린다. 조작이 끝나면 끄고,
+// 끝났다는 표시 없이 30초가 지나면(엔진이 죽는 등) 끈다. 누른 자리 물결은 4초 안의 누름만 그린다.
+const AI_STALE_S = 30, TAP_FRESH_S = 4;
+let lastTap = 0, fxBusy = false;
+async function pollFx() {
+  const id = device?.id;
+  if (!id || !id.startsWith("android:")) { $("frame").dataset.ai = "off"; return; }
+  if (fxBusy) return;  // 앞 요청이 끝나지 않았으면 쌓지 않는다
+  fxBusy = true;
+  try {
+    const res = await fetch(`/api/fx?device=${encodeURIComponent(id)}`, { headers }).catch(() => null);
+    if (!res || !res.ok || device?.id !== id) return;
+    const m = await res.json();
+    if (device?.id !== id) return;  // 읽는 사이 다른 기기를 골랐다
+    const on = Boolean(m.active) && m.age < AI_STALE_S;
+    $("frame").dataset.ai = on ? "on" : "off";
+    const tap = m.tap;
+    if (tap && tap.n !== lastTap) {
+      lastTap = tap.n;
+      const c = $("aiCursor");
+      c.style.left = `${tap.x * 100}%`;
+      c.style.top = `${tap.y * 100}%`;
+      if (on && tap.age < TAP_FRESH_S) {  // 화면을 연 직후 오래된 누름은 물결 없이 자리만 잡는다
+        const r = el("span", "", "ai-ripple");
+        r.style.left = `${tap.x * 100}%`;
+        r.style.top = `${tap.y * 100}%`;
+        r.addEventListener("animationend", () => r.remove());
+        $("glass").append(r);
+      }
+    }
+  } finally { fxBusy = false; }
+}
+setInterval(pollFx, 150);
 $("screen").onload = () => setState("live");
 $("screen").onerror = () => device && setState("error");
 $("screen").onclick = (e) => {

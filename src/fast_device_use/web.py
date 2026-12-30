@@ -7,6 +7,7 @@
   GET  /api/devices             기기 목록            (X-Fast-Device-Use-Token 헤더)
   GET  /api/stream?device=&token=   바뀐 화면만 multipart/x-mixed-replace 로 보냄
   GET  /api/stats?device=       지금까지 보낸 프레임 수 (X-Fast-Device-Use-Token 헤더)
+  GET  /api/fx?device=          AI 가 이 Android 기기를 조작 중인지와 마지막으로 누른 자리(화면 비율) (같은 헤더)
   POST /api/input               {"device","type":"tap|text|key|scroll", ...}   (X-Fast-Device-Use-Token 헤더)
 """
 from __future__ import annotations
@@ -23,7 +24,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from fast_device_use import __main__ as entry
-from fast_device_use import engine, update
+from fast_device_use import engine, fx, update
 
 PAGE = Path(__file__).with_name("viewer.html")
 MAX_BODY = 4096
@@ -75,6 +76,11 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/stats":
             device = query.get("device", "")
             return self._json(200, {"frames": self.sent.get(device, 0), "error": self.errors.get(device)})
+        if url.path == "/api/fx":
+            device = query.get("device", "")
+            if not device.startswith("android:"):
+                return self._json(200, {"active": False})
+            return self._json(200, fx.phone_state(device.split(":", 1)[1]))
         if url.path == "/api/stream":
             return self._stream(query.get("device", ""))
         return self._json(404, {"error": "not found"})

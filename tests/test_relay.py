@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+__import__("os").environ["FAST_DEVICE_USE_FX"] = "0"  # macOS 기본 켬인 조작 효과 창을 시험 중 띄우지 않는다(FxEffects 가 따로 켠다)
 from pathlib import Path
 from unittest import mock
 

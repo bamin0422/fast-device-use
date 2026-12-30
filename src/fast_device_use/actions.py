@@ -272,6 +272,7 @@ def _guard_typing(win: dict, spec: dict, baseline_title: str) -> None:
 WAIT_RECHECK_S = 1.0
 BASELINE_S = 1.5  # relay 를 막 띄웠을 때 조작 전 첫 프레임을 기다리는 상한
 FX_GLIDE_MS = int(__import__("os").environ.get("FAST_DEVICE_USE_FX_GLIDE_MS", "220"))
+FX_LINGER_S = 1.0  # 조작이 끝난 뒤 창 빛을 남겨 두는 시간(이어지는 act 사이에 깜박이지 않게)
 _LAST_FOCUS: list = [None]
 
 
@@ -298,6 +299,7 @@ def _step_text(info: dict, spec: dict) -> str:
 
 def run_one(win: dict, step: dict, baseline_title: str) -> dict:
     safety.checkpoint()
+    _fx_alive(win)
     kind = next(iter(step))
     spec = step[kind]
     t0 = time.perf_counter()
@@ -338,7 +340,12 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
             info["via"] = "xy"
         info["screen_point"] = [round(pt[0]), round(pt[1])]
         _LAST_FOCUS[0] = _el_rect(el) if info.get("via") == "ax" else (pt[0] - 90, pt[1] - 16, pt[0] + 90, pt[1] + 16)
-        if fx.enabled() and not win.get("serial"):
+        if win.get("serial"):  # 폰에는 그리지 않고, 조작 화면(viewer)이 폰 틀에 누른 자리를 보여 준다
+            b = win.get("bounds") or {}
+            if b.get("width") and b.get("height"):
+                fx.phone_mark(win["serial"], active=True, x=(pt[0] - b.get("x", 0)) / b["width"],
+                              y=(pt[1] - b.get("y", 0)) / b["height"])
+        elif fx.enabled():
             fx.step(_step_text(info, spec))
             fx.move(*pt, ms=FX_GLIDE_MS)
             time.sleep(FX_GLIDE_MS / 1000)  # 커서가 닿은 다음에 누른다(눈에 보이는 순서)
@@ -347,7 +354,7 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
     elif kind == "type":
         spec = spec if isinstance(spec, dict) else {"text": str(spec)}
         _guard_typing(win, spec, baseline_title)
-        if fx.enabled():
+        if fx.enabled() and not win.get("serial"):  # Android 좌표는 기기 화소라 Mac 화면에 그리면 엉뚱한 곳이다
             fx.step("입력: " + safety.redact(spec["text"])[:24])
             fx.focus(*(_LAST_FOCUS[0] or _win_rect(win)))
         seen = android_seen(win, spec["text"]) if android_ocr(win) else None
@@ -369,6 +376,7 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
         deadline = time.monotonic() + float(spec.get("timeout", 8))
         while time.monotonic() < deadline:
             safety.checkpoint()
+            _fx_alive(win)
             if spec["contains"] in current_title(win):
                 break
             time.sleep(0.1)
@@ -382,6 +390,7 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
         seq = r.seq if r else -1
         while time.monotonic() < deadline:
             safety.checkpoint()
+            _fx_alive(win)
             found = text_visible(win, spec["text"])
             if found:
                 break
@@ -400,31 +409,57 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
     return info
 
 
+_FX_ALIVE_AT = [0.0]
+
+
+def _fx_alive(win: dict, force: bool = False) -> None:
+    """오래 걸리는 단계 중에도 효과가 켜져 있게 알린다(scu_fx·viewer 는 30초 동안 소식이 없으면 끈다). 5초에 한 번만 보낸다."""
+    now = time.monotonic()
+    if not force and now - _FX_ALIVE_AT[0] < 5:
+        return
+    _FX_ALIVE_AT[0] = now
+    if win.get("serial"):
+        fx.phone_mark(win["serial"], active=True)
+    elif win and fx.enabled():
+        fx.frame(win)
+
+
+def _fx_end(win: dict, ok: bool) -> None:
+    if win.get("serial"):
+        fx.phone_mark(win["serial"], active=False)
+    elif win and fx.enabled():
+        fx.unfocus()
+        fx.unframe(after=FX_LINGER_S if ok else 0.0)  # 멈춤·실패는 바로 끈다
+
+
 def run_actions(target: dict | None, steps: list[dict], *, prefetch: bool = True) -> dict:
     """여러 동작을 한 번에 실행한다. 첫 실패에서 멈추고 결과를 돌려준다."""
     safety.overlay_start()
     done, t0, win = [], time.perf_counter(), {}
+    ok = False  # 아래에서 못 잡는 예외로 빠져나가도 효과는 끈다
     try:
-        win = resolve_window(target)
-        r, _ = relay.use(win)  # 조작 전 화면을 기준으로 받아 두어야 조작 뒤 바뀐 것을 알 수 있다
-        if r is not None and r.latest is None:
-            r.current(float("-inf"), timeout=BASELINE_S)
-        relay.begin_action(win)
-        baseline = current_title(win)
-        for i, step in enumerate(steps):
-            try:
-                info = run_one(win, step, baseline)
-            finally:
-                relay.note_action(win)  # 다음 단계의 글자 찾기·기다림은 이 단계 뒤의 화면만 본다
-            done.append(info)
-            if info["kind"] == "click" and not win.get("serial"):  # 클릭은 창 내용을 바꿀 수 있으므로 다음 입력의 기준 제목을 갱신
-                time.sleep(0.05)  # Android 는 제목이 일련번호라 바뀌지 않으므로 기다리지 않는다
-                baseline = current_title(win) or baseline
-        ok, err = True, None
-    except (ActionError, driver.DriverError, safety.Stopped, RuntimeError) as e:
-        ok, err = False, f"{type(e).__name__}: {e}"
-    if fx.enabled():
-        fx.unfocus()
+        try:
+            win = resolve_window(target)
+            _fx_alive(win, force=True)  # 조작 중인 창 둘레 빛(Android 는 viewer 표시). 끝나면 _fx_end 가 끈다
+            r, _ = relay.use(win)  # 조작 전 화면을 기준으로 받아 두어야 조작 뒤 바뀐 것을 알 수 있다
+            if r is not None and r.latest is None:
+                r.current(float("-inf"), timeout=BASELINE_S)
+            relay.begin_action(win)
+            baseline = current_title(win)
+            for i, step in enumerate(steps):
+                try:
+                    info = run_one(win, step, baseline)
+                finally:
+                    relay.note_action(win)  # 다음 단계의 글자 찾기·기다림은 이 단계 뒤의 화면만 본다
+                done.append(info)
+                if info["kind"] == "click" and not win.get("serial"):  # 클릭은 창 내용을 바꿀 수 있으므로 다음 입력의 기준 제목을 갱신
+                    time.sleep(0.05)  # Android 는 제목이 일련번호라 바뀌지 않으므로 기다리지 않는다
+                    baseline = current_title(win) or baseline
+            ok, err = True, None
+        except (ActionError, driver.DriverError, safety.Stopped, RuntimeError) as e:
+            ok, err = False, f"{type(e).__name__}: {e}"
+    finally:
+        _fx_end(win, ok)
     _LAST_FOCUS[0] = None
     if win:
         if prefetch and relay.get(win) is None:  # relay 가 없을 때만 다음 프레임을 미리 캡처한다

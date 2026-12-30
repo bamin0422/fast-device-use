@@ -1,6 +1,7 @@
 """Android 글자 찾기: OCR 먼저, 확실하지 않으면 uiautomator (screen_text, actions.android_*, android.type_text)."""
 import io
 import unittest
+__import__("os").environ["FAST_DEVICE_USE_FX"] = "0"  # macOS 기본 켬인 조작 효과 창을 시험 중 띄우지 않는다(FxEffects 가 따로 켠다)
 from unittest import mock
 
 import numpy as np

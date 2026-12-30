@@ -6,6 +6,7 @@ import sys
 import tempfile
 import types
 import unittest
+__import__("os").environ["FAST_DEVICE_USE_FX"] = "0"  # macOS 기본 켬인 조작 효과 창을 시험 중 띄우지 않는다(FxEffects 가 따로 켠다)
 import urllib.error
 import urllib.request
 import threading
@@ -352,13 +353,139 @@ class Helpers(unittest.TestCase):
                 recorder._device_index(9)
         self.assertEqual(recorder.ScreenRecorder("x.mp4").stop(), {})
 
-    def test_effects_are_off_by_default(self):
+    def test_effects_are_off_with_zero(self):
         with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "0"}), mock.patch("subprocess.Popen") as popen:
             fx.move(1, 1)
             fx.click(1, 1)
             fx.step("a")
             fx.stop()
         popen.assert_not_called()
+
+
+class FxEffects(Patched):
+    """조작 효과(커서·창 빛·폰 틀 표시)는 보이기만 하고, 누르는 자리와 멈춤 판정을 바꾸지 않는다."""
+
+    def setUp(self):
+        super().setUp()
+        self.sent = []
+        self.patch(fx, "BIN", new=Path(sys.executable))  # 바이너리가 있다고 본다. 실제로 띄우지는 않는다
+        self.patch(fx, "send", side_effect=lambda **m: self.sent.append(m))
+        self.patch(actions, "FX_GLIDE_MS", new=0)
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        self.patch(safety, "STATE", new=Path(state.name))
+
+    def act(self, fx_on, steps, target=None):
+        """act(observe=true) 의 조작 결과와 관찰 결과에서 시간 값을 뺀 것."""
+        def strip(v):
+            if isinstance(v, dict):
+                return {k: strip(x) for k, x in v.items() if not k.endswith("ms") and k not in ("timing", "age_s")}
+            if isinstance(v, list):
+                return [strip(x) for x in v]
+            return v
+        observe.OBSERVER.reported = observe.OBSERVER.latest = None
+        with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "1" if fx_on else "0"}):
+            res = server.act(steps, **(target or {}), observe=True)
+        return [strip(json.loads(x)) for x in res if isinstance(x, str)]
+
+    def test_on_by_default_on_macos_only(self):
+        env = {k: v for k, v in os.environ.items() if k != "FAST_DEVICE_USE_FX"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            with mock.patch.object(fx.sys, "platform", "darwin"):
+                self.assertTrue(fx.wanted())
+                with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "0"}):
+                    self.assertFalse(fx.wanted())
+            with mock.patch.object(fx.sys, "platform", "linux"):
+                self.assertFalse(fx.wanted())
+                with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "1"}):
+                    self.assertTrue(fx.wanted())
+
+    def test_effects_do_not_change_where_it_clicks_or_the_result(self):
+        steps = [{"click": {"x": 40, "y": 60}}, {"type": "hi"}]
+        off = self.act(False, steps)
+        clicks_off = [c.args[1:] for c in self.click.call_args_list]
+        self.assertEqual(self.sent, [])
+        self.click.reset_mock()
+        on = self.act(True, steps)
+        clicks_on = [c.args[1:] for c in self.click.call_args_list]
+        self.assertEqual(clicks_on, clicks_off)
+        self.assertEqual(on, off)  # 조작 결과와 관찰(바뀜·멈춤 판정)이 같다
+        self.assertTrue(on[1]["changed"])
+        kinds = [m["k"] for m in self.sent]
+        self.assertEqual(kinds[0], "frame")  # 창 빛이 먼저 켜지고
+        self.assertEqual(self.sent[0]["wid"], WIN["window_id"])
+        self.assertEqual(kinds[-1], "unframe")  # 끝나면 꺼진다
+        self.assertEqual(self.sent[-1]["after"], actions.FX_LINGER_S)
+        cursor = next(m for m in self.sent if m["k"] == "click")
+        self.assertEqual((cursor["x"], cursor["y"]), clicks_on[0])  # 커서는 실제로 누른 자리에 그린다
+
+    def test_a_stopped_act_turns_the_glow_off_at_once(self):
+        self.click.side_effect = safety.Stopped("Esc")
+        with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "1"}):
+            res = actions.run_actions(None, [{"click": {"x": 4, "y": 6}}], prefetch=False)
+        self.assertFalse(res["ok"])
+        self.assertEqual(self.sent[-1], {"k": "unframe", "after": 0.0})
+
+    def test_an_unexpected_error_still_turns_the_glow_off(self):
+        self.click.side_effect = KeyError("x")
+        with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "1"}), self.assertRaises(KeyError):
+            actions.run_actions(None, [{"click": {"x": 4, "y": 6}}], prefetch=False)
+        self.assertEqual(self.sent[-1], {"k": "unframe", "after": 0.0})
+        self.list_windows.return_value = [PHONE]
+        with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "1"}), self.assertRaises(KeyError):
+            actions.run_actions({"window_id": -1}, [{"click": {"x": 4, "y": 6}}], prefetch=False)
+        self.assertFalse(fx.phone_state("emu-1")["active"])
+
+    def test_phone_mark_survives_a_bad_file_and_keeps_serials_apart(self):
+        with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "1"}):
+            fx._phone_file("emu-1").write_text("[]")
+            self.assertEqual(fx.phone_state("emu-1"), {"active": False})
+            fx.phone_mark("emu-1", active=True, x=0.5, y=0.5)
+            self.assertNotEqual(fx._phone_file("emu-1"), fx._phone_file("emu_1"))
+            self.assertFalse(fx.phone_state("emu_1")["active"])
+            self.assertTrue(fx.phone_state("emu-1")["active"])
+        self.assertEqual([p.name for p in safety.STATE.iterdir() if p.suffix == ".tmp"], [])
+
+    def test_phone_is_marked_for_the_viewer_not_drawn_on_the_mac(self):
+        self.list_windows.return_value = [PHONE]
+        with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "1"}):
+            res = actions.run_actions({"window_id": -1}, [{"click": {"x": 100, "y": 150}}, {"type": "a"}],
+                                      prefetch=False)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(self.sent, [])  # Mac 화면에는 아무것도 그리지 않는다
+        pt = self.click.call_args.args[1:]
+        m = fx.phone_state("emu-1")
+        self.assertFalse(m["active"])  # 조작이 끝났다
+        self.assertEqual((m["tap"]["x"], m["tap"]["y"]),
+                         (round((pt[0] - 10) / 400, 4), round((pt[1] - 20) / 300, 4)))
+        self.assertLess(m["tap"]["age"], 5)
+        with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "0"}):
+            fx.phone_mark("emu-1", active=True, x=0.1, y=0.1)  # 끄면 남기지 않는다
+        self.assertFalse(fx.phone_state("emu-1")["active"])
+
+    def test_viewer_reads_the_phone_mark(self):
+        server_, url = web.serve(token="t")
+        threading.Thread(target=server_.serve_forever, daemon=True).start()
+        self.addCleanup(server_.server_close)
+        self.addCleanup(server_.shutdown)
+        with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "1"}):
+            fx.phone_mark("emu-1", active=True, x=0.25, y=0.5)
+
+        def get(dev, token="t"):
+            req = urllib.request.Request(url.split("/#")[0] + "/api/fx?device=" + dev,
+                                         headers={"X-Fast-Device-Use-Token": token})
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, None
+        code, m = get("android:emu-1")
+        self.assertEqual(code, 200)
+        self.assertTrue(m["active"])
+        self.assertEqual((m["tap"]["x"], m["tap"]["y"]), (0.25, 0.5))
+        self.assertLess(m["age"], 5)
+        self.assertEqual(get("window:7")[1], {"active": False})
+        self.assertEqual(get("android:emu-1", token="x")[0], 403)
 
 
 class ModelLoop(Patched):

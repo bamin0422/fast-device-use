@@ -5,7 +5,12 @@
 // stdin 한 줄 JSON (좌표는 전역 화면 포인트, 주 화면 왼쪽 위 원점 = CG·AX 좌표계)
 //   {"k":"move","x":..,"y":..,"ms":220}  {"k":"click","x":..,"y":..}
 //   {"k":"focus","x0":..,"y0":..,"x1":..,"y1":..}  {"k":"unfocus"}  {"k":"step","text":".."}  {"k":"quit"}
-// 마지막 명령 뒤 4초가 지나면 커서·테두리·말풍선을 숨긴다. stdin 이 닫히면 끝난다.
+//   {"k":"frame","wid":..,"x0":..,"y0":..,"x1":..,"y1":..}  조작 중인 창 둘레에 파랑·보라 빛을 돌린다(overlay.py 배너와 같은 색).
+//       wid 가 있으면 0.1초마다 그 창 위치를 다시 읽어 따라간다. 창이 사라지면 숨긴다.
+//   {"k":"unframe","after":1.0}  after 초 뒤 테두리 빛을 숨긴다(그 사이 frame 이 오면 취소).
+// 마지막 명령 뒤 4초가 지나면 커서·테두리·말풍선을 숨긴다. 창 빛은 unframe 또는 frame 뒤 30초에 숨긴다. stdin 이 닫히면 끝난다.
+// 창은 마우스를 통과시키고, observe 는 대상 창 하나만 찍으므로(CGWindowListCreateImage IncludingWindow,
+// SCContentFilter desktopIndependentWindow) 이 창들은 AI 가 받는 화면에 들어가지 않는다.
 import AppKit
 import QuartzCore
 
@@ -14,6 +19,77 @@ let INK = NSColor(srgbRed: 0x1c / 255.0, green: 0x1c / 255.0, blue: 0x1c / 255.0
 let FONT = NSFont.systemFont(ofSize: 13, weight: .medium)
 let VIOLET = NSColor(srgbRed: 0x8b / 255.0, green: 0x5c / 255.0, blue: 0xf6 / 255.0, alpha: 1).cgColor
 let BLUE = NSColor(srgbRed: 0x3b / 255.0, green: 0x82 / 255.0, blue: 0xf6 / 255.0, alpha: 1).cgColor
+// overlay.py 배너 테두리 빛과 같은 두 색
+let GLOW_BLUE = NSColor(srgbRed: 0.30, green: 0.55, blue: 1.0, alpha: 1).cgColor
+let GLOW_VIOLET = NSColor(srgbRed: 0.66, green: 0.40, blue: 1.0, alpha: 1).cgColor
+let GLOW_CLEAR = NSColor(srgbRed: 0.4, green: 0.5, blue: 1.0, alpha: 0).cgColor
+let GLOW_PAD: CGFloat = 6     // 창 바깥으로 띄우는 거리
+let GLOW_WIDTH: CGFloat = 3
+
+/// 창 둘레를 도는 그라데이션 빛. 바탕은 옅은 고정 띠, 위에 원뿔 그라데이션이 4초에 한 바퀴 돈다.
+final class Glow {
+    let layer = CALayer()
+    let base = CAShapeLayer()
+    let spinBox = CALayer()
+    let grad = CAGradientLayer()
+    let mask = CAShapeLayer()
+    var rect = CGRect.zero
+
+    init() {
+        layer.opacity = 0
+        base.fillColor = nil
+        base.strokeColor = GLOW_BLUE.copy(alpha: 0.35)
+        base.lineWidth = GLOW_WIDTH
+        layer.addSublayer(base)
+        grad.type = .conic
+        grad.startPoint = CGPoint(x: 0.5, y: 0.5)
+        grad.endPoint = CGPoint(x: 0.5, y: 0)
+        grad.colors = [GLOW_CLEAR, GLOW_BLUE, GLOW_VIOLET, GLOW_CLEAR, GLOW_CLEAR]
+        grad.locations = [0.0, 0.12, 0.26, 0.40, 1.0]
+        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+        spin.fromValue = 0; spin.toValue = -2 * Double.pi
+        spin.duration = 4; spin.repeatCount = .infinity
+        grad.add(spin, forKey: "spin")
+        spinBox.addSublayer(grad)
+        mask.fillColor = nil
+        mask.strokeColor = NSColor.black.cgColor
+        mask.lineWidth = GLOW_WIDTH + 1
+        spinBox.mask = mask
+        spinBox.shadowColor = GLOW_VIOLET
+        spinBox.shadowOpacity = 0.9; spinBox.shadowRadius = 6; spinBox.shadowOffset = .zero
+        layer.addSublayer(spinBox)
+    }
+
+    func place(_ r: CGRect) {
+        let o = r.insetBy(dx: -GLOW_PAD, dy: -GLOW_PAD)
+        guard o != rect else { return }
+        rect = o
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer.frame = o
+        spinBox.frame = layer.bounds
+        let path = CGPath(roundedRect: layer.bounds.insetBy(dx: GLOW_WIDTH / 2, dy: GLOW_WIDTH / 2),
+                          cornerWidth: 14, cornerHeight: 14, transform: nil)
+        base.path = path; mask.path = path
+        let side = hypot(o.width, o.height)
+        grad.frame = CGRect(x: (o.width - side) / 2, y: (o.height - side) / 2, width: side, height: side)
+        CATransaction.commit()
+    }
+
+    func show(_ on: Bool) {
+        CATransaction.begin(); CATransaction.setAnimationDuration(on ? 0.2 : 0.35)
+        layer.opacity = on ? 1 : 0
+        CATransaction.commit()
+    }
+}
+
+/// 창 번호로 지금 위치(전역 CG 좌표)를 읽는다. 창이 없으면 nil.
+func windowBounds(_ wid: CGWindowID) -> CGRect? {
+    guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], wid) as? [[String: Any]],
+          let info = list.first, let b = info[kCGWindowBounds as String] as? NSDictionary,
+          let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { return nil }
+    if let onscreen = info[kCGWindowIsOnscreen as String] as? Bool, !onscreen { return nil }
+    return r
+}
 
 // 끝(0,0)이 클릭 지점인 화살표. 꼭짓점마다 반경을 주어 둥글린다(전체 약 19x28pt).
 func roundedArrow() -> CGPath {
@@ -45,6 +121,7 @@ final class Pane {
     let focus = CAShapeLayer()
     let bubble = CALayer()
     let bubbleText = CATextLayer()
+    let glow = Glow()
     var pos = CGPoint(x: -100, y: -100)
 
     init(screen: NSScreen, mainHeight: CGFloat) {
@@ -91,6 +168,7 @@ final class Pane {
         cursor.shadowOpacity = 0.22; cursor.shadowRadius = 3; cursor.shadowOffset = CGSize(width: 0, height: 1)
         cursor.position = pos
         cursor.opacity = 0
+        root.addSublayer(glow.layer)
         root.addSublayer(cursor)
 
         focus.fillColor = nil
@@ -197,14 +275,44 @@ final class FX {
     var current: Pane?
     var stepText = ""
     var lastAt = Date()
+    var frameWid: CGWindowID = 0
+    var frameRect: CGRect?      // 전역 CG 좌표
+    var framePane: Pane?
+    var unframeAt: Date?
+    var frameAt = Date()
 
     init() { rebuild() }
+
+    /// 창 빛을 rect(전역)에 둔다. 창이 다른 화면으로 넘어가면 그 화면의 창으로 옮긴다.
+    func placeFrame(_ g: CGRect) {
+        frameRect = g
+        let p = pane(for: CGPoint(x: g.midX, y: g.midY))
+        if p !== framePane { framePane?.glow.show(false); framePane = p }
+        guard let p = p else { return }
+        let l = p.local(g.origin)
+        p.glow.place(CGRect(x: l.x, y: l.y, width: g.width, height: g.height))
+        if p.glow.layer.opacity == 0 { p.glow.show(true) }
+    }
+
+    func clearFrame() {
+        panes.forEach { $0.glow.show(false) }
+        frameRect = nil; framePane = nil; frameWid = 0; unframeAt = nil
+    }
+
+    /// 0.1초마다: 창을 따라가고, 예약된 숨김을 처리한다.
+    func followFrame() {
+        if let t = unframeAt, Date() >= t { clearFrame(); return }
+        guard frameRect != nil, frameWid != 0 else { return }
+        if let r = windowBounds(frameWid) { if r != frameRect { placeFrame(r) } } else { clearFrame() }
+    }
 
     func rebuild() {
         panes.forEach { $0.window.orderOut(nil) }
         let mainH = NSScreen.screens.first?.frame.height ?? 0
         panes = NSScreen.screens.map { Pane(screen: $0, mainHeight: mainH) }
         current = nil
+        framePane = nil
+        if let r = frameRect { placeFrame(r) }
     }
 
     func pane(for g: CGPoint) -> Pane? { panes.first { $0.contains(g) } ?? panes.first }
@@ -212,6 +320,7 @@ final class FX {
     func handle(_ m: [String: Any]) {
         func d(_ k: String) -> CGFloat { CGFloat((m[k] as? NSNumber)?.doubleValue ?? 0) }
         lastAt = Date()
+        if frameRect != nil { frameAt = lastAt }  // 조작이 이어지는 동안은 창 빛의 30초 시한을 늘린다
         switch m["k"] as? String ?? "" {
         case "move", "click":
             let g = CGPoint(x: d("x"), y: d("y"))
@@ -236,6 +345,16 @@ final class FX {
             p.setFocus(CGRect(x: l.x, y: l.y, width: d("x1") - d("x0"), height: d("y1") - d("y0")))
         case "unfocus":
             panes.forEach { $0.setFocus(nil) }
+        case "frame":
+            frameWid = CGWindowID((m["wid"] as? NSNumber)?.uint32Value ?? 0)
+            unframeAt = nil
+            frameAt = Date()
+            let g = (frameWid != 0 ? windowBounds(frameWid) : nil)
+                ?? CGRect(x: d("x0"), y: d("y0"), width: d("x1") - d("x0"), height: d("y1") - d("y0"))
+            if g.width > 1 && g.height > 1 { placeFrame(g) }
+        case "unframe":
+            let after = (m["after"] as? Double) ?? 0
+            if after <= 0 { clearFrame() } else { unframeAt = Date().addingTimeInterval(after) }
         case "step":
             stepText = m["text"] as? String ?? ""
             current?.step(stepText)
@@ -252,6 +371,9 @@ final class FX {
             current = nil
             lastAt = .distantFuture
         }
+        // 창 빛은 조작이 끝날 때(unframe) 끈다. 오래 기다리는 단계(wait_for 등) 동안은 켜 두되,
+        // 끄라는 말 없이 30초가 지나면(부른 쪽이 죽는 등) 스스로 끈다.
+        if frameRect != nil && Date().timeIntervalSince(frameAt) > 30 { clearFrame() }
     }
 }
 
@@ -260,6 +382,7 @@ app.setActivationPolicy(.accessory)
 let fx = FX()
 NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in fx.rebuild() }
 Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in fx.idleCheck() }
+Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in fx.followFrame() }
 DispatchQueue.global().async {
     while let line = readLine() {
         guard let data = line.data(using: .utf8),
