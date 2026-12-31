@@ -206,7 +206,7 @@ def window_elements(pid: int, window_id: int, query: str | None = None,
     out: list[dict] = []
     if window_id < 0:
         mod, serial = device_of(window_id)
-        for e in mod.elements(serial):
+        for e in (mod.elements(serial, query=query) if mod is ios else mod.elements(serial)):
             if q in (e["label"] + e["description"]).replace(" ", "").lower():
                 out.append(e)
         return "", out[:max_elements], {}

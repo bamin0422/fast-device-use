@@ -45,6 +45,20 @@ KEYS = {"return": "\n", "enter": "\n", "tab": "\t", "delete": "\b", "backspace":
 BUTTONS = {"home": "home", "volumeup": "volumeUp", "volumedown": "volumeDown"}
 SECURE = "XCUIElementTypeSecureTextField"
 
+# 찾는 요소만 WDA 에 묻는다(predicate string). 0: 끔(전체 /source), 1: 켬, check: 두 방식을 모두 읽어 다르면 /source 를 쓰고
+# FIND_LOG 에 남긴다. 실기 측정 전이라 기본은 끔.
+FIND = os.environ.get("FAST_DEVICE_USE_IOS_FIND", "0").strip().lower()
+# 입력 확인을 /element/active 한 번으로 줄인다(type_text). 실기 측정 전이라 기본은 끔.
+TYPE_FAST = os.environ.get("FAST_DEVICE_USE_IOS_TYPE_FAST", "0") != "0"
+# 뒤로 가기를 가장자리 끌기 대신 내비게이션 바의 뒤로 단추 누르기로 한다. 실기(iOS 18.7, 설정 > 일반)에서 뒤로 단추의
+# name 은 BackButton 이 아니라 이전 화면 제목이었고 자리는 x 0, y 40, 60x44 였다. 그래서 이름이 아니라 자리로 가린다:
+# 내비게이션 바 단추 가운데 왼쪽 끝에 붙은 것이 정확히 하나이고, 화면 왼쪽 위에 있고, 눌리는 상태일 때만. 기본은 끔.
+BACK_TAP = os.environ.get("FAST_DEVICE_USE_IOS_BACK_TAP", "0") != "0"
+BACK_CHAIN = "**/XCUIElementTypeNavigationBar/XCUIElementTypeButton"
+BACK_EDGE = 1.0   # 왼쪽 끝에 붙었다고 보는 x 상한(포인트)
+RICH = FIND not in ("", "0") or TYPE_FAST or BACK_TAP
+RICH_ATTRS = "type,label,rect,attribute/name,attribute/value"
+
 
 class IosError(RuntimeError):
     pass
@@ -279,6 +293,11 @@ class Wda:
                 "waitForIdleTimeout": 0, "animationCoolOffTimeout": 0,
                 "mjpegServerFramerate": MJPEG_FPS, "mjpegServerScreenshotQuality": MJPEG_QUALITY,
                 "mjpegScalingFactor": mjpeg_scale(self.screen_info())}}, CALL_TIMEOUT_S)
+            if RICH:
+                # 요소를 돌려주는 응답(찾기, /element/active)에 속성을 함께 싣는다. 속성마다 따로 묻지 않아도 된다.
+                # WebDriverAgentLib/Routing/FBResponsePayload.m FBDictionaryResponseWithElement
+                self._raw("POST", f"/session/{sid}/appium/settings", {"settings": {
+                    "shouldUseCompactResponses": False, "elementResponseAttributes": RICH_ATTRS}}, CALL_TIMEOUT_S)
             return sid
 
     def os_major(self) -> int:
@@ -487,6 +506,10 @@ PREFETCH = os.environ.get("FAST_DEVICE_USE_IOS_PREFETCH", "1") != "0"
 # 첫 조작 묶음에서는 relay 가 끝난 시각을 시작 시각으로 적는다. 켜면 그 경우 WDA 에 실제로 조작을 보낸 시각을 쓴다.
 TOUCH_CLOCK = os.environ.get("FAST_DEVICE_USE_IOS_TOUCH_CLOCK", "1") != "0"
 HOME_BUNDLES = {"com.apple.springboard"}
+# 미리 읽기 전에 앞 앱을 묻는 호출(/wda/activeAppInfo, 약 0.2초)은 홈 화면에서 /source 를 부르지 않으려고 둔 것이다.
+# 그 문제(WDA #1266)는 iOS 27 이상에서만 보고되었고, iOS 18.7 실기는 홈 화면에서 /source 로 앱을 열었다(docs/IOS.md).
+# 켜면 iOS 판을 알고 27 미만일 때만 그 호출을 건너뛴다. 판을 모르면(0) 건너뛰지 않는다. 기본은 끔.
+PREFETCH_NO_APPINFO = os.environ.get("FAST_DEVICE_USE_IOS_PREFETCH_NO_APPINFO", "0") != "0"
 _EL_CACHE: dict[str, dict] = {}     # udid → {"els", "seq", "at"}
 _LAST_ROOT: dict[str, str] = {}     # udid → 마지막으로 읽은 트리의 앱 이름(홈 화면 판정)
 _PREFETCHING: dict[str, threading.Thread] = {}
@@ -522,7 +545,82 @@ def _relay_state(udid: str) -> tuple[int, float] | None:
 
 
 
-def elements(udid: str) -> list[dict]:
+# ---- 찾는 요소만 묻기 -----------------------------------------------------------------
+# /source 는 화면 전체를 JSON 으로 만들어 보낸다. 누를 요소 하나를 찾을 때는 이름이 맞는 요소만 묻는다.
+# 술어는 지금 방식(driver_mac.window_elements: label+description 에서 공백을 빼고 소문자로 비교)이 고르는 요소를
+# 모두 담도록 넓게 만들고(공백 무시, 대소문자 무시, label 과 name 경계를 넘는 일치 포함), 받은 뒤 같은 규칙으로 다시 거른다.
+# 가장 짧은 이름이 둘 이상이면 WDA 가 준 순서와 /source 순서가 같다는 보장이 없으므로 /source 로 돌아간다.
+FIND_LOG: dict[str, list] = {}   # udid → check 모드에서 두 방식이 달랐던 경우(측정용)
+_FIND_MAX = 24                  # 이보다 긴 이름은 술어가 길어지므로 /source 로 찾는다
+_WS = "[ \u00a0]*"
+_UNSAFE = set('"\\[]^\n\r\t')   # 술어 문자열이나 정규식 문자 집합 안에서 그대로 쓸 수 없는 글자
+
+
+def _rx(text: str) -> str:
+    """글자 사이 공백을 무시하는 ICU 정규식 조각. 영문·숫자·한글은 그대로, 나머지는 [c] 로 감싼다."""
+    return _WS.join(c if c.isalnum() else f"[{c}]" for c in text)
+
+
+def find_predicate(query: str) -> str | None:
+    """query 를 담은 요소를 찾는 술어. 술어로 나타낼 수 없으면 None(부른 쪽이 /source 로 찾는다)."""
+    q = query.replace("\xa0", " ").replace(" ", "")
+    if not q or len(q) > _FIND_MAX or any(c in _UNSAFE for c in q):
+        return None
+    whole = f'"(?is).*{_rx(q)}.*"'
+    parts = [f"label MATCHES {whole}", f"name MATCHES {whole}"]
+    for k in range(1, len(q)):  # label 끝과 name 앞에 걸친 일치("label+description" 로 이어 붙여 비교하므로)
+        parts.append(f'(label MATCHES "(?is).*{_rx(q[:k])}{_WS}" AND name MATCHES "(?is){_WS}{_rx(q[k:])}.*")')
+    return " OR ".join(parts)
+
+
+def _hay(el: dict) -> str:
+    return (el["label"] + el["description"]).replace(" ", "").lower()
+
+
+def _rank_key(el: dict) -> int:
+    """actions.match_element 가 쓰는 길이(label, value, description 을 이어 공백을 뺀 것)."""
+    return len((el["label"] + (el.get("value") or "") + el["description"]).replace(" ", "").lower())
+
+
+def _order_safe(els: list[dict]) -> bool:
+    """역할을 주든 안 주든 가장 짧은 후보가 하나뿐인지. 둘 이상이면 고르는 요소가 순서에 달려 있다."""
+    groups: dict = {None: els}
+    for e in els:
+        groups.setdefault(e["role"], []).append(e)
+    for g in groups.values():
+        m = min(_rank_key(e) for e in g)
+        if sum(1 for e in g if _rank_key(e) == m) > 1:
+            return False
+    return True
+
+
+def find_query(udid: str, query: str) -> list[dict] | None:
+    """query 를 담은 요소만 WDA 에 물어 /source 와 같은 모양으로 돌려준다. 지금 방식과 다를 수 있으면 None."""
+    pred = find_predicate(query)
+    if pred is None:
+        return None
+    found = client(udid).call("POST", "/elements", {"using": "predicate string", "value": pred}, session=True, timeout=20)
+    if not isinstance(found, list):
+        return None
+    kids = []
+    for d in found:
+        if not isinstance(d, dict) or "rect" not in d or "type" not in d:
+            return None  # 속성이 실리지 않았다(compact 응답). 요소마다 다시 묻지 않고 /source 로 찾는다
+        kids.append({"type": d.get("type"), "label": d.get("label"), "name": d.get("attribute/name"),
+                     "value": d.get("attribute/value"), "rect": d.get("rect") or {}})
+    q = query.replace(" ", "").lower()
+    els = [e for e in parse_source({"type": "XCUIElementTypeOther", "children": kids}) if q in _hay(e)]
+    if not els or not _order_safe(els):
+        return None
+    return els
+
+
+def _same(a: list[dict], b: list[dict]) -> bool:
+    key = lambda e: json.dumps(e, sort_keys=True, ensure_ascii=False)  # noqa: E731
+    return sorted(map(key, a)) == sorted(map(key, b))
+
+
+def elements(udid: str, query: str | None = None) -> list[dict]:
     """화면 요소. iOS 27 실기의 홈 화면처럼 WDA 가 트리를 읽다 멈추면 빈 목록(부른 쪽이 OCR 로 찾는다).
 
     미리 읽어 둔 요소가 있고 그 뒤 화면이 바뀌지 않았으면 그것을 준다(prefetch_elements).
@@ -550,6 +648,24 @@ def elements(udid: str) -> list[dict]:
         _log(udid, r=why, **info)
         return copy.deepcopy(hit["els"])
     _EL_CACHE.pop(udid, None)
+    if query and FIND not in ("", "0"):
+        try:
+            got = find_query(udid, query)
+        except IosError:
+            got = None
+        if got is not None and FIND != "check":
+            _log(udid, r=why, find=len(got), **info)
+            return got
+        if got is not None:  # check: 지금 방식으로도 읽어 비교하고, 다르면 지금 방식 결과를 쓴다
+            try:
+                full = _read_elements(udid)
+            except IosError:
+                return []
+            q = query.replace(" ", "").lower()
+            ref = [e for e in full if q in _hay(e)]
+            if not _same(got, ref):
+                FIND_LOG.setdefault(udid, []).append({"query_len": len(q), "find": len(got), "source": len(ref)})
+            return full
     t1 = time.perf_counter()
     try:
         return _read_elements(udid)
@@ -589,7 +705,9 @@ def prefetch_elements(udid: str) -> None:
 
     def run():
         try:
-            info = client(udid).app_info()
+            c = client(udid)
+            skip = PREFETCH_NO_APPINFO and 0 < c.os_major() < 27
+            info = "" if skip else c.app_info()
             if info in HOME_BUNDLES:
                 _LAST_ROOT[udid] = "SpringBoard"
                 _PF_STATUS[udid] = "home"
@@ -642,20 +760,38 @@ def swipe(udid: str, x0: float, y0: float, x1: float, y1: float, ms: int = 200, 
 
 def focused(udid: str) -> dict | None:
     """커서가 있는 입력란 {type, value}. 비밀번호 칸이면 value 는 None. 입력란이 없거나 읽지 못하면 None."""
+    return _focused(udid)[1]
+
+
+def _focused(udid: str) -> tuple[str | None, dict | None]:
+    """(요소 ID, focused() 와 같은 값). TYPE_FAST 이고 응답에 속성이 실려 있으면 /element/active 한 번으로 끝낸다."""
     c = client(udid)
     try:
         el = c.call("GET", "/element/active", session=True, timeout=10) or {}
         eid = el.get("ELEMENT") or el.get("element-6066-11e4-a52e-4f735466cecf")
         if not eid:
-            return None
+            return None, None
+        if TYPE_FAST and el.get("type"):
+            kind = str(el["type"])
+            if kind == SECURE:
+                return eid, {"type": kind, "value": None}  # 실린 값은 쓰지 않는다
+            if "attribute/value" in el:
+                value = el["attribute/value"]
+                return eid, {"type": kind, "value": "" if value is None else str(value)}
         kind = str(c.call("GET", f"/element/{eid}/attribute/type", session=True, timeout=10) or "")
         if kind == SECURE:
-            return {"type": kind, "value": None}
+            return eid, {"type": kind, "value": None}
         value = c.call("GET", f"/element/{eid}/attribute/value", session=True, timeout=10)
     except IosError as e:
         if "no such element" in str(e):  # 커서가 있는 입력란이 없다
-            return None
+            return None, None
         raise
+    return eid, {"type": kind, "value": "" if value is None else str(value)}
+
+
+def _value_of(udid: str, eid: str, kind: str) -> dict | None:
+    """입력한 뒤의 값. 입력 전에 찾은 그 입력란의 값만 한 번 읽는다(포커스를 다시 찾지 않는다)."""
+    value = client(udid).call("GET", f"/element/{eid}/attribute/value", session=True, timeout=10)
     return {"type": kind, "value": "" if value is None else str(value)}
 
 
@@ -669,7 +805,7 @@ def type_text(udid: str, text: str, seen=None) -> bool:
     비밀번호 칸(SecureTextField)에는 입력하지 않는다. 로그인은 사람이 직접 한다. seen 은 Android 용이라 쓰지 않는다.
     """
     try:
-        before = focused(udid)
+        eid, before = _focused(udid) if TYPE_FAST else (None, focused(udid))
     except IosError as e:  # 비밀번호 칸인지 확인하지 못했으면 입력하지 않는다
         raise IosError(f"입력란을 확인하지 못해 입력하지 않았습니다: {str(e)[:120]}") from e
     if before and before["type"] == SECURE:
@@ -680,8 +816,8 @@ def type_text(udid: str, text: str, seen=None) -> bool:
     want = text.casefold()
     for _ in range(3):
         try:
-            after = focused(udid)
-        except IosError:
+            after = _value_of(udid, eid, before["type"]) if eid else focused(udid)
+        except IosError:  # 입력란이 사라졌거나 읽지 못했다: 확인하지 못한 것으로 둔다
             return False
         if after is None or after["value"] is None:
             return False
@@ -693,6 +829,32 @@ def type_text(udid: str, text: str, seen=None) -> bool:
     raise IosError(_TYPE_MISMATCH)
 
 
+def back_button(udid: str) -> tuple[float, float] | None:
+    """내비게이션 바 뒤로 단추의 가운데. 왼쪽 끝에 붙은 단추가 정확히 하나이고, 화면 왼쪽 위에 있고, 눌리는 상태일 때만.
+
+    시트나 경고창이 단추를 덮고 있으면 hittable 이 거짓이므로 누르지 않고 가장자리 끌기로 돌아간다.
+    응답에 rect 가 없으면(compact) 단추마다 다시 묻지 않고 끌기로 돌아간다.
+    """
+    c = client(udid)
+    found = c.call("POST", "/elements", {"using": "class chain", "value": BACK_CHAIN}, session=True, timeout=10)
+    if not isinstance(found, list) or not all(isinstance(d, dict) and d.get("rect") for d in found):
+        return None
+    left = [d for d in found if 0 <= float(d["rect"].get("x", -1)) <= BACK_EDGE]
+    if len(left) != 1:
+        return None
+    d, r = left[0], left[0]["rect"]
+    eid = d.get("ELEMENT") or d.get("element-6066-11e4-a52e-4f735466cecf")
+    size = c.screen_info()["screenSize"]
+    w, h = r.get("width", 0), r.get("height", 0)
+    if not eid or w <= 0 or h <= 0 or r["x"] + w / 2 > size["width"] * 0.35 \
+            or r.get("y", -1) < 0 or r["y"] + h / 2 > size["height"] * 0.2:
+        return None
+    hit = c.call("GET", f"/element/{eid}/attribute/hittable", session=True, timeout=10)
+    if str(hit).lower() not in ("true", "1"):
+        return None
+    return r["x"] + w / 2, r["y"] + h / 2
+
+
 def press_key(udid: str, key: str) -> None:
     k = key.lower()
     c = client(udid)
@@ -701,6 +863,14 @@ def press_key(udid: str, key: str) -> None:
     elif k in KEYS:
         c.call("POST", "/wda/keys", {"value": [KEYS[k]]}, session=True)
     elif k in ("back", "escape"):
+        if BACK_TAP:
+            try:
+                pt = back_button(udid)
+            except IosError:
+                pt = None
+            if pt:
+                tap(udid, *pt)
+                return
         size = c.screen_info()["screenSize"]
         # 실기(iOS 18.7)는 W3C 포인터로 만든 밀기를 가장자리 제스처로 받지 않는다. XCTest 의 끌기는 받는다.
         y = round(size["height"] * 0.45)
