@@ -131,6 +131,33 @@ class AgentFailure(unittest.TestCase):
         self.assertEqual(info["via"], "ax")
 
 
+class NoResend(unittest.TestCase):
+    """Agent.call: 연결이 끊기면 읽기만 다시 보내고 입력은 다시 보내지 않는다."""
+
+    def make(self):
+        a = android_agent.Agent.__new__(android_agent.Agent)
+        a.serial, a.lock, a.used, a.name, a.port = "emu-1", __import__("threading").Lock(), 0.0, "x", 0
+        a.sock = mock.Mock()
+        a.f = mock.Mock()
+        a.f.readline.return_value = b""  # 끊긴 연결
+        a._connect = mock.Mock()
+        return a
+
+    def test_input_is_sent_once(self):
+        a = self.make()
+        with self.assertRaises(android_agent.AgentError):
+            a.call("tap", x=1, y=1)
+        self.assertEqual(a.f.write.call_count, 1)
+        a._connect.assert_not_called()
+
+    def test_read_is_retried_once_on_a_new_connection(self):
+        a = self.make()
+        with self.assertRaises(android_agent.AgentError):
+            a.call("dump")
+        a._connect.assert_called_once()
+        self.assertEqual(a.f.write.call_count, 2)
+
+
 class DumpTyping(unittest.TestCase):
     """dump 방식 입력 확인: 입력 전에는 읽지 않고, 입력 뒤 필요한 만큼만 읽는다."""
 
@@ -178,26 +205,53 @@ class Lifetime(unittest.TestCase):
         return a
 
     def test_idle_agent_is_released(self):
-        android_agent._CLIENTS.update({"busy": self.agent(1), "idle": self.agent(999)})
-        with mock.patch.object(android_agent, "IDLE_S", 30), mock.patch.object(android_agent, "stop") as stop:
+        idle = self.agent(999)
+        android_agent._CLIENTS.update({"busy": self.agent(1), "idle": idle})
+        idle.lock = __import__("threading").Lock()
+        with mock.patch.object(android_agent, "IDLE_S", 30), mock.patch.object(android_agent, "_kill") as kill:
             self.assertEqual(android_agent.reap_once(), ["idle"])
-        stop.assert_called_once_with("idle")
+        kill.assert_called_once_with("idle")
+        idle.close.assert_called_once()
+        self.assertEqual(list(android_agent._CLIENTS), ["busy"])
+
+    def test_agent_in_a_call_is_not_released(self):
+        a = self.agent(999)
+        a.lock = __import__("threading").Lock()
+        android_agent._CLIENTS["emu-1"] = a
+        with a.lock, mock.patch.object(android_agent, "IDLE_S", 30), mock.patch.object(android_agent, "_kill") as kill:
+            self.assertEqual(android_agent.reap_once(), [])
+        kill.assert_not_called()
+
+    def test_get_marks_the_agent_used_so_the_reaper_keeps_it(self):
+        a = android_agent.Agent.__new__(android_agent.Agent)
+        a.lock, a.used = __import__("threading").Lock(), 0.0  # 오래 쉰 에이전트
+        android_agent._CLIENTS["emu-1"] = a
+        with mock.patch.object(android_agent, "WATCHDOG_S", 1e12):
+            self.assertIs(android_agent.get("emu-1"), a)
+        with mock.patch.object(android_agent, "IDLE_S", 30), mock.patch.object(android_agent, "_kill") as kill:
+            self.assertEqual(android_agent.reap_once(), [])
+        kill.assert_not_called()
 
     def test_zero_idle_keeps_the_agent(self):
         android_agent._CLIENTS["idle"] = self.agent(999)
-        with mock.patch.object(android_agent, "IDLE_S", 0), mock.patch.object(android_agent, "stop") as stop:
+        with mock.patch.object(android_agent, "IDLE_S", 0), mock.patch.object(android_agent, "_kill") as kill:
             self.assertEqual(android_agent.reap_once(), [])
-        stop.assert_not_called()
+        kill.assert_not_called()
 
     def test_stale_agent_is_restarted(self):
         android_agent._CLIENTS["emu-1"] = old = self.agent(android_agent.WATCHDOG_S)
         fresh = mock.Mock()
-        with mock.patch.object(android_agent, "stop", side_effect=lambda s: android_agent._CLIENTS.pop(s)) as stop, \
+        with mock.patch.object(android_agent, "_kill") as kill, \
                 mock.patch.object(android_agent, "Agent", return_value=fresh), \
                 mock.patch.object(android_agent, "_REAPER", [object()]):
             self.assertIs(android_agent.get("emu-1"), fresh)
-        stop.assert_called_once_with("emu-1")
-        self.assertIsNot(fresh, old)
+        kill.assert_called_once_with("emu-1")  # 새로 띄우기 전에, 같은 잠금 안에서 끈다
+        old.close.assert_called_once()
+
+    def test_events_never_start_an_agent(self):
+        with mock.patch.object(android_agent, "Agent") as cls:
+            self.assertIsNone(android.events("emu-1"))
+        cls.assert_not_called()
 
     def test_failed_agent_is_not_retried_for_a_while(self):
         with mock.patch.object(android_agent, "stop"):

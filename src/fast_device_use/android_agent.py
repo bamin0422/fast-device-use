@@ -151,13 +151,33 @@ class Agent:
         raise AgentError("unreachable")
 
 
+def _retire(serial: str, a: "Agent") -> None:
+    """_LOCK 안에서 부른다. 목록에서 빼고 기기 쪽 에이전트를 끈다.
+
+    잠금을 쥔 채 끄므로, 그 사이 다른 스레드가 get() 으로 새 에이전트를 띄웠다가 이 pkill 에 꺼지는 일이 없다.
+    """
+    if _CLIENTS.get(serial) is a:
+        _CLIENTS.pop(serial)
+    a.close()
+    _kill(serial)
+
+
 def reap_once() -> list[str]:
-    """IDLE_S 동안 쓰지 않은 에이전트를 끈다(다른 UI 자동화 도구가 기기를 쓸 수 있게). 끈 기기 목록을 돌려준다."""
+    """IDLE_S 동안 쓰지 않은 에이전트를 끈다(다른 UI 자동화 도구가 기기를 쓸 수 있게). 끈 기기 목록을 돌려준다.
+
+    호출 중인 에이전트(a.lock)는 건드리지 않는다. get() 이 돌려준 직후의 에이전트도 used 가 새로워 유휴가 아니다.
+    """
+    out = []
     with _LOCK:
-        idle = [s for s, a in _CLIENTS.items() if IDLE_S > 0 and a.idle_for() > IDLE_S and not a.lock.locked()]
-    for serial in idle:
-        stop(serial)
-    return idle
+        for serial, a in list(_CLIENTS.items()):
+            if IDLE_S <= 0 or a.idle_for() <= IDLE_S or not a.lock.acquire(blocking=False):
+                continue
+            try:
+                _retire(serial, a)
+                out.append(serial)
+            finally:
+                a.lock.release()
+    return out
 
 
 def _reap() -> None:
@@ -168,17 +188,14 @@ def _reap() -> None:
 
 def get(serial: str) -> Agent | None:
     """기기의 에이전트. 처음 부르면 띄운다. 쓸 수 없으면 None."""
-    stale = False
     with _LOCK:
         a = _CLIENTS.get(serial)
-        if a is not None and a.idle_for() < WATCHDOG_S - 5:
+        if a is not None and a.idle_for() >= WATCHDOG_S - 5:  # 에이전트가 스스로 끝났을 수 있다. 입력을 보내기 전에 새로 띄운다
+            _retire(serial, a)
+            a = None
+        if a is not None:
+            a.used = time.monotonic()  # reaper 가 돌려준 직후의 에이전트를 끄지 않도록
             return a
-        stale = a is not None
-    if stale:  # 에이전트가 스스로 끝났을 수 있다. 입력을 보내기 전에 새로 띄운다
-        stop(serial)
-    with _LOCK:
-        if serial in _CLIENTS:
-            return _CLIENTS[serial]
         if time.monotonic() - _FAILED.get(serial, float("-inf")) < 30:
             return None
         try:
@@ -191,6 +208,12 @@ def get(serial: str) -> Agent | None:
             _REAPER.append(t)
             t.start()
         return a
+
+
+def running(serial: str) -> Agent | None:
+    """이미 떠 있는 에이전트만. 없으면 띄우지 않고 None."""
+    with _LOCK:
+        return _CLIENTS.get(serial)
 
 
 def failed(serial: str) -> None:
@@ -219,7 +242,14 @@ def to_elements(nodes: list[dict]) -> list[dict]:
 
 def stop(serial: str) -> None:
     """한 기기의 에이전트를 끈다. 연결을 끊으면 에이전트가 2초 안에 스스로 끝나지만, 바로 놓도록 끝내기도 한다."""
-    drop(serial)
+    with _LOCK:
+        a = _CLIENTS.pop(serial, None)
+        if a:
+            a.close()
+        _kill(serial)
+
+
+def _kill(serial: str) -> None:
     try:
         from fast_device_use.android import ADB
         subprocess.run([ADB, "-s", serial, "shell", "pkill -f 'fdu[.]Agent'; rm -f " + REMOTE + " /data/local/tmp/fdu-agent.log"],

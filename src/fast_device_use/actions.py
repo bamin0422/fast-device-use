@@ -439,7 +439,9 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
         found = None
         if win.get("serial") and win.get("platform") != "ios":
             hit = driver.android.wait_text(win["serial"], spec["text"], float(spec.get("timeout", 8)))
-            if hit is not None:  # None 이면 에이전트를 쓸 수 없어 아래 반복(화면 트리·OCR)으로 기다린다
+            if hit is None:  # 에이전트를 쓸 수 없다. 남은 시간이 없으면 아래 반복이 한 번은 보도록 조금 준다
+                deadline = max(deadline, time.monotonic() + 1.0)
+            else:
                 if not hit.get("ok"):
                     raise ActionError(f"'{spec['text']}' 이 {spec.get('timeout', 8)}초 안에 나타나지 않았습니다.")
                 found = "agent"

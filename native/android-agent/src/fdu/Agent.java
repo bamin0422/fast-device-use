@@ -39,6 +39,7 @@ public final class Agent {
     static volatile long lastEvent = SystemClock.uptimeMillis();
     static volatile long eventSeq = 0;
     static volatile long lastAction = 0;  // 마지막 입력 시각. 조용함은 입력 뒤부터 센다
+    static volatile int running = 0;  // 처리 중인 명령 수(긴 find·click 도중에 감시 스레드가 끝내지 않도록)
     static volatile long actionStart = 0; // 마지막 입력을 넣기 시작한 시각(events 의 기준)
     static volatile long lastCmd = SystemClock.uptimeMillis();
     static int active = 0;                // 열린 연결 수(EVT 로 잠근다)
@@ -88,7 +89,7 @@ public final class Agent {
                     long quiet = SystemClock.uptimeMillis() - lastCmd;
                     boolean gone;
                     synchronized (EVT) { gone = served && active == 0; }
-                    if (quiet > idleMs || (gone && quiet > 2000)) quit();
+                    if (running == 0 && (quiet > idleMs || (gone && quiet > 2000))) quit();
                 }
             }
         });
@@ -130,12 +131,15 @@ public final class Agent {
                 lastCmd = SystemClock.uptimeMillis();
                 JSONObject res;
                 long t0 = SystemClock.uptimeMillis();
+                synchronized (EVT) { running++; }
                 try {
                     res = handle(new JSONObject(line));
                 } catch (Throwable e) {
                     res = new JSONObject();
                     res.put("ok", false);
                     res.put("error", e.toString());
+                } finally {
+                    synchronized (EVT) { running--; }
                 }
                 res.put("agent_ms", SystemClock.uptimeMillis() - t0);
                 out.write((res.toString() + "\n").getBytes("UTF-8"));
@@ -191,6 +195,7 @@ public final class Agent {
                 waitEvent(50);
             }
             if (n == null || !n.isEditable()) { r.put("ok", false); r.put("error", "no focused field"); return r; }
+            actionStart = SystemClock.uptimeMillis();  // 앞 단계의 클릭 이벤트를 이번 입력의 것으로 보지 않도록
             Bundle a = new Bundle();
             a.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, q.getString("text"));
             r.put("ok", n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, a));

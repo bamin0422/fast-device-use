@@ -204,10 +204,14 @@ def wait_text(serial: str, text: str, timeout: float) -> dict | None:
 
 def events(serial: str) -> dict | None:
     """마지막 입력 뒤에 온 접근성 이벤트({"events": [[종류, ms], ...], "since_ms": ms}). 에이전트가 없으면 None."""
-    try:
-        return _send(serial, "events")
-    except (_Unavailable, AdbError):
+    a = android_agent.running(serial) if AGENT else None  # 관찰 때문에 에이전트를 새로 띄우지 않는다
+    if a is None:
         return None
+    try:
+        r = a.call("events", sock_timeout=2)
+    except android_agent.AgentError:
+        return None
+    return r if r.get("ok") else None
 
 
 def foreground(serial: str) -> str:
