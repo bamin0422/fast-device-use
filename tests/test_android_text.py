@@ -7,7 +7,7 @@ from unittest import mock
 import numpy as np
 from PIL import Image, ImageDraw
 
-from fast_device_use import actions, screen_text
+from fast_device_use import actions, android, screen_text
 
 PHONE = {"window_id": -1, "pid": 0, "serial": "emu-1", "app_name": "Android", "title": "emu-1", "layer": 0,
          "z_index": 0, "bounds": {"x": 0, "y": 0, "width": 1080, "height": 2340}}
@@ -166,6 +166,106 @@ class AndroidFind(unittest.TestCase):
     def test_disabled_by_env(self):
         with mock.patch.object(actions, "ANDROID_OCR", False):
             self.assertFalse(actions.android_ocr(PHONE))
+
+
+class NonAsciiPaste(unittest.TestCase):
+    """기기 에이전트가 입력란을 찾지 못하거나 SET_TEXT 를 거절하면 붙여넣기 도우미(fdu_paste.dex)로 한 번 넣는다. 폰 없이 돈다."""
+
+    def setUp(self):
+        android._PUSHED.clear()
+        self.addCleanup(android._PUSHED.clear)
+
+    def _agent(self, set_text):
+        a = mock.Mock()
+        a.call.side_effect = lambda op, sock_timeout=10, **kw: set_text if op == "set_text" else {"ok": True}
+        return mock.patch.object(android.android_agent, "get", return_value=a)
+
+    def test_helper_dex_ships_in_the_package(self):
+        self.assertEqual(android.PASTE_DEX.read_bytes()[:4], b"dex\n")
+
+    def test_command_hides_text_from_the_device_shell(self):
+        import base64
+        import re
+        text = "따옴표 \"큰\" '작은' $(rm -rf /) `x` ;&|<>*?\\ 😀\n둘째 줄"
+        cmd = android.paste_command("/data/local/tmp/fdu_paste_x.dex", text)
+        self.assertTrue(cmd.startswith("CLASSPATH=/data/local/tmp/fdu_paste_x.dex app_process / FduPaste "))
+        b64 = cmd.rsplit(" ", 1)[1]
+        self.assertRegex(b64, r"^[A-Za-z0-9+/=]+$")   # 셸이 해석할 글자가 없다
+        self.assertEqual(base64.b64decode(b64).decode("utf-8"), text)
+        self.assertIsNone(re.search(r"[\"'`$;&|<>\n]", cmd))
+
+    def test_set_text_success_does_not_paste(self):
+        with self._agent({"ok": True}), mock.patch.object(android, "_paste") as paste, \
+             mock.patch.object(android, "focused_text", return_value="블루투스"), mock.patch.object(android.time, "sleep"):
+            self.assertTrue(android.type_text("emu-1", "블루투스"))
+        paste.assert_not_called()
+
+    def test_no_focused_field_pastes_once(self):
+        for err in ({"ok": False, "error": "no focused field"}, {"ok": False}):  # 뒤는 앱이 SET_TEXT 를 거절한 경우
+            with self._agent(err), mock.patch.object(android, "_paste") as paste, \
+                 mock.patch.object(android, "focused_text", return_value=None), mock.patch.object(android.time, "sleep"):
+                self.assertIs(android.type_text("emu-1", "배터리 😀"), False)  # 트리로 확인할 수 없다
+            paste.assert_called_once_with("emu-1", "배터리 😀")
+
+    def test_pasted_text_is_checked_when_the_field_is_readable(self):
+        with self._agent({"ok": False, "error": "no focused field"}), mock.patch.object(android, "_paste"), \
+             mock.patch.object(android, "focused_text", return_value="첫줄 둘째줄"), mock.patch.object(android.time, "sleep"):
+            self.assertTrue(android.type_text("emu-1", "첫줄\n둘째줄"))  # 한 줄 입력란은 줄바꿈을 공백으로 바꾼다
+        with self._agent({"ok": False, "error": "no focused field"}), mock.patch.object(android, "_paste"), \
+             mock.patch.object(android, "focused_text", return_value="다른 글자"), mock.patch.object(android.time, "sleep"):
+            with self.assertRaises(android.AdbError) as cm:
+                android.type_text("emu-1", "블루투스")
+        self.assertIn("붙여넣은", str(cm.exception))
+
+    def test_agent_errors_do_not_paste(self):
+        with self._agent({"ok": False, "error": "socket closed"}), mock.patch.object(android, "_paste") as paste:
+            with self.assertRaises(android.AdbError):
+                android.type_text("emu-1", "블루투스")
+        paste.assert_not_called()
+
+    def test_missing_helper_sends_nothing(self):
+        with self._agent({"ok": False, "error": "no focused field"}), \
+             mock.patch.object(android, "PASTE_DEX", android.PASTE_DEX.with_name("missing.dex")), \
+             mock.patch.object(android, "_paste") as paste, mock.patch.object(android, "focused_text") as ft:
+            with self.assertRaises(android.AdbError):
+                android.type_text("emu-1", "블루투스")
+        paste.assert_not_called()
+        ft.assert_not_called()
+
+    def test_paste_is_never_sent_twice(self):
+        # 명령이 시간 안에 끝나지 않아도 다시 보내지 않는다(같은 글자가 두 번 들어가므로).
+        with mock.patch.object(android, "_adb", side_effect=[None, android.AdbError("timeout")]) as adb:
+            with self.assertRaises(android.AdbError):
+                android._paste("emu-1", "블루투스")
+        self.assertEqual([c.args[1] for c in adb.call_args_list], ["push", "shell"])
+
+    def test_paste_status(self):
+        for out, ok in (("ok restored\n", True), ("ok cleared\n", True), ("ok cleared:unread SecurityException\n", True),
+                        ("ok kept:SecurityException\n", True), ("error:paste SecurityException\n", False), ("", False)):
+            with mock.patch.object(android, "_adb", return_value=out):
+                if ok:
+                    self.assertEqual(android._paste("emu-1", "가"), out.strip())
+                else:
+                    with self.assertRaises(android.AdbError) as cm:
+                        android._paste("emu-1", "가")
+                    self.assertNotIn("가", str(cm.exception).replace("가 응답", ""))
+
+    def test_helper_is_pushed_once_per_device(self):
+        with mock.patch.object(android, "_adb", return_value="ok restored\n") as adb:
+            android._paste("emu-1", "가")
+            android._paste("emu-1", "나")
+            android._paste("emu-2", "다")
+        pushes = [c.args for c in adb.call_args_list if c.args[1] == "push"]
+        self.assertEqual([a[0] for a in pushes], ["emu-1", "emu-2"])
+        self.assertRegex(pushes[0][3], r"^/data/local/tmp/fdu_paste_[0-9a-f]{12}\.dex$")
+        self.assertTrue(adb.call_args.args[2].startswith("CLASSPATH=") and "app_process" in adb.call_args.args[2])
+
+    def test_pushed_helper_is_removed_at_exit(self):
+        android._PUSHED["emu-1"] = "/data/local/tmp/fdu_paste_abc.dex"
+        with mock.patch.object(android, "_run") as run:
+            android._remove_pushed()
+        run.assert_called_once_with(["-s", "emu-1", "shell", "rm", "-f", "/data/local/tmp/fdu_paste_abc.dex"], timeout=3)
+        self.assertEqual(android._PUSHED, {})
 
 
 if __name__ == "__main__":
