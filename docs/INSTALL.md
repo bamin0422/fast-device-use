@@ -8,17 +8,17 @@
 
 ### Feature support
 
-In the table, Verified means it has been run on real hardware. CI means it passes on GitHub Actions runners but has not been checked on a real desktop. Unverified means the code exists but has never been run, and — means the feature is not there.
+In the table, Verified means it has been run on real hardware. CI means it passes on GitHub Actions runners but has not been checked on a real desktop. Unverified means the code exists but has never been run, and — means the feature is not there. Windows has been checked on one Windows 11 x64 PC only.
 
 | Feature | macOS | Windows | Linux (X11) |
 |---|---|---|---|
-| List and capture windows | Verified | CI | CI |
-| Send only changed screens | Verified (stream) | CI (polling) | CI (polling) |
-| Click and type (incl. Korean) | Verified | CI | CI |
+| List and capture windows | Verified | Verified | CI |
+| Send only changed screens | Verified (stream) | Verified (polling) | CI (polling) |
+| Click and type (incl. Korean) | Verified | Verified | CI |
 | Special keys | Verified | Unverified | CI (Enter) |
-| Scroll | Unverified | Unverified | Unverified |
-| MCP server | Verified | CI (loads only) | CI (loads only) |
-| Find targets by accessibility or OCR | Verified | — | — |
+| Scroll | Unverified | Verified | Unverified |
+| MCP server | Verified | Verified | CI (loads only) |
+| Find targets by accessibility or OCR | Verified | Verified (UI Automation, names only) | — |
 | Indicator and Esc stop, voice | Unverified | — | — |
 | YAML scenarios | Verified | — | — |
 | Android over adb | Verified (Android 15, USB) | Unverified | Unverified |
@@ -31,7 +31,7 @@ In the table, Verified means it has been run on real hardware. CI means it passe
 |---|---|---|---|---|
 | macOS, Apple Silicon | 15.0 or later | 27.2 (install.sh, Homebrew bottle) | 15 (release build) | 15 and 26 on real hardware |
 | macOS, Intel | 15.0 or later | — | 15 (release build) | Real Intel Macs |
-| Windows | 10 or 11, x64 | — | Windows Server 2025, x64 | Windows 10 and 11 desktops. There is no Arm64 build, and x64 emulation on Arm64 has not been checked |
+| Windows | 10 or 11, x64 | Windows 11, x64 (one PC) | Windows Server 2025, x64 | Windows 10 desktops, and other Windows 11 PCs. There is no Arm64 build, and x64 emulation on Arm64 has not been checked |
 | Linux | x86_64, glibc 2.35 or later, X11 session | — | Ubuntu 22.04 (glibc 2.35) under Xvfb | Real desktops. Wayland is not supported. There is no arm64 build |
 | Android device | 5.0 (API 21) or later | 15 (USB, adb; Korean and emoji typing checked in the Settings search box) | — | 14 and earlier. Splicing the continuous screen every 180 seconds (the `screenrecord` limit on 13 and earlier) was tested only with a fake helper |
 | iPhone | Through iPhone Mirroring on a Mac, so Apple's requirements apply (macOS 15 or later, iOS 18 or later, Apple silicon or a Mac with the T2 chip, not offered in every region) | — | — | All |
@@ -126,17 +126,17 @@ sh scripts/build.sh
 
 ### 기능별 지원 범위
 
-표에서 확인됨은 실제 장비에서 실행해 봤다는 뜻입니다. CI는 GitHub Actions 러너에서만 통과했고 실제 데스크톱에서는 아직 확인하지 못했다는 뜻입니다. 미확인은 코드는 있지만 실행해 보지 않았다는 뜻입니다. —는 기능이 없다는 표시입니다.
+표에서 확인됨은 실제 장비에서 실행해 봤다는 뜻입니다. CI는 GitHub Actions 러너에서만 통과했고 실제 데스크톱에서는 아직 확인하지 못했다는 뜻입니다. 미확인은 코드는 있지만 실행해 보지 않았다는 뜻입니다. —는 기능이 없다는 표시입니다. Windows는 Windows 11 x64 PC 1대에서만 확인했습니다.
 
 | 기능 | macOS | Windows | Linux (X11) |
 |---|---|---|---|
-| 창 목록·캡처 | 확인됨 | CI | CI |
-| 바뀐 화면만 전송 | 확인됨 (스트림) | CI (폴링) | CI (폴링) |
-| 클릭·글자 입력(한글 포함) | 확인됨 | CI | CI |
+| 창 목록·캡처 | 확인됨 | 확인됨 | CI |
+| 바뀐 화면만 전송 | 확인됨 (스트림) | 확인됨 (폴링) | CI (폴링) |
+| 클릭·글자 입력(한글 포함) | 확인됨 | 확인됨 | CI |
 | 특수 키 | 확인됨 | 미확인 | CI (Enter) |
-| 스크롤 | 미확인 | 미확인 | 미확인 |
-| MCP 서버 | 확인됨 | CI (불러오기만) | CI (불러오기만) |
-| 접근성·OCR로 대상 찾기 | 확인됨 | — | — |
+| 스크롤 | 미확인 | 확인됨 | 미확인 |
+| MCP 서버 | 확인됨 | 확인됨 | CI (불러오기만) |
+| 접근성·OCR로 대상 찾기 | 확인됨 | 확인됨 (UI Automation, 이름만) | — |
 | 조작 표시창·Esc 중지·음성 | 미확인 | — | — |
 | YAML 시나리오 | 확인됨 | — | — |
 | Android (adb) | 확인됨 (Android 15, USB) | 미확인 | 미확인 |
@@ -149,7 +149,7 @@ sh scripts/build.sh
 |---|---|---|---|---|
 | macOS, Apple Silicon | 15.0 이상 | 27.2 (install.sh, Homebrew bottle) | 15 (릴리스 빌드) | 실제 기기의 15, 26 |
 | macOS, Intel | 15.0 이상 | — | 15 (릴리스 빌드) | 실제 Intel Mac |
-| Windows | 10, 11 (x64) | — | Windows Server 2025, x64 | Windows 10·11 데스크톱. Arm64용 빌드는 없고, Arm64의 x64 에뮬레이션도 확인하지 않았습니다 |
+| Windows | 10, 11 (x64) | Windows 11, x64 (1대) | Windows Server 2025, x64 | Windows 10 데스크톱, 다른 Windows 11 PC. Arm64용 빌드는 없고, Arm64의 x64 에뮬레이션도 확인하지 않았습니다 |
 | Linux | x86_64, glibc 2.35 이상, X11 세션 | — | Ubuntu 22.04(glibc 2.35), Xvfb | 실제 데스크톱. Wayland는 지원하지 않습니다. arm64용 빌드는 없습니다 |
 | Android 기기 | 5.0(API 21) 이상 | 15 (USB, adb, 한글·이모지 입력은 설정 검색창에서 확인) | — | 14 이하. 연속 화면을 180초마다 이어 붙이는 동작(13 이하의 `screenrecord` 최대 길이)은 가짜 도우미로만 시험했습니다 |
 | iPhone | Mac의 iPhone 미러링을 거치므로 Apple의 조건을 따릅니다(macOS 15 이상, iOS 18 이상, Apple Silicon 또는 T2 칩 Mac, 일부 지역 미제공) | — | — | 전체 |
@@ -244,17 +244,17 @@ sh scripts/build.sh
 
 ### 機能別の対応状況
 
-表の「確認済み」は実機で実行したという意味です。「CI」は GitHub Actions のランナーでは成功したものの、実際のデスクトップではまだ確認していないという意味です。「未確認」はコードはあるが一度も実行していないもの、「—」は機能自体がないものです。
+表の「確認済み」は実機で実行したという意味です。「CI」は GitHub Actions のランナーでは成功したものの、実際のデスクトップではまだ確認していないという意味です。「未確認」はコードはあるが一度も実行していないもの、「—」は機能自体がないものです。Windows は Windows 11 x64 の PC 1 台でのみ確認しました。
 
 | 機能 | macOS | Windows | Linux (X11) |
 |---|---|---|---|
-| ウィンドウ一覧と取得 | 確認済み | CI | CI |
-| 変化した画面のみ送信 | 確認済み (ストリーム) | CI (ポーリング) | CI (ポーリング) |
-| クリックと文字入力（韓国語を含む） | 確認済み | CI | CI |
+| ウィンドウ一覧と取得 | 確認済み | 確認済み | CI |
+| 変化した画面のみ送信 | 確認済み (ストリーム) | 確認済み (ポーリング) | CI (ポーリング) |
+| クリックと文字入力（韓国語を含む） | 確認済み | 確認済み | CI |
 | 特殊キー | 確認済み | 未確認 | CI (Enter) |
-| スクロール | 未確認 | 未確認 | 未確認 |
-| MCP サーバー | 確認済み | CI (読み込みのみ) | CI (読み込みのみ) |
-| アクセシビリティ・OCR で対象検索 | 確認済み | — | — |
+| スクロール | 未確認 | 確認済み | 未確認 |
+| MCP サーバー | 確認済み | 確認済み | CI (読み込みのみ) |
+| アクセシビリティ・OCR で対象検索 | 確認済み | 確認済み (UI Automation、名前のみ) | — |
 | 操作表示・Esc 停止・音声 | 未確認 | — | — |
 | YAML シナリオ | 確認済み | — | — |
 | Android (adb) | 確認済み (Android 15, USB) | 未確認 | 未確認 |
@@ -267,7 +267,7 @@ sh scripts/build.sh
 |---|---|---|---|---|
 | macOS（Apple Silicon） | 15.0 以降 | 27.2（install.sh、Homebrew bottle） | 15（リリースビルド） | 実機の 15、26 |
 | macOS（Intel） | 15.0 以降 | — | 15（リリースビルド） | 実機の Intel Mac |
-| Windows | 10、11（x64） | — | Windows Server 2025、x64 | Windows 10・11 のデスクトップ。Arm64 版のビルドはなく、Arm64 上の x64 エミュレーションも未確認です |
+| Windows | 10、11（x64） | Windows 11、x64（1 台） | Windows Server 2025、x64 | Windows 10 のデスクトップ、ほかの Windows 11 PC。Arm64 版のビルドはなく、Arm64 上の x64 エミュレーションも未確認です |
 | Linux | x86_64、glibc 2.35 以降、X11 セッション | — | Ubuntu 22.04（glibc 2.35）、Xvfb | 実機のデスクトップ。Wayland には対応していません。arm64 版のビルドはありません |
 | Android 端末 | 5.0（API 21）以降 | 15（USB、adb。韓国語と絵文字の入力は設定の検索欄で確認） | — | 14 以前。連続画面を 180 秒ごとにつなぐ動作（13 以前の `screenrecord` の上限）は偽のヘルパーでのみ試験しました |
 | iPhone | Mac の iPhone ミラーリングを使うため Apple の条件に従います（macOS 15 以降、iOS 18 以降、Apple シリコンまたは T2 チップ搭載 Mac、一部地域では提供なし） | — | — | すべて |
@@ -362,17 +362,17 @@ sh scripts/build.sh
 
 ### 功能支持范围
 
-表中的“已验证”表示在真实设备上运行过。“CI”表示只在 GitHub Actions 运行器上通过，还没有在真实桌面上确认过。“未验证”表示代码写了但从没运行过，“—”表示没有这个功能。
+表中的“已验证”表示在真实设备上运行过。“CI”表示只在 GitHub Actions 运行器上通过，还没有在真实桌面上确认过。“未验证”表示代码写了但从没运行过，“—”表示没有这个功能。Windows 只在一台 Windows 11 x64 PC 上验证过。
 
 | 功能 | macOS | Windows | Linux (X11) |
 |---|---|---|---|
-| 窗口列表与截取 | 已验证 | CI | CI |
-| 只发送变化画面 | 已验证 (视频流) | CI (轮询) | CI (轮询) |
-| 点击与文字输入（含韩文） | 已验证 | CI | CI |
+| 窗口列表与截取 | 已验证 | 已验证 | CI |
+| 只发送变化画面 | 已验证 (视频流) | 已验证 (轮询) | CI (轮询) |
+| 点击与文字输入（含韩文） | 已验证 | 已验证 | CI |
 | 特殊按键 | 已验证 | 未验证 | CI (Enter) |
-| 滚动 | 未验证 | 未验证 | 未验证 |
-| MCP 服务器 | 已验证 | CI (仅加载) | CI (仅加载) |
-| 用无障碍或 OCR 查找目标 | 已验证 | — | — |
+| 滚动 | 未验证 | 已验证 | 未验证 |
+| MCP 服务器 | 已验证 | 已验证 | CI (仅加载) |
+| 用无障碍或 OCR 查找目标 | 已验证 | 已验证 (UI Automation，仅名称) | — |
 | 操作指示、Esc 停止、语音 | 未验证 | — | — |
 | YAML 场景 | 已验证 | — | — |
 | Android (adb) | 已验证 (Android 15, USB) | 未验证 | 未验证 |
@@ -385,7 +385,7 @@ sh scripts/build.sh
 |---|---|---|---|---|
 | macOS（Apple Silicon） | 15.0 及以上 | 27.2（install.sh、Homebrew bottle） | 15（发布构建） | 真机上的 15、26 |
 | macOS（Intel） | 15.0 及以上 | — | 15（发布构建） | 真机 Intel Mac |
-| Windows | 10、11（x64） | — | Windows Server 2025，x64 | Windows 10、11 桌面版。没有 Arm64 构建，也未验证 Arm64 上的 x64 模拟 |
+| Windows | 10、11（x64） | Windows 11，x64（一台） | Windows Server 2025，x64 | Windows 10 桌面版、其他 Windows 11 PC。没有 Arm64 构建，也未验证 Arm64 上的 x64 模拟 |
 | Linux | x86_64，glibc 2.35 及以上，X11 会话 | — | Ubuntu 22.04（glibc 2.35），Xvfb | 真实桌面。不支持 Wayland。没有 arm64 构建 |
 | Android 设备 | 5.0（API 21）及以上 | 15（USB，adb；韩文和表情符号输入已在设置搜索框中验证） | — | 14 及以下。每 180 秒接续连续画面（13 及以下 `screenrecord` 的上限）只用假辅助程序测试过 |
 | iPhone | 通过 Mac 的 iPhone 镜像操作，因此须满足 Apple 的条件（macOS 15 及以上、iOS 18 及以上、Apple 芯片或配备 T2 芯片的 Mac，部分地区不提供） | — | — | 全部 |
