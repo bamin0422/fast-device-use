@@ -154,8 +154,6 @@ def act(steps: list[dict], app: str | None = None, pid: int | None = None, windo
     {"key": "return"} | {"key": {"key": "l", "modifiers": ["cmd"]}} | {"scroll": {"direction": "down", "amount": 3}} |
     {"wait": 0.5} | {"wait_for": {"text": "...", "timeout": 8}}
     대상은 좌표보다 element·text 를 먼저 쓴다. 입력·클릭과 결과 확인(wait_for)을 한 act 에 묶는다.
-    단계는 앱에 차례대로 전달되므로 단계 사이에 wait 를 넣지 않는다. 결과가 늦게 나오면 고정 wait 보다
-    나타날 글자를 wait_for 로 기다리는 편이 빠르고 확실하다.
     observe=true 면 조작 뒤 화면까지 함께 준다(결과 확인용 observe 를 따로 부를 필요가 없다).
     화면이 바뀌면 멈출 때까지, 바뀌지 않으면 settle_timeout 초(기본 2)까지 기다린다.
     바뀐 것을 찾지 못하면 changed_after_action=false 와 그 사실을 적은 note, 그리고 현재 전체 화면을 함께 준다.
