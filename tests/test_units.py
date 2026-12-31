@@ -222,7 +222,7 @@ class ObserveAndServer(Patched):
 
     def test_tools(self):
         self.assertIn("Editor", server.list_targets())
-        self.assertEqual(len(server.observe(include_ax=False)), 2)
+        self.assertEqual(len(server.observe(app="Editor", include_ax=False)), 2)
         self.assertTrue(json.loads(server.act([{"wait": 0}]))["ok"])
         self.assertTrue(json.loads(server.stop("시험"))["stopped"])
         self.assertFalse(json.loads(server.act([{"wait": 0}]))["ok"])
@@ -281,6 +281,53 @@ class Http(Patched):
             web.handle_input({"device": "window:7", **req})
         self.assertEqual((self.type.call_count, self.press.call_count, self.wheel.call_count, self.click.call_count),
                          (1, 1, 1, 1))
+
+
+class FewerCalls(Patched):
+    """모델 호출을 줄이는 observe·act 규칙: 대상 없는 observe 는 목록만, app 은 제목으로도 맞춤, 변화가 없으면 화면과 그 사실을 함께."""
+    CALC = {**WIN, "window_id": 11, "pid": 5, "app_name": "ApplicationFrameHost", "title": "계산기", "z_index": 1}
+
+    def test_observe_without_target_sends_only_the_list(self):
+        out = server.observe()
+        self.assertIsInstance(out, str)
+        head = json.loads(out)
+        self.assertEqual([w["window_id"] for w in head["targets"]], [7])
+        self.assertIn("화면은 보내지 않았습니다", head["note"])
+
+    def test_app_matches_a_window_title_and_sends_list_with_screen(self):
+        self.list_windows.return_value = [WIN, self.CALC]
+        out = server.observe(app="계산기")
+        self.assertEqual(len(out), 2)
+        head = json.loads(out[0])
+        self.assertEqual(head["window"]["window_id"], 11)
+        self.assertEqual({w["window_id"] for w in head["targets"]}, {7, 11})
+
+    def test_several_matching_windows_return_the_list_only(self):
+        self.list_windows.return_value = [WIN, {**WIN, "window_id": 8, "z_index": 1}]
+        head = json.loads(server.observe(app="Editor"))
+        self.assertEqual([w["window_id"] for w in head["targets"]], [7, 8])
+        self.assertIn("2개 창", head["note"])
+
+    def test_no_match_returns_an_error_with_the_list(self):
+        head = json.loads(server.observe(app="없는앱"))
+        self.assertFalse(head["ok"])
+        self.assertEqual([w["window_id"] for w in head["targets"]], [7])
+
+    def test_act_reaches_a_window_found_by_title(self):
+        self.list_windows.return_value = [WIN, self.CALC]
+        res = json.loads(server.act([{"wait": 0}], app="계산기"))
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["window"]["window_id"], 11)
+
+    def test_act_without_change_sends_the_full_screen_and_says_so(self):
+        self.patch(server, "SETTLE_S", new=0)
+        server.observe(window_id=7)
+        out = server.act([{"wait": 0}], window_id=7, observe=True)
+        self.assertEqual(len(out), 3)
+        head = json.loads(out[1])
+        self.assertFalse(head["changed_after_action"])
+        self.assertIn("변화를 확인하지 못했습니다", head["note"])
+        self.assertTrue(head["image_is_full_window"])
 
 
 class AndroidCommands(unittest.TestCase):
