@@ -32,6 +32,7 @@ def _sig(fn, restype, *argtypes) -> None:
 _sig(user32.EnumWindows, W.BOOL, EnumProc, W.LPARAM)
 _sig(user32.IsWindowVisible, W.BOOL, W.HWND)
 _sig(user32.IsIconic, W.BOOL, W.HWND)
+_sig(user32.IsWindow, W.BOOL, W.HWND)
 _sig(user32.GetWindowTextW, ctypes.c_int, W.HWND, W.LPWSTR, ctypes.c_int)
 _sig(user32.GetClassNameW, ctypes.c_int, W.HWND, W.LPWSTR, ctypes.c_int)
 _sig(user32.GetWindowThreadProcessId, W.DWORD, W.HWND, ctypes.POINTER(W.DWORD))
@@ -61,6 +62,11 @@ def _title(hwnd) -> str:
     buf = ctypes.create_unicode_buffer(512)
     user32.GetWindowTextW(hwnd, buf, len(buf))
     return buf.value
+
+
+def title_of(window_id: int) -> str:
+    """창 하나의 제목. 창이 없으면 빈 문자열."""
+    return _title(window_id) if user32.IsWindow(window_id) else ""
 
 
 def _exe(pid: int) -> str:

@@ -72,6 +72,8 @@ def is_app_window(w: dict) -> bool:
 
 
 def window_title(window_id: int) -> str:
+    if hasattr(backend, "title_of"):  # 그 창만 묻는다(전체 창 목록을 돌지 않음)
+        return backend.title_of(window_id)
     return next((w["title"] for w in backend.windows() if w["window_id"] == window_id), "")
 
 
@@ -103,8 +105,12 @@ def window_screenshot(pid: int, window_id: int, out: str | io.BytesIO, max_dim: 
     return {"window_title": title}
 
 
-def window_elements(pid: int, window_id: int, query: str | None = None, **_) -> tuple[str, list[dict], dict]:
+def window_elements(pid: int, window_id: int, query: str | None = None, max_elements: int = 400,
+                    **_) -> tuple[str, list[dict], dict]:
     if window_id >= 0:
+        if sys.platform == "win32":
+            from fast_device_use import _uia
+            return "", _uia.elements(window_id, query, max_elements), {}
         return "", [], {}
     q = (query or "").replace(" ", "").lower()
     els = android.elements(serial_of(window_id))

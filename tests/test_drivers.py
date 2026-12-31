@@ -54,6 +54,12 @@ class PcDriver(unittest.TestCase):
             with self.assertRaises(self.d.DriverError):
                 self.d.window_screenshot(3, 7, out)
 
+    def test_window_title_asks_only_that_window(self):
+        self.backend.title_of = mock.Mock(return_value="one")
+        self.assertEqual(self.d.window_title(7), "one")
+        self.backend.title_of.assert_called_once_with(7)
+        self.backend.windows.assert_not_called()
+
     def test_input(self):
         self.d.click_screen_point(WIN, 5, 5)
         self.d.type_text(WIN, "ab")
