@@ -1,0 +1,267 @@
+# Engine API, MCP tools and tests / 엔진 API, MCP 도구, 시험 / エンジン API、MCP ツール、テスト / 引擎 API、MCP 工具与测试
+
+[English](#english) | [한국어](#한국어) | [日本語](#日本語) | [简体中文](#简体中文)
+
+## English
+
+[README](../README.md)
+
+### Changes in 0.2.0
+
+> **Heads-up: the default of `include_ax` in `observe` changed from `true` to `false`.** Call `observe(include_ax=true)` when you need the accessibility tree. `click` with `element`/`text`, `wait_for` and typing checks still read it when they need it.
+
+- MCP `observe`, `act(observe=true)`, `wait_for` and scenarios share one relay per target and only receive frames when the screen changes. On macOS, Android devices use a continuous screen from `screenrecord` H.264.
+- Homebrew installs a bottle, so Xcode is no longer needed. The install scripts check the supported versions before downloading. The Homebrew install also needs macOS 15.0 or later.
+- Numbers and conditions measured on a real Android 15 device are at the end of [MCP tools](#mcp-tools). The polling path, used by Android devices that cannot run the continuous screen, was slower than 0.1.2.
+
+### Engine API
+
+```python
+from fast_device_use import engine
+
+dev = engine.devices()[0]                 # id, name, kind(mac|windows|linux|iphone|android), width, height
+for jpeg in engine.frames(dev.id):        # one JPEG each time the screen changes
+    break
+engine.tap(dev.id, 0.5, 0.5)              # coordinates are ratios 0..1
+engine.type_text(dev.id, "hello")
+engine.key(dev.id, "return")
+engine.scroll(dev.id, "down")
+```
+
+| HTTP (127.0.0.1, new token on every run) | What it does |
+|---|---|
+| `GET /` | viewer page |
+| `GET /api/devices` | device list |
+| `GET /api/stream?device=…&token=…` | MJPEG stream |
+| `POST /api/input` | input |
+
+### MCP tools
+
+```bash
+claude mcp add fast-device-use -- fast-device-use mcp
+```
+
+The `agent_task` tool, where a model makes the decisions, and voice input need a source install or extra tools. Everything else works with the installed program.
+
+The tools are `status`, `list_targets`, `observe`, `act`, `stop`, `resume`, `run_scenario` and the voice tools. Windows and Linux don't have an accessibility tree or OCR yet, so the agent has to click by coordinates there, and `cmd` in a key combination becomes `ctrl`.
+
+How `observe` and `act` see the screen (since 0.2.0):
+
+- Each target gets one relay that keeps running and hands over a frame only when the screen changes: the ScreenCaptureKit stream for Mac windows. On macOS, Android uses a continuous screen: the H.264 output of the device's `screenrecord`, decoded with VideoToolbox, without installing an app on the device or writing the screen to a file. Devices without it, and Windows and Linux, use a polling capture (`FAST_DEVICE_USE_ANDROID_STREAM=0` makes Android poll too). `observe`, `act(observe=true)`, `wait_for`, scenarios and `agent_task` share it, and return the latest frame and the changed region.
+- `act(observe=true)` uses only frames captured after the action finished. When the screen changes it waits until it stops changing; when it does not change within `settle_timeout` seconds (default 2) it answers `changed_after_action: false`.
+- The accessibility tree and OCR are read only when asked for (`observe(include_ax=true)`, which defaulted to `true` up to 0.1.2 and to `false` from 0.2.0) or when a target is found by name or text (`click` with `element`/`text`, `wait_for`, typing checks).
+- If the relay fails or disconnects, the call falls back to a single capture and says so in `relay: {"used": false, "reason": ...}`. An unused relay stops after 60 seconds (`FAST_DEVICE_USE_RELAY_IDLE_S`); `FAST_DEVICE_USE_RELAY=0` turns it off.
+- When the Android continuous screen breaks, the same relay starts it again. More than 3 breaks within 60 seconds switch it to polling. `observe` reports the count and the last reason in `relay.restarts` and `relay.last_break`.
+- On macOS, action effects are on by default: an AI cursor that moves to the point it presses, click ripples, an outline on the input field, step bubbles, and a blue and purple glow around the Mac window being operated. `FAST_DEVICE_USE_FX=0` turns them off (0.2.0 had them off). The effect window lets the mouse pass through and follows the window. The glow goes off 1 second after `act` ends, and at once on failure or stop. `observe` captures only the target window, so the effects never reach the AI. Android draws nothing on the phone; the phone frame in the browser view shows the same glow and a cursor where it pressed. Each click waits 0.22 s for the cursor (`FAST_DEVICE_USE_FX_GLIDE_MS`, default 220); typing, keys, scrolling and Android actions take no longer.
+- On a real Android 15 device over USB, alternating 5 runs each, four `act(observe=true)` steps had a median of 4.34 seconds with 0.1.2 and 3.75 seconds with the 0.2.0 continuous screen. The returned frame was mid-transition 2 times and 0 times. **Polling with the continuous screen turned off took 5.05 seconds, slower than 0.1.2**, and returned a mid-transition frame 3 times. Android devices that cannot run the continuous screen use this path. During development, a build with only the polling relay slowed to 6.47 seconds (0.1.2 took 4.88 seconds in the same round) because it waited for a capture started before the action and took one more capture to see that the screen had stopped.
+- A default `observe` call went from 3.16 to 3.30 seconds down to 0.04 to 0.05 seconds on a changed screen, and from 0.79 to 0.03 seconds on an unchanged one. **These do not compare the same work: 0.1.2 read the accessibility tree by default and 0.2.0 does not.** With `include_ax=true`, 0.2.0 takes 2.30 seconds. The continuous screen and screencap differed by 2.17/255 per pixel on average. Android 14 and earlier have not been checked. Method and per-phase numbers are in [docs/TESTING.md](TESTING.md).
+
+### Tests
+
+```bash
+uv run python -m unittest discover -s tests     # unit tests
+uv run python scripts/smoke.py                  # whole engine flow with a test window (moves the real pointer)
+uv run python scripts/latency_bench.py          # latency per stage (macOS)
+uv run python scripts/settle_bench.py           # Android settle rule on synthetic screens (no device, about 25 s)
+uv run python scripts/ocr_bench.py              # Android text lookup (OCR) on synthetic screens (no device, about 5 s)
+```
+
+The design is described in [docs/DESIGN.md](DESIGN.md), and the research on models and streaming is in [docs/RESEARCH.md](RESEARCH.md). Both are written in Korean.
+
+## 한국어
+
+[README](../README.ko.md)
+
+### 0.2.0 변경 사항
+
+> **주의: `observe`의 `include_ax` 기본값이 `true`에서 `false`로 바뀌었습니다.** 접근성 트리가 필요하면 `observe(include_ax=true)`로 부르십시오. 이름이나 글자로 대상을 찾는 `click`(`element`·`text`), `wait_for`, 입력 확인은 지금도 필요할 때 접근성 트리를 읽습니다.
+
+- MCP의 `observe`, `act(observe=true)`, `wait_for`, 시나리오가 대상마다 relay 하나를 함께 쓰고, 화면이 바뀔 때만 프레임을 받습니다. macOS에서 Android 기기는 `screenrecord` H.264 연속 화면을 씁니다.
+- Homebrew 설치가 bottle을 받으므로 Xcode가 필요 없습니다. 설치 스크립트는 받기 전에 지원 버전을 확인합니다. Homebrew 설치도 macOS 15.0 이상이 필요합니다.
+- 실제 Android 15에서 잰 값과 조건은 [MCP 도구](#mcp-도구) 절 끝에 있습니다. 연속 화면을 쓸 수 없는 Android 기기의 폴링 경로는 0.1.2보다 느렸습니다.
+
+### 엔진 API
+
+```python
+from fast_device_use import engine
+
+dev = engine.devices()[0]                 # id, name, kind(mac|windows|linux|iphone|android), width, height
+for jpeg in engine.frames(dev.id):        # 화면이 바뀔 때만 JPEG 한 장
+    break
+engine.tap(dev.id, 0.5, 0.5)              # 좌표는 0..1 비율
+engine.type_text(dev.id, "hello")
+engine.key(dev.id, "return")
+engine.scroll(dev.id, "down")
+```
+
+| HTTP (127.0.0.1, 실행마다 새 토큰) | 하는 일 |
+|---|---|
+| `GET /` | 보고 조작하는 화면 |
+| `GET /api/devices` | 기기 목록 |
+| `GET /api/stream?device=…&token=…` | MJPEG 스트림 |
+| `POST /api/input` | 입력 |
+
+### MCP 도구
+
+```bash
+claude mcp add fast-device-use -- fast-device-use mcp
+```
+
+모델이 직접 판단하는 `agent_task`와 음성 입력을 쓰려면 소스로 설치하거나 도구를 더 갖춰야 합니다. 나머지 기능은 설치한 프로그램만으로 동작합니다.
+
+도구로는 `status`, `list_targets`, `observe`, `act`, `stop`, `resume`, `run_scenario`와 음성 도구가 있습니다. Windows와 Linux에는 아직 접근성 트리와 OCR이 없어서 에이전트가 좌표를 지정해 눌러야 합니다. 이 두 플랫폼에서는 키 조합의 `cmd`가 `ctrl`로 바뀝니다.
+
+`observe`와 `act`가 화면을 보는 방식(0.2.0부터)은 다음과 같습니다.
+
+- 대상마다 relay 하나가 계속 돌며 화면이 바뀔 때만 프레임을 넘깁니다. Mac 창은 ScreenCaptureKit 스트림입니다. Android는 macOS에서 연속 화면을 씁니다. 기기의 `screenrecord` H.264 출력을 VideoToolbox로 풀며 기기에 앱을 설치하지 않고 화면을 파일로 남기지 않습니다. 연속 화면을 쓸 수 없는 기기와 Windows·Linux는 폴링 캡처입니다(`FAST_DEVICE_USE_ANDROID_STREAM=0`이면 Android도 폴링). `observe`, `act(observe=true)`, `wait_for`, 시나리오, `agent_task`가 이것을 함께 쓰고 최신 프레임과 바뀐 영역을 돌려줍니다.
+- `act(observe=true)`는 조작이 끝난 뒤에 받은 프레임만 씁니다. 화면이 바뀌면 멈출 때까지 기다리고 `settle_timeout`초(기본 2초) 안에 바뀌지 않으면 `changed_after_action: false`로 답합니다.
+- 접근성 트리와 OCR은 요청할 때(`observe(include_ax=true)`, 0.1.2까지는 기본값이 `true`, 0.2.0부터 `false`)나 이름·글자로 대상을 찾을 때(`click`의 `element`·`text`, `wait_for`, 입력 확인)만 읽습니다.
+- relay가 실패하거나 끊기면 단발 캡처로 돌아가고 `relay: {"used": false, "reason": ...}`로 알립니다. 쓰지 않는 relay는 60초 뒤 멈춥니다(`FAST_DEVICE_USE_RELAY_IDLE_S`). `FAST_DEVICE_USE_RELAY=0`이면 쓰지 않습니다.
+- Android 연속 화면이 끊기면 같은 relay가 다시 띄웁니다. 60초 안에 3번을 넘게 끊기면 폴링으로 바꿉니다. `observe`는 다시 띄운 횟수와 마지막으로 끊긴 이유를 `relay.restarts`와 `relay.last_break`에 남깁니다.
+- macOS에서는 조작 효과가 기본으로 켜져 있습니다. 누를 자리로 움직이는 AI 커서, 클릭 물결, 입력란 테두리, 단계 말풍선을 그리고 조작 중인 Mac 창 둘레에 파랑·보라 빛을 돌립니다. `FAST_DEVICE_USE_FX=0`으로 끕니다(0.2.0까지는 기본 끔). 효과 창은 마우스를 통과시키고 창을 따라갑니다. 빛은 `act`가 끝나면 1초 뒤에, 실패하거나 중지하면 바로 꺼집니다. `observe`는 대상 창 하나만 찍으므로 효과는 AI가 받는 화면에 들어가지 않습니다. Android는 폰에 그리지 않고, 브라우저 조작 화면의 폰 틀에 같은 빛과 누른 자리 커서를 보여 줍니다. 클릭마다 커서가 닿기를 0.22초 기다립니다(`FAST_DEVICE_USE_FX_GLIDE_MS`, 기본 220). 입력, 키, 스크롤과 Android 조작은 늘지 않습니다.
+- 실제 Android 15(USB)에서 번갈아 5회 잰 `act(observe=true)` 4단계 시간 중앙값은 0.1.2가 4.34초, 0.2.0의 연속 화면이 3.75초였습니다. 돌려준 프레임이 전환 중이었던 횟수는 2회와 0회였습니다. **연속 화면을 끈 폴링은 5.05초로 0.1.2보다 느렸고** 전환 중 화면을 3회 돌려주었습니다. 연속 화면을 쓸 수 없는 Android 기기가 이 경로를 씁니다. 개발 중 폴링 relay만 넣은 판은 6.47초까지 느려졌고(같은 회차의 0.1.2는 4.88초), 그 원인은 조작 전에 시작한 캡처를 기다리고 화면이 멈췄는지 한 번 더 찍는 것이었습니다.
+- observe 기본 호출은 바뀐 화면에서 3.16~3.30초가 0.04~0.05초로, 그대로인 화면에서 0.79초가 0.03초로 줄었습니다. **다만 0.1.2는 기본으로 접근성 트리를 읽었고 0.2.0은 읽지 않으므로 같은 일을 비교한 값이 아닙니다.** 0.2.0에서 `include_ax=true`를 켜면 2.30초가 걸립니다. 연속 화면과 screencap의 색 차이는 픽셀 평균 2.17/255였습니다. Android 14 이하는 확인하지 않았습니다. 잰 방법과 구간별 값은 [docs/TESTING.md](TESTING.md)에 있습니다.
+
+### 시험 명령
+
+```bash
+uv run python -m unittest discover -s tests     # 단위 시험
+uv run python scripts/smoke.py                  # 시험 창으로 엔진 전체 흐름 (실제 포인터가 움직임)
+uv run python scripts/latency_bench.py          # 구간별 지연 (macOS)
+uv run python scripts/settle_bench.py           # Android 멈춤 판정, 합성 장면 (기기 없이 약 25초)
+uv run python scripts/ocr_bench.py              # Android 글자 찾기(OCR), 합성 화면 (기기 없이 약 5초)
+```
+
+설계 문서는 [docs/DESIGN.md](DESIGN.md)입니다. 모델과 스트리밍을 조사한 내용은 [docs/RESEARCH.md](RESEARCH.md)에 있습니다.
+
+## 日本語
+
+[README](../README.ja.md)
+
+### 0.2.0 の変更点
+
+> **注意: `observe` の `include_ax` の既定値が `true` から `false` に変わりました。** アクセシビリティツリーが必要なときは `observe(include_ax=true)` を呼んでください。名前や文字で対象を探す `click`（`element`・`text`）、`wait_for`、入力の確認は、今も必要なときにアクセシビリティツリーを読みます。
+
+- MCP の `observe`、`act(observe=true)`、`wait_for`、シナリオは対象ごとに relay を 1 つ共有し、画面が変わったときだけフレームを受け取ります。macOS では Android 端末に `screenrecord` H.264 の連続画面を使います。
+- Homebrew のインストールは bottle を受け取るので、Xcode は不要になりました。インストールスクリプトはダウンロードの前に対応バージョンを確認します。Homebrew のインストールにも macOS 15.0 以降が必要です。
+- 実機の Android 15 で測った値と条件は [MCP ツール](#mcp-ツール) の節の終わりにあります。連続画面を使えない Android 端末のポーリング経路は 0.1.2 より遅くなりました。
+
+### エンジン API
+
+```python
+from fast_device_use import engine
+
+dev = engine.devices()[0]                 # id, name, kind(mac|windows|linux|iphone|android), width, height
+for jpeg in engine.frames(dev.id):        # 画面が変わるたびに JPEG を 1 枚
+    break
+engine.tap(dev.id, 0.5, 0.5)              # 座標は 0..1 の比率
+engine.type_text(dev.id, "hello")
+engine.key(dev.id, "return")
+engine.scroll(dev.id, "down")
+```
+
+| HTTP（127.0.0.1、起動ごとに新しいトークン） | 内容 |
+|---|---|
+| `GET /` | 閲覧・操作ページ |
+| `GET /api/devices` | 端末一覧 |
+| `GET /api/stream?device=…&token=…` | MJPEG ストリーム |
+| `POST /api/input` | 入力 |
+
+### MCP ツール
+
+```bash
+claude mcp add fast-device-use -- fast-device-use mcp
+```
+
+モデル自身が判断する `agent_task` と音声入力を使うには、ソースからのインストールか追加のツールが必要です。そのほかの機能はインストールしたプログラムだけで動きます。
+
+ツールは `status`、`list_targets`、`observe`、`act`、`stop`、`resume`、`run_scenario` と音声ツールです。Windows と Linux にはまだアクセシビリティツリーと OCR がないので、エージェントは座標を指定してクリックします。また、この 2 つではキー操作の `cmd` が `ctrl` に置き換わります。
+
+`observe` と `act` が画面を見る方法（0.2.0 から）:
+
+- 対象ごとに relay が 1 つ動き続け、画面が変わったときだけフレームを渡します。Mac のウィンドウは ScreenCaptureKit のストリームです。Android は macOS では連続画面を使います。端末の `screenrecord` の H.264 出力を VideoToolbox でデコードし、端末にアプリを入れず、画面をファイルに残しません。連続画面を使えない端末と Windows・Linux はポーリングでのキャプチャです（`FAST_DEVICE_USE_ANDROID_STREAM=0` なら Android もポーリング）。`observe`、`act(observe=true)`、`wait_for`、シナリオ、`agent_task` がこれを共有し、最新のフレームと変わった領域を返します。
+- `act(observe=true)` は操作が終わった後に取得したフレームだけを使います。画面が変わったら止まるまで待ち、`settle_timeout` 秒（既定 2 秒）以内に変わらなければ `changed_after_action: false` と答えます。
+- アクセシビリティツリーと OCR は、要求したとき（`observe(include_ax=true)`。0.1.2 までは既定が `true`、0.2.0 から `false`）か、名前や文字で対象を探すとき（`click` の `element`・`text`、`wait_for`、入力の確認）だけ読みます。
+- relay が失敗したり切れたりすると単発キャプチャに戻り、`relay: {"used": false, "reason": ...}` で知らせます。使われない relay は 60 秒後に止まります（`FAST_DEVICE_USE_RELAY_IDLE_S`）。`FAST_DEVICE_USE_RELAY=0` で使わなくなります。
+- Android の連続画面が切れると、同じ relay が起動し直します。60 秒以内に 3 回を超えて切れるとポーリングに切り替えます。`observe` は起動し直した回数と最後に切れた理由を `relay.restarts` と `relay.last_break` に残します。
+- macOS では操作エフェクトが既定で有効です。押す位置へ動く AI カーソル、クリックの波紋、入力欄の枠、ステップの吹き出しを描き、操作中の Mac ウィンドウの縁に青と紫の光を回します。`FAST_DEVICE_USE_FX=0` で無効にします（0.2.0 までは既定で無効）。エフェクトのウィンドウはマウスを通し、ウィンドウに追従します。光は `act` が終わると 1 秒後に、失敗や停止のときはすぐに消えます。`observe` は対象のウィンドウだけを撮るので、エフェクトは AI が受け取る画面に入りません。Android は端末には描かず、ブラウザーの操作画面にある端末の枠に同じ光と押した位置のカーソルを表示します。クリックごとにカーソルが届くまで 0.22 秒待ちます（`FAST_DEVICE_USE_FX_GLIDE_MS`、既定 220）。入力、キー、スクロール、Android の操作は長くなりません。
+- 実機の Android 15（USB）で交互に 5 回ずつ測った `act(observe=true)` 4 ステップの中央値は、0.1.2 が 4.34 秒、0.2.0 の連続画面が 3.75 秒でした。返したフレームが切り替わりの途中だった回数は 2 回と 0 回でした。**連続画面を切ったポーリングは 5.05 秒で 0.1.2 より遅く**、切り替わり途中の画面を 3 回返しました。連続画面を使えない Android 端末はこの経路を使います。開発中にポーリングの relay だけを入れた版は 6.47 秒まで遅くなりました（同じ回の 0.1.2 は 4.88 秒）。原因は、操作前に始まったキャプチャの終了を待ち、画面が止まったかをもう 1 回撮っていたことです。
+- 既定の observe 呼び出しは、変わった画面で 3.16〜3.30 秒から 0.04〜0.05 秒に、変わらない画面で 0.79 秒から 0.03 秒になりました。**ただし 0.1.2 は既定でアクセシビリティツリーを読み、0.2.0 は読まないため、同じ処理の比較ではありません。** 0.2.0 で `include_ax=true` にすると 2.30 秒かかります。連続画面と screencap の色の差はピクセル平均 2.17/255 でした。Android 14 以前は確認していません。測り方と区間ごとの値は [docs/TESTING.md](TESTING.md) にあります。
+
+### テスト
+
+```bash
+uv run python -m unittest discover -s tests     # 単体テスト
+uv run python scripts/smoke.py                  # テスト用ウィンドウでエンジン全体を確認（実際のポインターが動きます）
+uv run python scripts/latency_bench.py          # 区間ごとの遅延（macOS）
+uv run python scripts/settle_bench.py           # Android の静止判定、合成画面（端末なしで約 25 秒）
+uv run python scripts/ocr_bench.py              # Android の文字探し（OCR）、合成画面（端末なしで約 5 秒）
+```
+
+設計は [docs/DESIGN.md](DESIGN.md)、モデルとストリーミングの調査は [docs/RESEARCH.md](RESEARCH.md) にまとめています（どちらも韓国語です）。
+
+## 简体中文
+
+[README](../README.zh-CN.md)
+
+### 0.2.0 变更
+
+> **注意：`observe` 的 `include_ax` 默认值从 `true` 改为 `false`。** 需要无障碍树时，请调用 `observe(include_ax=true)`。按名称或文字查找目标的 `click`（`element`/`text`）、`wait_for` 和输入确认，仍会在需要时读取无障碍树。
+
+- MCP 的 `observe`、`act(observe=true)`、`wait_for` 和场景按目标共用一个 relay，只在画面变化时接收帧。在 macOS 上，Android 设备使用 `screenrecord` H.264 连续画面。
+- Homebrew 安装会下载 bottle，不再需要 Xcode。安装脚本在下载前先检查支持的版本。Homebrew 安装同样需要 macOS 15.0 及以上。
+- 在真实 Android 15 设备上测得的数值和条件见 [MCP 工具](#mcp-工具) 一节末尾。无法使用连续画面的 Android 设备走轮询路径，比 0.1.2 慢。
+
+### 引擎 API
+
+```python
+from fast_device_use import engine
+
+dev = engine.devices()[0]                 # id, name, kind(mac|windows|linux|iphone|android), width, height
+for jpeg in engine.frames(dev.id):        # 画面每次变化时给出一张 JPEG
+    break
+engine.tap(dev.id, 0.5, 0.5)              # 坐标为 0..1 的比例
+engine.type_text(dev.id, "hello")
+engine.key(dev.id, "return")
+engine.scroll(dev.id, "down")
+```
+
+| HTTP（127.0.0.1，每次启动生成新令牌） | 作用 |
+|---|---|
+| `GET /` | 查看与操作页面 |
+| `GET /api/devices` | 设备列表 |
+| `GET /api/stream?device=…&token=…` | MJPEG 流 |
+| `POST /api/input` | 输入 |
+
+### MCP 工具
+
+```bash
+claude mcp add fast-device-use -- fast-device-use mcp
+```
+
+由模型自己做判断的 `agent_task` 和语音输入，需要从源码安装或另外装工具。其他功能用安装好的程序就能用。
+
+提供的工具有 `status`、`list_targets`、`observe`、`act`、`stop`、`resume`、`run_scenario` 和语音工具。Windows 和 Linux 目前还没有无障碍树和 OCR，代理只能按坐标点击，组合键里的 `cmd` 也会换成 `ctrl`。
+
+`observe` 和 `act` 查看画面的方式（0.2.0 起）：
+
+- 每个目标有一个持续运行的 relay，只在画面变化时交出帧。Mac 窗口用 ScreenCaptureKit 流。Android 在 macOS 上用连续画面：用 VideoToolbox 解码设备 `screenrecord` 的 H.264 输出，不在设备上安装应用，也不把画面写入文件。无法使用连续画面的设备以及 Windows、Linux 用轮询截图（设置 `FAST_DEVICE_USE_ANDROID_STREAM=0` 时 Android 也轮询）。`observe`、`act(observe=true)`、`wait_for`、场景和 `agent_task` 共用它，返回最新的帧和变化区域。
+- `act(observe=true)` 只使用操作结束之后取得的帧。画面变化时会等到它停止变化；如果 `settle_timeout` 秒（默认 2 秒）内没有变化，就返回 `changed_after_action: false`。
+- 无障碍树和 OCR 只在请求时（`observe(include_ax=true)`，0.1.2 及以前默认是 `true`，0.2.0 起为 `false`）或按名称、文字查找目标时（`click` 的 `element`/`text`、`wait_for`、输入确认）读取。
+- relay 失败或断开时退回单次截图，并在 `relay: {"used": false, "reason": ...}` 中说明。不用的 relay 60 秒后停止（`FAST_DEVICE_USE_RELAY_IDLE_S`）。设置 `FAST_DEVICE_USE_RELAY=0` 即不使用。
+- Android 连续画面中断时，同一个 relay 会重新启动它。60 秒内中断超过 3 次就改用轮询。`observe` 会在 `relay.restarts` 和 `relay.last_break` 中记录重启次数和最后一次中断的原因。
+- 在 macOS 上，操作效果默认开启：移向点击位置的 AI 光标、点击波纹、输入框描边、步骤气泡，以及在正被操作的 Mac 窗口四周流动的蓝紫色光效。设置 `FAST_DEVICE_USE_FX=0` 即可关闭（0.2.0 及以前默认关闭）。效果窗口让鼠标穿透，并跟随窗口移动。`act` 结束 1 秒后光效熄灭，失败或停止时立即熄灭。`observe` 只截取目标窗口，所以这些效果不会进入 AI 收到的画面。Android 不在手机上绘制，而是在浏览器操作页面的手机外框上显示同样的光效和点击位置的光标。每次点击要等光标到位 0.22 秒（`FAST_DEVICE_USE_FX_GLIDE_MS`，默认 220）；输入、按键、滚动和 Android 操作不增加时间。
+- 在真实 Android 15 设备（USB）上交替各测 5 次，`act(observe=true)` 4 步耗时中位数：0.1.2 为 4.34 秒，0.2.0 的连续画面为 3.75 秒。返回的帧处于切换途中的次数分别为 2 次和 0 次。**关闭连续画面后的轮询为 5.05 秒，比 0.1.2 慢**，并 3 次返回切换途中的画面。无法使用连续画面的 Android 设备走这条路径。开发过程中只加入轮询 relay 的版本曾慢到 6.47 秒（同一轮 0.1.2 为 4.88 秒），原因是要等操作前开始的截图结束，并再截一次确认画面已停止。
+- 默认的 observe 调用：画面变化后从 3.16～3.30 秒降到 0.04～0.05 秒，画面不变时从 0.79 秒降到 0.03 秒。**但 0.1.2 默认会读取无障碍树，0.2.0 默认不读，所以两者做的事情并不相同。** 0.2.0 打开 `include_ax=true` 时需要 2.30 秒。连续画面与 screencap 的颜色差为每像素平均 2.17/255。未验证 Android 14 及以下。测量方法和分段数值见 [docs/TESTING.md](TESTING.md)。
+
+### 测试
+
+```bash
+uv run python -m unittest discover -s tests     # 单元测试
+uv run python scripts/smoke.py                  # 用测试窗口检查整个引擎流程（会移动真实指针）
+uv run python scripts/latency_bench.py          # 各阶段延迟（macOS）
+uv run python scripts/settle_bench.py           # Android 静止判定，合成画面（无需设备，约 25 秒）
+uv run python scripts/ocr_bench.py              # Android 按文字找目标（OCR），合成画面（无需设备，约 5 秒）
+```
+
+设计文档见 [docs/DESIGN.md](DESIGN.md)，模型和流传输方面的调研见 [docs/RESEARCH.md](RESEARCH.md)，两份都是韩文。

@@ -363,6 +363,7 @@ class Relay(Base):
         self.assertEqual(r.reason, "중지 요청")
 
 
+@unittest.skipIf(sys.platform == "win32", "케이블 iPhone 은 macOS 만 지원한다")
 class Usbmux(unittest.TestCase):
     """가짜 usbmuxd: ListDevices 에 케이블 기기와 Wi-Fi 기기를 하나씩 돌려주고, Connect 뒤에는 받은 것을 되돌려 준다."""
 
@@ -421,6 +422,7 @@ class Usbmux(unittest.TestCase):
             ios.usb_connect("WIFI-1", 8100)  # Wi-Fi 로만 보이는 기기는 쓰지 않는다
 
 
+@unittest.skipIf(sys.platform == "win32", "케이블 iPhone 은 macOS 만 지원한다")
 class Setup(unittest.TestCase):
     def test_signing_details_are_hidden(self):
         team = "AB12CD34EF"

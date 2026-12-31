@@ -53,7 +53,7 @@ fast-device-use ios stop [UDID]              # 이 도구가 띄운 WDA만 끝�
 
 | 방법 | 지연·속도(시뮬레이터) | 필요한 것 | 판단 |
 |---|---|---|---|
-| WDA MJPEG 서버(9100) | 30fps 설정에서 실측 약 24fps. 캡처에서 도착까지 약 0.12초로 잡았습니다 | WDA만. 같은 케이블 경로 | **relay 기본값** |
+| WDA MJPEG 서버(9100) | 30fps 설정에서 시뮬레이터는 약 24fps, 실기(iPhone XS Max)는 약 10fps였습니다. 캡처에서 도착까지 약 0.12초로 잡았습니다 | WDA만. 같은 케이블 경로 | **relay 기본값** |
 | WDA 스크린샷 API(`/screenshot`) | 한 장 중앙값 154ms, 최대 258ms(PNG 3.2MB) | WDA만 | 단발 캡처, relay가 끊겼을 때 |
 | macOS의 화면 입력 장치(CoreMediaIO·AVFoundation, QuickTime 방식) | 확인하지 않았습니다 | 카메라 권한, 네이티브 도우미, 실기만(시뮬레이터 불가) | 0.3.0에 넣지 않음 |
 

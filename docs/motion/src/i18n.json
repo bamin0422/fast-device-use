@@ -1,0 +1,166 @@
+{
+  "en": {
+    "font": "\"Noto Sans\", \"Helvetica Neue\", Arial, sans-serif",
+    "flow": {
+      "title": "Model calls and image tokens per task",
+      "lane_before": "Screenshot each step",
+      "lane_after": "fast-device-use",
+      "call": "Call {0}",
+      "full": "whole screen",
+      "crop": "changed part",
+      "after_note": "Call 1 sends tap, type, Enter and check together",
+      "tokens": "Image tokens (estimate)",
+      "foot": "Apple M1 macOS, test window, 2026-12-28. Model response time not included."
+    },
+    "bars": {
+      "title": "Android, 0.2.0 vs 0.3.0",
+      "before": "0.2.0",
+      "after": "0.3.0",
+      "labels": {
+        "breaks": "Stream broke",
+        "transitional": "Mid-change result",
+        "mail": "Mail, 4 steps",
+        "tap": "Tap delivery"
+      },
+      "count": "{0} of 56 steps",
+      "scale": "Bar length: each row's 0.2.0 value is 100%.",
+      "foot": "Android 15 phone, USB, 2026-12-30. Top two: 56 steps in 4 flows. Mail: median of 5 runs (0.2.0: 4 successful). Tap: 20 pairs."
+    },
+    "settle": {
+      "title": "Settle detection after an action",
+      "tap": "Tap",
+      "frame": "new frame",
+      "quiet": "{0} s without a new frame",
+      "stop": "Still: return this frame",
+      "mac": "Mac window",
+      "android": "Android",
+      "lag": "{0} s delay margin: not counted",
+      "limit": "Limit {0} s",
+      "unit": "s",
+      "note": "Time axis is to scale. Frame times are an example."
+    }
+  },
+  "ko": {
+    "font": "\"Noto Sans CJK KR\", \"Noto Sans KR\", \"Apple SD Gothic Neo\", sans-serif",
+    "flow": {
+      "title": "작업 하나의 모델 호출과 이미지 토큰",
+      "lane_before": "단계마다 스크린샷",
+      "lane_after": "fast-device-use",
+      "call": "호출 {0}",
+      "full": "화면 전체",
+      "crop": "바뀐 곳만",
+      "after_note": "호출 1에 누르기, 입력, Enter, 확인을 함께 보냅니다",
+      "tokens": "이미지 토큰 (추정)",
+      "foot": "Apple M1 macOS 시험 창, 2026-12-28. 모델 응답 시간은 넣지 않았습니다."
+    },
+    "bars": {
+      "title": "Android 0.2.0과 0.3.0 비교",
+      "before": "0.2.0",
+      "after": "0.3.0",
+      "labels": {
+        "breaks": "연속 화면 끊김",
+        "transitional": "전환 중 결과",
+        "mail": "메일 4단계",
+        "tap": "누르기 전달"
+      },
+      "count": "56단계 중 {0}",
+      "scale": "막대 길이는 항목마다 0.2.0 값을 100%로 둔 비율입니다.",
+      "foot": "Android 15 실기, USB, 2026-12-30. 위 두 줄: 네 흐름 56단계. 메일: 5회 중앙값(0.2.0은 성공 4회). 누르기: 20쌍."
+    },
+    "settle": {
+      "title": "조작 후 화면 정지 판정",
+      "tap": "누르기",
+      "frame": "새 프레임",
+      "quiet": "{0}초 동안 새 프레임 없음",
+      "stop": "멈춤: 이 화면을 돌려줌",
+      "mac": "Mac 창",
+      "android": "Android",
+      "lag": "{0}초 지연 여유: 결과로 안 셈",
+      "limit": "상한 {0}초",
+      "unit": "초",
+      "note": "시간 축은 실제 비율입니다. 프레임이 오는 시각은 예시입니다."
+    }
+  },
+  "ja": {
+    "font": "\"Noto Sans CJK JP\", \"Noto Sans JP\", \"Hiragino Sans\", sans-serif",
+    "flow": {
+      "title": "1 作業あたりのモデル呼び出しと画像トークン",
+      "lane_before": "手順ごとにスクリーンショット",
+      "lane_after": "fast-device-use",
+      "call": "{0} 回目",
+      "full": "画面全体",
+      "crop": "変化部分のみ",
+      "after_note": "1 回目でタップ、入力、Enter、確認をまとめて送ります",
+      "tokens": "画像トークン（推定）",
+      "foot": "Apple M1 macOS のテストウィンドウ、2026-12-28。モデルの応答時間は含みません。"
+    },
+    "bars": {
+      "title": "Android 0.2.0 と 0.3.0 の比較",
+      "before": "0.2.0",
+      "after": "0.3.0",
+      "labels": {
+        "breaks": "連続画面の切断",
+        "transitional": "変化途中の結果",
+        "mail": "メール 4 ステップ",
+        "tap": "タップの伝達"
+      },
+      "count": "56 ステップ中 {0}",
+      "scale": "棒の長さは各項目の 0.2.0 の値を 100% とした割合です。",
+      "foot": "Android 15 実機、USB、2026-12-30。上の 2 行は 4 つの流れの 56 ステップ。メールは 5 回の中央値（0.2.0 は成功 4 回）。タップは 20 組。"
+    },
+    "settle": {
+      "title": "操作後の画面静止判定",
+      "tap": "タップ",
+      "frame": "新しいフレーム",
+      "quiet": "{0}秒間フレームなし",
+      "stop": "停止: この画面を返す",
+      "mac": "Mac のウィンドウ",
+      "android": "Android",
+      "lag": "遅延マージン {0}秒: 結果に数えない",
+      "limit": "上限 {0}秒",
+      "unit": "秒",
+      "note": "時間軸は実際の比率です。フレームの到着時刻は例です。"
+    }
+  },
+  "zh-CN": {
+    "font": "\"Noto Sans CJK SC\", \"Noto Sans SC\", \"PingFang SC\", sans-serif",
+    "flow": {
+      "title": "单项任务的模型调用与图像 token",
+      "lane_before": "每步截图",
+      "lane_after": "fast-device-use",
+      "call": "调用 {0}",
+      "full": "整个屏幕",
+      "crop": "仅变化部分",
+      "after_note": "调用 1 一次发送点击、输入、Enter 和确认",
+      "tokens": "图像 token（估算）",
+      "foot": "Apple M1 macOS 测试窗口，2026-12-28。不含模型响应时间。"
+    },
+    "bars": {
+      "title": "Android 0.2.0 与 0.3.0 对比",
+      "before": "0.2.0",
+      "after": "0.3.0",
+      "labels": {
+        "breaks": "连续画面中断",
+        "transitional": "变化途中的结果",
+        "mail": "邮件 4 步",
+        "tap": "点击传递"
+      },
+      "count": "56 步中 {0}",
+      "scale": "条形长度以每项的 0.2.0 值为 100%。",
+      "foot": "Android 15 真机，USB，2026-12-30。上两行：4 个流程共 56 步。邮件：5 次中位数（0.2.0 成功 4 次）。点击：20 对。"
+    },
+    "settle": {
+      "title": "操作后的画面静止判定",
+      "tap": "点击",
+      "frame": "新帧",
+      "quiet": "{0} 秒内无新帧",
+      "stop": "静止：返回此画面",
+      "mac": "Mac 窗口",
+      "android": "Android",
+      "lag": "{0} 秒延迟余量：不计为结果",
+      "limit": "上限 {0} 秒",
+      "unit": "秒",
+      "note": "时间轴按实际比例绘制。帧到达时间为示例。"
+    }
+  }
+}
