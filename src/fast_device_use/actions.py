@@ -60,8 +60,7 @@ def resolve_window(target: dict | None) -> dict:
             raise ActionError(f"창을 찾지 못했습니다: {target}")
         return wins[0]
     wins = driver.list_windows(app=target["app"]) if "app" in target else driver.list_windows()
-    wins = [w for w in wins if matches(w) and w.get("z_index") is not None and w.get("layer", 0) == 0
-            and (w.get("serial") or w["bounds"]["width"] > 300)]
+    wins = [w for w in wins if matches(w) and w.get("z_index") is not None and driver.is_app_window(w)]
     if not wins:
         raise ActionError(f"화면에 보이는 대상 창이 없습니다: {target}")
     phones = [w for w in wins if w.get("serial")]

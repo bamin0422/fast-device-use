@@ -59,6 +59,18 @@ def list_windows(app: str | None = None, pid: int | None = None, on_screen_only:
     return out
 
 
+APP_WIN_MIN_W, APP_WIN_MIN_H = 100, 60
+
+
+def is_app_window(w: dict) -> bool:
+    """사람이 조작하는 앱 창인가. 창 목록(_win32: 보이고 제목 있는 최상위 창, _x11: 창 관리자가 관리하는 창)이
+    보조 창을 이미 거르므로, 여기서는 너무 작은 창만 뺀다. 기기(Android)는 늘 대상이다."""
+    if w.get("serial"):
+        return True
+    b = w["bounds"]
+    return w.get("layer", 0) == 0 and b["width"] >= APP_WIN_MIN_W and b["height"] >= APP_WIN_MIN_H
+
+
 def window_title(window_id: int) -> str:
     return next((w["title"] for w in backend.windows() if w["window_id"] == window_id), "")
 
