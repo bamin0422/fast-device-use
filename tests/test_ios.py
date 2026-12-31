@@ -649,9 +649,10 @@ class Input(Base):
                 ios.focused(UDID)  # 통신 실패는 '입력란 없음'으로 바꾸지 않는다
         with mock.patch.object(ios.Wda, "call", side_effect=ios.IosError("WDA 오류: no such element: x")):
             self.assertIsNone(ios.focused(UDID))
-        with mock.patch.object(ios, "focused", side_effect=ios.IosError("timeout")):
-            with self.assertRaises(ios.IosError):
-                ios.type_text(UDID, "hello")
+        for fast, fn in ((False, "focused"), (True, "_focused")):  # 옛 경로와 TYPE_FAST 경로 모두
+            with mock.patch.object(ios, "TYPE_FAST", fast), mock.patch.object(ios, fn, side_effect=ios.IosError("timeout")):
+                with self.assertRaises(ios.IosError):
+                    ios.type_text(UDID, "hello")
         self.assertEqual(self.wda.posted("/wda/keys"), [])
 
     def test_stale_connection_is_detected(self):
@@ -663,12 +664,13 @@ class Input(Base):
 
     def test_mismatch_raises(self):
         answers = [{"type": "t", "value": ""}] + [{"type": "t", "value": "HELL"}] * 3
-        with mock.patch.object(ios.time, "sleep"), mock.patch.object(ios, "focused", side_effect=answers):
+        with mock.patch.object(ios.time, "sleep"), mock.patch.object(ios, "TYPE_FAST", False), \
+                mock.patch.object(ios, "focused", side_effect=answers):
             with self.assertRaises(ios.IosError):
                 ios.type_text(UDID, "hello")
 
     def test_same_text_over_selection_is_not_an_error(self):
-        with mock.patch.object(ios.time, "sleep"), \
+        with mock.patch.object(ios.time, "sleep"), mock.patch.object(ios, "TYPE_FAST", False), \
                 mock.patch.object(ios, "focused", return_value={"type": "t", "value": "hello"}):
             self.assertIs(ios.type_text(UDID, "hello"), False)
 

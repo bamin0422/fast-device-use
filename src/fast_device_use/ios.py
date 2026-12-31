@@ -46,14 +46,16 @@ BUTTONS = {"home": "home", "volumeup": "volumeUp", "volumedown": "volumeDown"}
 SECURE = "XCUIElementTypeSecureTextField"
 
 # 찾는 요소만 WDA 에 묻는다(predicate string). 0: 끔(전체 /source), 1: 켬, check: 두 방식을 모두 읽어 다르면 /source 를 쓰고
-# FIND_LOG 에 남긴다. 실기 측정 전이라 기본은 끔.
-FIND = os.environ.get("FAST_DEVICE_USE_IOS_FIND", "0").strip().lower()
-# 입력 확인을 /element/active 한 번으로 줄인다(type_text). 실기 측정 전이라 기본은 끔.
-TYPE_FAST = os.environ.get("FAST_DEVICE_USE_IOS_TYPE_FAST", "0") != "0"
+# FIND_LOG 에 남긴다.
+# 2026-12-31 실기(설정 앱 메뉴·검색, mjpeg 3회씩)에서 FIND·TYPE_FAST·BACK_TAP·PREFETCH_NO_APPINFO 를 모두 켠 판이 끈 판보다
+# 성공 수가 같거나 많고 느려진 단계가 없어 기본으로 켠다(back 2.44초 → 1.67초). 끄려면 각 변수를 0 으로 둔다.
+FIND = os.environ.get("FAST_DEVICE_USE_IOS_FIND", "1").strip().lower()
+# 입력 확인을 /element/active 한 번으로 줄인다(type_text).
+TYPE_FAST = os.environ.get("FAST_DEVICE_USE_IOS_TYPE_FAST", "1") != "0"
 # 뒤로 가기를 가장자리 끌기 대신 내비게이션 바의 뒤로 단추 누르기로 한다. 실기(iOS 18.7, 설정 > 일반)에서 뒤로 단추의
 # name 은 BackButton 이 아니라 이전 화면 제목이었고 자리는 x 0, y 40, 60x44 였다. 그래서 이름이 아니라 자리로 가린다:
-# 내비게이션 바 단추 가운데 왼쪽 끝에 붙은 것이 정확히 하나이고, 화면 왼쪽 위에 있고, 눌리는 상태일 때만. 기본은 끔.
-BACK_TAP = os.environ.get("FAST_DEVICE_USE_IOS_BACK_TAP", "0") != "0"
+# 내비게이션 바 단추 가운데 왼쪽 끝에 붙은 것이 정확히 하나이고, 화면 왼쪽 위에 있고, 눌리는 상태일 때만. 기본은 켬.
+BACK_TAP = os.environ.get("FAST_DEVICE_USE_IOS_BACK_TAP", "1") != "0"
 BACK_CHAIN = "**/XCUIElementTypeNavigationBar/XCUIElementTypeButton"
 BACK_EDGE = 1.0   # 왼쪽 끝에 붙었다고 보는 x 상한(포인트)
 RICH = FIND not in ("", "0") or TYPE_FAST or BACK_TAP
@@ -508,8 +510,8 @@ TOUCH_CLOCK = os.environ.get("FAST_DEVICE_USE_IOS_TOUCH_CLOCK", "1") != "0"
 HOME_BUNDLES = {"com.apple.springboard"}
 # 미리 읽기 전에 앞 앱을 묻는 호출(/wda/activeAppInfo, 약 0.2초)은 홈 화면에서 /source 를 부르지 않으려고 둔 것이다.
 # 그 문제(WDA #1266)는 iOS 27 이상에서만 보고되었고, iOS 18.7 실기는 홈 화면에서 /source 로 앱을 열었다(docs/IOS.md).
-# 켜면 iOS 판을 알고 27 미만일 때만 그 호출을 건너뛴다. 판을 모르면(0) 건너뛰지 않는다. 기본은 끔.
-PREFETCH_NO_APPINFO = os.environ.get("FAST_DEVICE_USE_IOS_PREFETCH_NO_APPINFO", "0") != "0"
+# 켜면 iOS 판을 알고 27 미만일 때만 그 호출을 건너뛴다. 판을 모르면(0) 건너뛰지 않는다. 기본은 켬.
+PREFETCH_NO_APPINFO = os.environ.get("FAST_DEVICE_USE_IOS_PREFETCH_NO_APPINFO", "1") != "0"
 _EL_CACHE: dict[str, dict] = {}     # udid → {"els", "seq", "at"}
 _LAST_ROOT: dict[str, str] = {}     # udid → 마지막으로 읽은 트리의 앱 이름(홈 화면 판정)
 _PREFETCHING: dict[str, threading.Thread] = {}
