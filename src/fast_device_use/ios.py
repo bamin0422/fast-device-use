@@ -48,10 +48,12 @@ SECURE = "XCUIElementTypeSecureTextField"
 FIND = os.environ.get("FAST_DEVICE_USE_IOS_FIND", "0").strip().lower()
 # 입력 확인을 /element/active 한 번으로 줄인다(type_text). 실기 측정 전이라 기본은 끔.
 TYPE_FAST = os.environ.get("FAST_DEVICE_USE_IOS_TYPE_FAST", "0") != "0"
-# 뒤로 가기를 가장자리 끌기 대신 내비게이션 바의 뒤로 단추 누르기로 한다(단추가 하나뿐이고 왼쪽 위에 있고 눌리는 상태일 때만).
-# 실기 측정 전이라 기본은 끔.
+# 뒤로 가기를 가장자리 끌기 대신 내비게이션 바의 뒤로 단추 누르기로 한다. 실기(iOS 18.7, 설정 > 일반)에서 뒤로 단추의
+# name 은 BackButton 이 아니라 이전 화면 제목이었고 자리는 x 0, y 40, 60x44 였다. 그래서 이름이 아니라 자리로 가린다:
+# 내비게이션 바 단추 가운데 왼쪽 끝에 붙은 것이 정확히 하나이고, 화면 왼쪽 위에 있고, 눌리는 상태일 때만. 기본은 끔.
 BACK_TAP = os.environ.get("FAST_DEVICE_USE_IOS_BACK_TAP", "0") != "0"
-BACK_CHAIN = '**/XCUIElementTypeNavigationBar/XCUIElementTypeButton[`name == "BackButton"`]'
+BACK_CHAIN = "**/XCUIElementTypeNavigationBar/XCUIElementTypeButton"
+BACK_EDGE = 1.0   # 왼쪽 끝에 붙었다고 보는 x 상한(포인트)
 RICH = FIND not in ("", "0") or TYPE_FAST or BACK_TAP
 RICH_ATTRS = "type,label,rect,attribute/name,attribute/value"
 
@@ -737,21 +739,23 @@ def type_text(udid: str, text: str, seen=None) -> bool:
 
 
 def back_button(udid: str) -> tuple[float, float] | None:
-    """내비게이션 바 뒤로 단추의 가운데. 정확히 하나이고, 화면 왼쪽 위에 있고, 눌리는 상태(가려지지 않음)일 때만.
+    """내비게이션 바 뒤로 단추의 가운데. 왼쪽 끝에 붙은 단추가 정확히 하나이고, 화면 왼쪽 위에 있고, 눌리는 상태일 때만.
 
     시트나 경고창이 단추를 덮고 있으면 hittable 이 거짓이므로 누르지 않고 가장자리 끌기로 돌아간다.
+    응답에 rect 가 없으면(compact) 단추마다 다시 묻지 않고 끌기로 돌아간다.
     """
     c = client(udid)
     found = c.call("POST", "/elements", {"using": "class chain", "value": BACK_CHAIN}, session=True, timeout=10)
-    if not isinstance(found, list) or len(found) != 1 or not isinstance(found[0], dict):
+    if not isinstance(found, list) or not all(isinstance(d, dict) and d.get("rect") for d in found):
         return None
-    eid = found[0].get("ELEMENT") or found[0].get("element-6066-11e4-a52e-4f735466cecf")
-    if not eid:
+    left = [d for d in found if 0 <= float(d["rect"].get("x", -1)) <= BACK_EDGE]
+    if len(left) != 1:
         return None
-    r = found[0].get("rect") or c.call("GET", f"/element/{eid}/rect", session=True, timeout=10) or {}
+    d, r = left[0], left[0]["rect"]
+    eid = d.get("ELEMENT") or d.get("element-6066-11e4-a52e-4f735466cecf")
     size = c.screen_info()["screenSize"]
     w, h = r.get("width", 0), r.get("height", 0)
-    if w <= 0 or h <= 0 or r.get("x", -1) < 0 or r["x"] + w / 2 > size["width"] * 0.35 \
+    if not eid or w <= 0 or h <= 0 or r["x"] + w / 2 > size["width"] * 0.35 \
             or r.get("y", -1) < 0 or r["y"] + h / 2 > size["height"] * 0.2:
         return None
     hit = c.call("GET", f"/element/{eid}/attribute/hittable", session=True, timeout=10)

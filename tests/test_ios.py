@@ -429,8 +429,11 @@ class Find(Base):
 
 class BackTap(Base):
     """FAST_DEVICE_USE_IOS_BACK_TAP: 뒤로 단추가 확실할 때만 누르고, 아니면 가장자리 끌기."""
-    BTN = {"type": "XCUIElementTypeButton", "label": "설정", "name": "BackButton",
+    # 실기(iOS 18.7, 설정 > 일반): name 은 이전 화면 제목, 자리는 x 0. 가짜 화면은 실기의 절반쯤 크기다
+    BTN = {"type": "XCUIElementTypeButton", "label": "설정", "name": "설정",
            "rect": {"x": 0, "y": 20, "width": 30, "height": 20}}
+    EDIT = {"type": "XCUIElementTypeButton", "label": "편집", "name": "편집",
+            "rect": {"x": 70, "y": 20, "width": 30, "height": 20}}
 
     def setUp(self):
         super().setUp()
@@ -444,7 +447,7 @@ class BackTap(Base):
         return len(self.wda.posted("/actions")), len(self.wda.posted("/wda/dragfromtoforduration"))
 
     def test_taps_the_only_back_button(self):
-        self.wda.back_buttons = [self.BTN]
+        self.wda.back_buttons = [self.BTN, self.EDIT]  # 오른쪽 단추는 고르지 않는다
         self.assertEqual(self.back(), (1, 0))
         move = self.wda.posted("/actions")[0]["actions"][0]["actions"][0]
         self.assertEqual((move["x"], move["y"]), (15, 30))
@@ -452,6 +455,7 @@ class BackTap(Base):
     def test_falls_back_to_edge_drag(self):
         for buttons, hittable in (([], True), ([self.BTN, self.BTN], True), ([self.BTN], False),
                                   ([{**self.BTN, "rect": {"x": 60, "y": 20, "width": 30, "height": 20}}], True),
+                                  ([{**self.BTN, "rect": {"x": 16, "y": 20, "width": 30, "height": 20}}], True),
                                   ([{**self.BTN, "rect": {"x": 0, "y": 150, "width": 30, "height": 20}}], True)):
             self.wda.calls.clear()
             self.wda.back_buttons, self.wda.back_hittable = buttons, hittable
