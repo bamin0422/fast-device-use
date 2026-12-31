@@ -188,10 +188,16 @@ class Observer:
         if r is not None:
             if settle_s is not None:  # 조작 결과: 조작 뒤 화면만, 바뀌면 멈출 때까지
                 f, state = r.settled(start, end, settle_s)
+                hint = {}
+                if win.get("serial") and win.get("platform") != "ios":  # 누른 뒤 늦게 시작하는 전환(android_settle)
+                    from fast_device_use import android_settle
+                    f, state, hint = android_settle.follow(win["serial"], r, f, state)
             else:
                 f, state = r.current(end)
             if f is not None:
                 info = {"used": True, "mode": r.mode, "state": state}
+                if settle_s is not None and hint:
+                    info.update(hint)
                 if settle_s is not None and r.complete and state in ("changed", "changed_moving") and r.settle_info:
                     info["quiet_s"] = r.settle_info.get("quiet_s")
                     if "moving_bbox_grid" in r.settle_info:

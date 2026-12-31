@@ -345,7 +345,8 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
             # 기기 에이전트: 찾기(접근성 트리)와 누르기를 기기 안에서 한 번에. 대상이 나타날 때까지 spec 의 wait 초 기다린다.
             agent_hit = driver.android.click_text(win["serial"], spec.get("element") or spec["text"],
                                                   float(spec.get("wait", 2)), pkg=spec.get("app_package", ""))
-            if not agent_hit.get("ok"):
+            # None 이면 에이전트를 쓸 수 없다(띄우지 못했거나 끊겼다). 아래 화면 트리(dump)·OCR 갈래로 찾는다.
+            if agent_hit is not None and not agent_hit.get("ok"):
                 if agent_hit.get("error") == "wrong_pkg":
                     raise ActionError(f"앞 화면이 {spec.get('app_package')} 가 아니라 {agent_hit.get('pkg')} 라 누르지 않았습니다.")
                 raise ActionError(f"화면에서 '{spec.get('element') or spec['text']}' 을 찾지 못했습니다(에이전트).")
@@ -438,10 +439,11 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
         found = None
         if win.get("serial") and win.get("platform") != "ios":
             hit = driver.android.wait_text(win["serial"], spec["text"], float(spec.get("timeout", 8)))
-            if not hit.get("ok"):
-                raise ActionError(f"'{spec['text']}' 이 {spec.get('timeout', 8)}초 안에 나타나지 않았습니다.")
-            found = "agent"
-            deadline = 0  # 아래 반복을 건너뛴다
+            if hit is not None:  # None 이면 에이전트를 쓸 수 없어 아래 반복(화면 트리·OCR)으로 기다린다
+                if not hit.get("ok"):
+                    raise ActionError(f"'{spec['text']}' 이 {spec.get('timeout', 8)}초 안에 나타나지 않았습니다.")
+                found = "agent"
+                deadline = 0  # 아래 반복을 건너뛴다
         r, _ = relay.use(win) if deadline else (None, None)
         seq = r.seq if r else -1
         # Mac 창은 접근성 트리를 이 줄에서 계속 보고, 느린 OCR 은 따로 돌린다. iOS·Android 는 전과 같다.

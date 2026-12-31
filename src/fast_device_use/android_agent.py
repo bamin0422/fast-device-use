@@ -9,6 +9,11 @@ Java 프로세스이고, UiAutomation 연결 하나를 유지하며 로컬 소�
   입력        set_text    ACTION_SET_TEXT 라 한글도 들어간다(adb input text 는 ASCII 만)
   기다리기    find        접근성 이벤트가 오면 바로 다시 본다(고정 대기 없음)
 
+수명: 이 프로세스가 IDLE_S 초(기본 30) 동안 에이전트를 쓰지 않으면 연결을 놓고 에이전트를 끈다. 기기에 UiAutomation 연결은
+하나뿐이라, 쥐고 있으면 같은 기기의 다른 UI 자동화 도구(uiautomator, Appium, mobile-mcp 등)가 막히기 때문이다. 다음 요청 때
+다시 띄운다(약 0.5~1초). 에이전트도 스스로 끝난다: 연결이 모두 끊기고 2초가 지나거나 명령 없이 WATCHDOG_S 초가 지나면
+(호스트가 죽거나 USB 가 빠진 경우) dex·로그를 지우고 끝난다.
+
 보안: 소켓 이름은 띄울 때마다 추측할 수 없게 정하고(고정 이름을 다른 앱이 먼저 차지하는 경우 대비),
 에이전트는 접속한 쪽의 UID 가 shell(2000)·root(0)가 아니면 끊는다. 띄우지 못하면 get() 이 None 을 돌려준다.
 """
@@ -16,6 +21,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import os
 import secrets
 import socket
 import subprocess
@@ -29,6 +35,10 @@ SOCK = "fdu-agent"
 _LOCK = threading.Lock()
 _CLIENTS: dict[str, "Agent"] = {}
 _FAILED: dict[str, float] = {}  # 일련번호 → 마지막으로 띄우지 못한 시각(30초 동안 다시 시도하지 않는다)
+IDLE_S = float(os.environ.get("FAST_DEVICE_USE_ANDROID_AGENT_IDLE_S", "30"))  # 0 이면 놓지 않는다
+WATCHDOG_S = max(120.0, 3 * IDLE_S)  # 에이전트가 명령 없이 버티는 상한(호스트가 사라진 경우의 안전장치)
+READ_OPS = ("ping", "dump", "find", "idle", "pkg", "events")  # 다시 보내도 되는 명령
+_REAPER: list[threading.Thread] = []
 
 
 class AgentError(RuntimeError):
@@ -51,6 +61,7 @@ class Agent:
         self.f = None
         self.name = ""
         self.port = 0
+        self.used = time.monotonic()
         self._connect()
 
     def _forward(self) -> int:
@@ -84,7 +95,7 @@ class Agent:
         self.name = f"{SOCK}-{secrets.token_hex(16)}"
         subprocess.run([__import__("fast_device_use.android", fromlist=["ADB"]).ADB, "-s", self.serial, "shell",
                         "pkill -f 'fdu[.]Agent'"], capture_output=True, timeout=10)  # 패턴이 제 셸 명령줄과 맞지 않게 [.] 로 쓴다
-        _adb(self.serial, "shell", f"CLASSPATH={REMOTE}:/system/framework/uiautomator.jar nohup app_process / fdu.Agent {self.name}"
+        _adb(self.serial, "shell", f"CLASSPATH={REMOTE}:/system/framework/uiautomator.jar nohup app_process / fdu.Agent {self.name} {int(WATCHDOG_S * 1000)}"
              " > /data/local/tmp/fdu-agent.log 2>&1 &")
 
     def _try(self, port: int) -> bool:
@@ -117,8 +128,12 @@ class Agent:
         self.unforward()
         raise AgentError("에이전트에 연결하지 못했습니다(/data/local/tmp/fdu-agent.log 확인)")
 
+    def idle_for(self) -> float:
+        return time.monotonic() - self.used
+
     def call(self, op: str, sock_timeout: float = 10, **kw) -> dict:
         with self.lock:
+            self.used = time.monotonic()
             for attempt in (0, 1):
                 try:
                     self.sock.settimeout(sock_timeout)
@@ -127,20 +142,43 @@ class Agent:
                     line = self.f.readline()
                     if not line:
                         raise OSError("에이전트 연결이 끊겼습니다")
+                    self.used = time.monotonic()
                     return json.loads(line)
                 except OSError:
-                    if attempt or op not in ("ping", "dump", "find", "idle"):  # 입력은 두 번 나갈 수 있어 다시 보내지 않는다
+                    if attempt or op not in READ_OPS:  # 입력은 두 번 나갈 수 있어 다시 보내지 않는다
                         raise AgentError(f"에이전트 호출 실패: {op}") from None
                     self._connect()
         raise AgentError("unreachable")
 
 
+def reap_once() -> list[str]:
+    """IDLE_S 동안 쓰지 않은 에이전트를 끈다(다른 UI 자동화 도구가 기기를 쓸 수 있게). 끈 기기 목록을 돌려준다."""
+    with _LOCK:
+        idle = [s for s, a in _CLIENTS.items() if IDLE_S > 0 and a.idle_for() > IDLE_S and not a.lock.locked()]
+    for serial in idle:
+        stop(serial)
+    return idle
+
+
+def _reap() -> None:
+    while True:
+        time.sleep(1.0)
+        reap_once()
+
+
 def get(serial: str) -> Agent | None:
     """기기의 에이전트. 처음 부르면 띄운다. 쓸 수 없으면 None."""
+    stale = False
     with _LOCK:
         a = _CLIENTS.get(serial)
-        if a is not None:
+        if a is not None and a.idle_for() < WATCHDOG_S - 5:
             return a
+        stale = a is not None
+    if stale:  # 에이전트가 스스로 끝났을 수 있다. 입력을 보내기 전에 새로 띄운다
+        stop(serial)
+    with _LOCK:
+        if serial in _CLIENTS:
+            return _CLIENTS[serial]
         if time.monotonic() - _FAILED.get(serial, float("-inf")) < 30:
             return None
         try:
@@ -148,7 +186,18 @@ def get(serial: str) -> Agent | None:
         except (AgentError, OSError, subprocess.SubprocessError, ValueError):
             _FAILED[serial] = time.monotonic()
             return None
+        if not _REAPER:
+            t = threading.Thread(target=_reap, name="fdu-agent-reaper", daemon=True)
+            _REAPER.append(t)
+            t.start()
         return a
+
+
+def failed(serial: str) -> None:
+    """에이전트가 도중에 끊겼다. 30초 동안은 다시 띄우지 않고 dump 방식을 쓴다."""
+    stop(serial)
+    with _LOCK:
+        _FAILED[serial] = time.monotonic()
 
 
 def drop(serial: str) -> None:
@@ -168,17 +217,23 @@ def to_elements(nodes: list[dict]) -> list[dict]:
     return out
 
 
+def stop(serial: str) -> None:
+    """한 기기의 에이전트를 끈다. 연결을 끊으면 에이전트가 2초 안에 스스로 끝나지만, 바로 놓도록 끝내기도 한다."""
+    drop(serial)
+    try:
+        from fast_device_use.android import ADB
+        subprocess.run([ADB, "-s", serial, "shell", "pkill -f 'fdu[.]Agent'; rm -f " + REMOTE + " /data/local/tmp/fdu-agent.log"],
+                       capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def shutdown() -> None:
     """이 프로세스가 띄운 에이전트를 모두 끈다(기기에 UiAutomation 연결은 하나뿐이라, 남겨 두면 다른 도구가 막힌다)."""
     with _LOCK:
         serials = list(_CLIENTS)
     for serial in serials:
-        drop(serial)
-        try:
-            from fast_device_use.android import ADB
-            subprocess.run([ADB, "-s", serial, "shell", "pkill -f 'fdu[.]Agent'"], capture_output=True, timeout=5)
-        except (OSError, subprocess.SubprocessError):
-            pass
+        stop(serial)
 
 
 atexit.register(shutdown)

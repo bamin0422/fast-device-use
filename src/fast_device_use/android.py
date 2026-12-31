@@ -13,7 +13,7 @@ import subprocess
 import threading
 import time
 
-from fast_device_use import android_agent
+from fast_device_use import android_agent, android_dump
 
 ADB = os.environ.get("FAST_DEVICE_USE_ADB") or shutil.which("adb") or ""
 KEYS = {"return": 66, "enter": 66, "back": 4, "escape": 4, "tab": 61, "delete": 67, "home": 3,
@@ -131,23 +131,33 @@ def screenshot(serial: str, out: str | io.BytesIO) -> None:
             f.write(data)
 
 
-def _agent(serial: str) -> android_agent.Agent:
-    """기기 에이전트. 띄우지 못하면 이유와 함께 실패한다(다른 경로로 대신하지 않는다)."""
-    a = android_agent.get(serial)
-    if a is None:
-        raise AdbError("기기 에이전트를 띄우지 못했습니다. adb 연결과 화면 잠금을 확인하고, 같은 기기에서 다른 UI 자동화 도구"
-                       "(uiautomator, Appium, phone-harness 등)가 돌고 있으면 끄십시오. 자세한 내용은 기기의 "
-                       "/data/local/tmp/fdu-agent.log 에 있습니다.")
-    return a
+AGENT = os.environ.get("FAST_DEVICE_USE_ANDROID_AGENT", "1") != "0"  # 0 이면 늘 dump 방식(android_dump)
+VIA: dict[str, str] = {}  # 일련번호 → 마지막 호출이 쓴 경로("agent" | "dump"). 결과 보고와 시험용
+
+
+class _Unavailable(Exception):
+    """에이전트를 쓸 수 없다(띄우지 못했거나, 명령을 보내기 전에 끊겼다). dump 방식으로 돌아간다."""
 
 
 def _call(serial: str, op: str, sock_timeout: float = 10, **kw) -> dict:
+    """에이전트 명령. 에이전트를 쓸 수 없으면 _Unavailable.
+
+    읽기 명령이 도중에 끊기면 _Unavailable(다시 읽어도 해가 없다). 입력 명령이 도중에 끊기면 이미 들어갔을 수 있으므로
+    AdbError 로 알리고 다시 보내지 않는다. 어느 쪽이든 30초 동안 에이전트를 다시 띄우지 않고 dump 방식을 쓴다.
+    """
+    a = android_agent.get(serial) if AGENT else None
+    if a is None:
+        raise _Unavailable
     try:
-        return _agent(serial).call(op, sock_timeout=sock_timeout, **kw)
+        r = a.call(op, sock_timeout=sock_timeout, **kw)
     except android_agent.AgentError as e:
-        android_agent.drop(serial)
+        android_agent.failed(serial)
         invalidate()
-        raise AdbError(str(e)) from e
+        if op in android_agent.READ_OPS:
+            raise _Unavailable from e
+        raise AdbError(f"기기 에이전트가 {op} 도중 끊겼습니다. 입력이 들어갔는지 화면으로 확인하십시오: {e}") from e
+    VIA[serial] = "agent"
+    return r
 
 
 def _send(serial: str, op: str, **kw) -> dict:
@@ -157,40 +167,77 @@ def _send(serial: str, op: str, **kw) -> dict:
     return r
 
 
+def _dump(serial: str):
+    VIA[serial] = "dump"
+    return android_dump
+
+
 def elements(serial: str) -> list[dict]:
-    """화면의 접근성 트리(글자·설명·누를 수 있는 요소). 실기 약 10ms."""
-    return android_agent.to_elements(_send(serial, "dump")["nodes"])
+    """화면의 접근성 트리(글자·설명·누를 수 있는 요소). 에이전트 실기 약 10ms, dump 방식 약 2.4초."""
+    try:
+        return android_agent.to_elements(_send(serial, "dump")["nodes"])
+    except _Unavailable:
+        return _dump(serial).elements(serial)
 
 
-def click_text(serial: str, text: str, timeout: float = 0, pkg: str = "") -> dict:
+def click_text(serial: str, text: str, timeout: float = 0, pkg: str = "") -> dict | None:
     """이름(글자·설명·resource-id)으로 찾아 누르기를 기기 안에서 한 번에 한다. 못 찾으면 ok=False 인 응답을 돌려준다.
 
     pkg 를 주면 그 앱이 앞에 있을 때만 누른다(다른 화면이 끼어들었을 때 엉뚱한 것을 누르지 않도록).
+    에이전트를 쓸 수 없으면 None(부른 쪽이 화면 트리·OCR 로 찾아 누른다).
     """
-    return _call(serial, "click", sock_timeout=timeout + 10, text=text, timeout=int(timeout * 1000), pkg=pkg)
+    try:
+        return _call(serial, "click", sock_timeout=timeout + 10, text=text, timeout=int(timeout * 1000), pkg=pkg)
+    except _Unavailable:
+        VIA[serial] = "dump"
+        return None
 
 
-def wait_text(serial: str, text: str, timeout: float) -> dict:
-    """text 가 화면 트리에 나타날 때까지 기다린다(접근성 이벤트가 오면 바로 다시 본다)."""
-    return _call(serial, "find", sock_timeout=timeout + 10, text=text, timeout=int(timeout * 1000))
+def wait_text(serial: str, text: str, timeout: float) -> dict | None:
+    """text 가 화면 트리에 나타날 때까지 기다린다(접근성 이벤트가 오면 바로 다시 본다). 에이전트가 없으면 None."""
+    try:
+        return _call(serial, "find", sock_timeout=timeout + 10, text=text, timeout=int(timeout * 1000))
+    except _Unavailable:
+        VIA[serial] = "dump"
+        return None
+
+
+def events(serial: str) -> dict | None:
+    """마지막 입력 뒤에 온 접근성 이벤트({"events": [[종류, ms], ...], "since_ms": ms}). 에이전트가 없으면 None."""
+    try:
+        return _send(serial, "events")
+    except (_Unavailable, AdbError):
+        return None
 
 
 def foreground(serial: str) -> str:
     """앞 화면 앱의 패키지 이름."""
-    return _send(serial, "pkg").get("pkg", "")
+    try:
+        return _send(serial, "pkg").get("pkg", "")
+    except _Unavailable:
+        return _dump(serial).foreground(serial)
 
 
 def tap(serial: str, x: float, y: float) -> None:
-    _send(serial, "tap", x=x, y=y)
+    try:
+        _send(serial, "tap", x=x, y=y)
+    except _Unavailable:
+        _dump(serial).tap(serial, x, y)
 
 
 def swipe(serial: str, x0: float, y0: float, x1: float, y1: float, ms: int = 200) -> None:
-    _send(serial, "swipe", x0=x0, y0=y0, x1=x1, y1=y1, ms=ms)
+    try:
+        _send(serial, "swipe", x0=x0, y0=y0, x1=x1, y1=y1, ms=ms)
+    except _Unavailable:
+        _dump(serial).swipe(serial, x0, y0, x1, y1, ms)
 
 
 def focused_text(serial: str) -> str | None:
     """커서가 있는 입력란의 글자. 입력란이 없으면 None."""
-    nodes = _send(serial, "dump")["nodes"]
+    try:
+        nodes = _send(serial, "dump")["nodes"]
+    except _Unavailable:
+        return _dump(serial).focused_text(serial)
     f = [n for n in nodes if n.get("focus") and n.get("edit")]
     return f[0].get("text", "") if f else None
 
@@ -201,11 +248,14 @@ VERIFY_READS = 3  # 앱이 입력란을 늦게 갱신하는 경우(Play 스토�
 def type_text(serial: str, text: str, seen=None) -> bool:
     """커서가 있는 입력란의 글자를 text 로 바꾸고, 정확히 그 글자가 되었는지 확인한다.
 
-    ACTION_SET_TEXT 로 입력란 전체를 바꾸므로 원래 있던 글자 뒤에 덧붙지 않고, 한글도 자판 상태와 무관하게 들어간다.
-    입력란이 없거나 확인한 글자가 다르면 AdbError. seen 은 예전 호출 모양과 맞추려고 남긴 인자로, 쓰지 않는다.
+    에이전트: ACTION_SET_TEXT 로 입력란 전체를 바꾸므로 원래 있던 글자 뒤에 덧붙지 않고, 한글도 자판 상태와 무관하게 들어간다.
+    입력란이 없거나 확인한 글자가 다르면 AdbError. 에이전트를 쓸 수 없으면 dump 방식(adb input text, 영문만)으로 넣는다.
     """
     want = text
-    _send(serial, "set_text", text=want, timeout=1500)
+    try:
+        _send(serial, "set_text", text=want, timeout=1500)
+    except _Unavailable:
+        return _dump(serial).type_text(serial, text, seen=seen)
     got = None
     for i in range(VERIFY_READS):
         got = focused_text(serial)
@@ -223,4 +273,7 @@ def press_key(serial: str, key: str) -> None:
     code = KEYS.get(key.lower())
     if code is None:
         raise RuntimeError(f"모르는 키: {key}")
-    _send(serial, "key", code=code)
+    try:
+        _send(serial, "key", code=code)
+    except _Unavailable:
+        _dump(serial).press_key(serial, code)

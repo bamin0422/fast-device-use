@@ -67,19 +67,43 @@ class TypeText(unittest.TestCase):
 
 
 class AgentFailure(unittest.TestCase):
-    def test_no_agent_is_an_error_with_guidance(self):
-        with mock.patch.object(android_agent, "get", return_value=None):
-            with self.assertRaisesRegex(android.AdbError, "기기 에이전트를 띄우지 못했습니다"):
-                android.tap("emu-1", 1, 1)
+    """에이전트가 뜨지 않거나 도중에 끊기면 dump 방식(android_dump)으로 돌아간다."""
 
-    def test_broken_agent_is_dropped(self):
+    def test_no_agent_falls_back_to_input(self):
+        with mock.patch.object(android_agent, "get", return_value=None), \
+                mock.patch.object(android.android_dump, "_input") as inp:
+            android.tap("emu-1", 10.4, 20.6)
+        inp.assert_called_once_with("emu-1", "tap", "10", "21")
+        self.assertEqual(android.VIA["emu-1"], "dump")
+
+    def test_agent_can_be_turned_off(self):
+        with mock.patch.object(android, "AGENT", False), mock.patch.object(android_agent, "get") as get, \
+                mock.patch.object(android.android_dump, "_input"):
+            android.press_key("emu-1", "back")
+        get.assert_not_called()
+
+    def test_read_that_drops_midway_falls_back_to_dump(self):
+        a = mock.Mock()
+        a.call.side_effect = android_agent.AgentError("closed")
+        xml = '<?xml version="1.0"?><hierarchy><node text="배터리" bounds="[0,0][10,10]"/></hierarchy>'
+        with mock.patch.object(android_agent, "get", return_value=a), \
+                mock.patch.object(android_agent, "failed") as failed, \
+                mock.patch.object(android, "_adb", return_value=xml):
+            els = android.elements("emu-1")
+        failed.assert_called_once_with("emu-1")
+        self.assertEqual(els[0]["label"], "배터리")
+        self.assertEqual(android.VIA["emu-1"], "dump")
+
+    def test_input_that_drops_midway_is_not_resent(self):
         a = mock.Mock()
         a.call.side_effect = android_agent.AgentError("closed")
         with mock.patch.object(android_agent, "get", return_value=a), \
-                mock.patch.object(android_agent, "drop") as drop:
-            with self.assertRaises(android.AdbError):
-                android.elements("emu-1")
-        drop.assert_called_once_with("emu-1")
+                mock.patch.object(android_agent, "failed") as failed, \
+                mock.patch.object(android.android_dump, "_input") as inp:
+            with self.assertRaisesRegex(android.AdbError, "tap 도중 끊겼습니다"):
+                android.tap("emu-1", 1, 1)
+        inp.assert_not_called()  # 이미 들어갔을 수 있어 두 번 누르지 않는다
+        failed.assert_called_once_with("emu-1")
 
     def test_failed_op_raises(self):
         a = mock.Mock()
@@ -87,6 +111,100 @@ class AgentFailure(unittest.TestCase):
         with mock.patch.object(android_agent, "get", return_value=a):
             with self.assertRaisesRegex(android.AdbError, "tap 실패"):
                 android.tap("emu-1", 1, 1)
+
+    def test_click_without_agent_uses_the_screen_tree(self):
+        el = {"role": "TextView", "label": "배터리", "description": "", "frame": {"x": 100, "y": 200, "w": 100, "h": 40}}
+        with mock.patch.object(android_agent, "get", return_value=None), \
+                mock.patch.object(actions, "android_ocr", return_value=False), \
+                mock.patch.object(actions, "find_element", return_value=el), \
+                mock.patch.object(actions.driver, "click_screen_point") as click:
+            info = actions.run_one(PHONE, {"click": {"element": "배터리"}}, "")
+        self.assertEqual(info["via"], "ax")
+        click.assert_called_once()
+
+    def test_wait_for_without_agent_polls_the_screen(self):
+        with mock.patch.object(android_agent, "get", return_value=None), \
+                mock.patch.object(actions, "android_ocr", return_value=False), \
+                mock.patch.object(actions.relay, "use", return_value=(None, None)), \
+                mock.patch.object(actions, "text_visible", side_effect=[None, "ax"]):
+            info = actions.run_one(PHONE, {"wait_for": {"text": "배터리", "timeout": 3}}, "")
+        self.assertEqual(info["via"], "ax")
+
+
+class DumpTyping(unittest.TestCase):
+    """dump 방식 입력 확인: 입력 전에는 읽지 않고, 입력 뒤 필요한 만큼만 읽는다."""
+
+    @staticmethod
+    def xml(text):
+        return ('<?xml version="1.0"?><hierarchy><node class="android.widget.EditText" focused="true" '
+                f'text="{text}" bounds="[0,0][10,10]"/></hierarchy>')
+
+    def test_one_read_when_the_field_shows_the_text(self):
+        with mock.patch.object(android.android_dump, "_input") as inp, \
+                mock.patch.object(android.android_dump, "dump_xml", return_value=self.xml("hello wifi")) as dump:
+            self.assertTrue(android.android_dump.type_text("emu-1", "wifi"))
+        inp.assert_called_once()
+        self.assertEqual(dump.call_count, 1)
+
+    def test_late_field_is_read_again(self):
+        with mock.patch.object(android.android_dump, "_input"), mock.patch.object(android.android_dump.time, "sleep"), \
+                mock.patch.object(android.android_dump, "dump_xml", side_effect=[self.xml(""), self.xml("wifi")]) as dump:
+            self.assertTrue(android.android_dump.type_text("emu-1", "wifi"))
+        self.assertEqual(dump.call_count, 2)
+
+    def test_wrong_text_raises(self):
+        with mock.patch.object(android.android_dump, "_input"), mock.patch.object(android.android_dump.time, "sleep"), \
+                mock.patch.object(android.android_dump, "dump_xml", return_value=self.xml("ㅈㅑㄹㅑ")):
+            with self.assertRaises(android.AdbError):
+                android.android_dump.type_text("emu-1", "wifi")
+
+    def test_korean_needs_the_agent(self):
+        with self.assertRaisesRegex(android.AdbError, "한글 입력 미지원"):
+            android.android_dump.type_text("emu-1", "와이파이")
+
+
+class Lifetime(unittest.TestCase):
+    """쓰지 않으면 놓고, 오래 쉰 연결은 새로 띄운다."""
+
+    def tearDown(self):
+        android_agent._CLIENTS.clear()
+        android_agent._FAILED.clear()
+
+    @staticmethod
+    def agent(idle):
+        a = mock.Mock()
+        a.idle_for.return_value = idle
+        a.lock.locked.return_value = False
+        return a
+
+    def test_idle_agent_is_released(self):
+        android_agent._CLIENTS.update({"busy": self.agent(1), "idle": self.agent(999)})
+        with mock.patch.object(android_agent, "IDLE_S", 30), mock.patch.object(android_agent, "stop") as stop:
+            self.assertEqual(android_agent.reap_once(), ["idle"])
+        stop.assert_called_once_with("idle")
+
+    def test_zero_idle_keeps_the_agent(self):
+        android_agent._CLIENTS["idle"] = self.agent(999)
+        with mock.patch.object(android_agent, "IDLE_S", 0), mock.patch.object(android_agent, "stop") as stop:
+            self.assertEqual(android_agent.reap_once(), [])
+        stop.assert_not_called()
+
+    def test_stale_agent_is_restarted(self):
+        android_agent._CLIENTS["emu-1"] = old = self.agent(android_agent.WATCHDOG_S)
+        fresh = mock.Mock()
+        with mock.patch.object(android_agent, "stop", side_effect=lambda s: android_agent._CLIENTS.pop(s)) as stop, \
+                mock.patch.object(android_agent, "Agent", return_value=fresh), \
+                mock.patch.object(android_agent, "_REAPER", [object()]):
+            self.assertIs(android_agent.get("emu-1"), fresh)
+        stop.assert_called_once_with("emu-1")
+        self.assertIsNot(fresh, old)
+
+    def test_failed_agent_is_not_retried_for_a_while(self):
+        with mock.patch.object(android_agent, "stop"):
+            android_agent.failed("emu-1")
+        with mock.patch.object(android_agent, "Agent") as cls:
+            self.assertIsNone(android_agent.get("emu-1"))
+        cls.assert_not_called()
 
 
 class ClickByName(unittest.TestCase):
