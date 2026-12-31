@@ -64,7 +64,7 @@ irm https://github.com/bamin0422/fast-device-use/releases/latest/download/instal
 
 ### Linux
 
-You need x64, an **X11 session** and a window manager that supports EWMH, such as GNOME, KDE, Xfce or Openbox. Wayland sessions are not supported. With compositing turned off, capturing a covered window also picks up whatever is on top of it. Install with either curl or Homebrew.
+You need x64, an **X11 session** and a window manager that supports EWMH, such as GNOME, KDE, Xfce or Openbox. Wayland sessions are not supported. With compositing turned off, capturing a covered window also picks up whatever is on top of it, and the action effects (AI cursor, window border colours, window light) stay off because they need a compositor. Install with either curl or Homebrew.
 
 ```bash
 curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download/install.sh | sh
@@ -182,7 +182,7 @@ irm https://github.com/bamin0422/fast-device-use/releases/latest/download/instal
 
 ### Linux
 
-x64에서 **X11 세션**을 써야 하고 GNOME, KDE, Xfce, Openbox처럼 EWMH를 지원하는 창 관리자가 필요합니다. Wayland 세션은 지원하지 않습니다. 합성(compositing)을 꺼 둔 상태에서 가려진 창을 캡처하면 위에 덮인 창까지 찍힙니다. 설치는 curl과 Homebrew 가운데 하나를 쓰면 됩니다.
+x64에서 **X11 세션**을 써야 하고 GNOME, KDE, Xfce, Openbox처럼 EWMH를 지원하는 창 관리자가 필요합니다. Wayland 세션은 지원하지 않습니다. 합성(compositing)을 꺼 둔 상태에서 가려진 창을 캡처하면 위에 덮인 창까지 찍히고, 조작 효과(AI 커서·창 테두리 색·조명)는 합성기가 있어야 하므로 꺼집니다. 설치는 curl과 Homebrew 가운데 하나를 쓰면 됩니다.
 
 ```bash
 curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download/install.sh | sh
@@ -300,7 +300,7 @@ irm https://github.com/bamin0422/fast-device-use/releases/latest/download/instal
 
 ### Linux
 
-x64 の **X11 セッション**と、GNOME、KDE、Xfce、Openbox などの EWMH に対応したウィンドウマネージャーが必要です。Wayland には対応していません。コンポジットを無効にしていると、隠れたウィンドウをキャプチャしたときに上に重なったウィンドウも写ります。インストールには curl か Homebrew のどちらかを使います。
+x64 の **X11 セッション**と、GNOME、KDE、Xfce、Openbox などの EWMH に対応したウィンドウマネージャーが必要です。Wayland には対応していません。コンポジットを無効にしていると、隠れたウィンドウをキャプチャしたときに上に重なったウィンドウも写り、操作エフェクト（AI カーソル・ウィンドウの縁の色・照明）はコンポジターが必要なので無効になります。インストールには curl か Homebrew のどちらかを使います。
 
 ```bash
 curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download/install.sh | sh
@@ -418,7 +418,7 @@ irm https://github.com/bamin0422/fast-device-use/releases/latest/download/instal
 
 ### Linux
 
-需要 x64 和 **X11 会话**，窗口管理器要支持 EWMH，例如 GNOME、KDE、Xfce、Openbox。不支持 Wayland 会话。关闭合成器后，截取被遮挡的窗口时会把盖在上面的窗口一起截进去。用 curl 或 Homebrew 安装都可以。
+需要 x64 和 **X11 会话**，窗口管理器要支持 EWMH，例如 GNOME、KDE、Xfce、Openbox。不支持 Wayland 会话。关闭合成器后，截取被遮挡的窗口时会把盖在上面的窗口一起截进去，操作效果（AI 光标、窗口边缘颜色、照明）需要合成器，因此不会开启。用 curl 或 Homebrew 安装都可以。
 
 ```bash
 curl -fsSL https://github.com/bamin0422/fast-device-use/releases/latest/download/install.sh | sh

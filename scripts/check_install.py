@@ -1,4 +1,4 @@
-"""설치한 실행 파일 확인: 버전, 기기 목록, HTTP 서버(토큰), 실제 입력, MCP 초기화.
+"""설치한 실행 파일 확인: 버전, 기기 목록, 조작 효과 도우미, HTTP 서버(토큰), 실제 입력, MCP 초기화.
 
   python scripts/check_install.py <fast-device-use 실행 파일> [--no-input]
 
@@ -90,6 +90,11 @@ def main() -> None:
     agent = list(Path(exe).resolve().parent.rglob("fdu-agent.dex"))  # Android 기기 에이전트
     assert agent and agent[0].read_bytes()[:4] == b"dex\n", "fdu-agent.dex 가 설치본에 없습니다"
     print("android agent", agent[0].stat().st_size)
+    if sys.platform != "darwin":  # 조작 효과 도우미가 설치본에서 뜨는지(그릴 수 없는 화면이면 종료 코드 3 과 ok:false)
+        fx = subprocess.run([exe, "fx", "--probe"], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        probe = json.loads(fx.stdout.strip().splitlines()[-1])
+        assert fx.returncode in (0, 3) and probe["ok"] == (fx.returncode == 0), (fx.returncode, fx.stdout, fx.stderr)
+        print("fx helper", json.dumps(probe))
 
     server = subprocess.Popen([exe, "serve"], stdout=subprocess.PIPE, text=True, encoding="utf-8")
     try:

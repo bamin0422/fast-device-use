@@ -1,9 +1,10 @@
-"""조작 효과 오버레이(native/scu_fx) 연결: AI 커서 이동, 클릭 물결, 입력란 테두리, 단계 말풍선, 창 테두리 빛.
+"""조작 효과 오버레이 연결: AI 커서 이동, 클릭 물결, 입력란 테두리, 단계 말풍선, 창 테두리 빛.
 
-scu_fx 는 화면마다 투명 창을 띄워 좌표가 들어 있는 화면에 그린다. 이 모듈은 한 줄 JSON 을 써 넣고
-기다리지 않고 돌아간다. macOS 에서는 기본으로 켜고 FAST_DEVICE_USE_FX=0 으로 끈다(다른 OS 는 scu_fx 가 없다).
-바이너리가 없거나 죽으면 조용히 건너뛴다. 효과 창은 마우스를 통과시키고, observe 는 대상 창 하나만
-찍으므로 AI 가 받는 화면에 들어가지 않는다.
+macOS 는 native/scu_fx(Swift), Windows·Linux(X11)는 fx_host(이 패키지의 Python 도우미 프로세스)가 그린다.
+세 OS 모두 기본으로 켜고 FAST_DEVICE_USE_FX=0 으로 끈다. 이 모듈은 한 줄 JSON 을 대기열에 넣고 곧바로 돌아간다.
+도우미를 띄우고 써 넣는 일은 따로 도는 스레드가 하므로 조작이 기다리지 않는다. 도우미가 없거나 죽으면 조용히
+건너뛰고, 그릴 수 없는 화면(Wayland, 합성기 없는 X11)이라고 알리면 이 프로세스가 끝날 때까지 다시 띄우지 않는다.
+효과 창은 마우스를 통과시키고, observe 는 대상 창 하나만 찍으므로 AI 가 받는 화면에 들어가지 않는다.
 
 Android·케이블 iPhone(WDA)은 폰에 그리지 않는다. 누른 자리와 조작 중 여부를 상태 폴더의 작은 파일(phone_mark)에 남기면
 조작 화면(viewer.html)이 폰 틀에 커서와 테두리 빛으로 보여 준다.
@@ -13,48 +14,119 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import queue
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from fast_device_use import safety
 
 BIN = safety.ROOT / "native" / "bin" / "scu_fx"
+UNSUPPORTED = 3       # fx_host 가 "이 화면에서는 그릴 수 없다"고 끝낼 때의 종료 코드
+MAX_RESTARTS = 3      # 도우미가 이보다 많이 죽으면 이 프로세스에서는 더 띄우지 않는다
 _proc: subprocess.Popen | None = None
+_queue: queue.Queue = queue.Queue(maxsize=512)
+_writer: threading.Thread | None = None
+_lock = threading.Lock()
+_dead = False         # 이 화면에서는 효과를 그릴 수 없다
+_restarts = 0
+_RESET = object()     # 대기열 표시: 도우미를 내려놓는다(stop)
 
 
 def wanted() -> bool:
-    """사용자가 효과를 원하는가. macOS 는 기본 켬, 다른 OS 는 FAST_DEVICE_USE_FX=1 일 때만."""
-    default = "1" if sys.platform == "darwin" else "0"
-    return os.environ.get("FAST_DEVICE_USE_FX", default) != "0"
+    """사용자가 효과를 원하는가. macOS·Windows·Linux 모두 기본 켬, FAST_DEVICE_USE_FX=0 이면 끔."""
+    return os.environ.get("FAST_DEVICE_USE_FX", "1") != "0"
+
+
+def _command() -> list[str] | None:
+    """이 OS 의 도우미 실행 명령. 없으면 None."""
+    if sys.platform == "darwin":
+        return [str(BIN)] if BIN.exists() else None
+    if sys.platform == "win32" or sys.platform.startswith("linux"):
+        if sys.platform != "win32":
+            from fast_device_use import fx_x11  # 가벼운 검사만 한다(Xlib 은 도우미가 연다)
+            if fx_x11.wayland_session() or not os.environ.get("DISPLAY"):
+                return None
+        if getattr(sys, "frozen", False):  # 단독 실행 파일: 같은 실행 파일의 fx 명령
+            return [sys.executable, "fx"]
+        return [sys.executable, "-m", "fast_device_use", "fx"]
+    return None
+
+
+def _available() -> bool:
+    return not _dead and _command() is not None
 
 
 def enabled() -> bool:
-    return wanted() and BIN.exists()
+    return wanted() and _available()
 
 
-def _ensure() -> subprocess.Popen | None:
-    global _proc
-    if not enabled():
+def _spawn() -> subprocess.Popen | None:
+    global _proc, _dead, _restarts
+    if _proc is not None and _proc.poll() is None:
+        return _proc
+    if _proc is not None:  # 죽었다
+        if _proc.returncode == UNSUPPORTED or _restarts >= MAX_RESTARTS:
+            _dead = True
+        _restarts += 1
+        _proc = None
+    if _dead:
         return None
-    if _proc is None or _proc.poll() is not None:
-        try:
-            _proc = subprocess.Popen([str(BIN)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL, text=True, bufsize=1)
-            time.sleep(0.15)  # 창이 뜨기 전에 보낸 첫 이동이 사라지지 않게
-        except OSError:
-            _proc = None
+    cmd = _command()
+    if not cmd:
+        return None
+    flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW: 콘솔 창이 뜨지 않게
+    try:
+        _proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 text=True, encoding="utf-8", bufsize=1, creationflags=flags)
+    except OSError:
+        _proc, _dead = None, True
+        return None
+    if sys.platform == "darwin":
+        time.sleep(0.15)  # 창이 뜨기 전에 보낸 첫 이동이 사라지지 않게(따로 도는 스레드라 조작은 기다리지 않는다)
     return _proc
 
 
+def _write_loop() -> None:
+    global _proc
+    while True:
+        msg = _queue.get()
+        if msg is _RESET:
+            p, _proc = _proc, None
+            if p is not None and p.poll() is None:
+                try:
+                    p.stdin.write(json.dumps({"k": "quit"}) + "\n")
+                    p.stdin.close()
+                except (BrokenPipeError, OSError, ValueError):
+                    pass
+            continue
+        p = _spawn()
+        if p is None or p.stdin is None:
+            continue
+        try:
+            p.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
+        except (BrokenPipeError, OSError, ValueError):
+            pass  # 다음 명령 때 다시 띄운다
+
+
+def _start_writer() -> None:
+    global _writer
+    with _lock:
+        if _writer is None or not _writer.is_alive():
+            _writer = threading.Thread(target=_write_loop, name="fx-writer", daemon=True)
+            _writer.start()
+
+
 def send(**msg) -> None:
-    p = _ensure()
-    if not p or not p.stdin:
+    """명령 하나를 대기열에 넣고 바로 돌아간다. 대기열이 차면(도우미가 멈춤) 버린다."""
+    if not enabled():
         return
+    _start_writer()
     try:
-        p.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
-    except (BrokenPipeError, OSError):
+        _queue.put_nowait(msg)
+    except queue.Full:
         pass
 
 
@@ -137,7 +209,17 @@ def step(text: str) -> None:
 
 
 def stop() -> None:
-    global _proc
-    if _proc and _proc.poll() is None:
-        send(k="quit")
-    _proc = None
+    """도우미를 끝낸다(다음 명령이 오면 다시 띄운다)."""
+    if _writer is None:
+        return
+    try:
+        _queue.put_nowait(_RESET)
+    except queue.Full:
+        pass
+
+
+def flush(timeout: float = 1.0) -> None:
+    """대기열이 빌 때까지 기다린다(시험·측정용)."""
+    deadline = time.monotonic() + timeout
+    while not _queue.empty() and time.monotonic() < deadline:
+        time.sleep(0.005)

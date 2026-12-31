@@ -467,7 +467,7 @@ class FxEffects(Patched):
     def setUp(self):
         super().setUp()
         self.sent = []
-        self.patch(fx, "BIN", new=Path(sys.executable))  # 바이너리가 있다고 본다. 실제로 띄우지는 않는다
+        self.patch(fx, "_available", return_value=True)  # 도우미가 있다고 본다. 실제로 띄우지는 않는다
         self.patch(fx, "send", side_effect=lambda **m: self.sent.append(m))
         self.patch(actions, "FX_GLIDE_MS", new=0)
         state = tempfile.TemporaryDirectory()
@@ -487,17 +487,14 @@ class FxEffects(Patched):
             res = server.act(steps, **(target or {}), observe=True)
         return [strip(json.loads(x)) for x in res if isinstance(x, str)]
 
-    def test_on_by_default_on_macos_only(self):
+    def test_on_by_default_on_every_desktop_os(self):
         env = {k: v for k, v in os.environ.items() if k != "FAST_DEVICE_USE_FX"}
         with mock.patch.dict(os.environ, env, clear=True):
-            with mock.patch.object(fx.sys, "platform", "darwin"):
-                self.assertTrue(fx.wanted())
-                with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "0"}):
-                    self.assertFalse(fx.wanted())
-            with mock.patch.object(fx.sys, "platform", "linux"):
-                self.assertFalse(fx.wanted())
-                with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "1"}):
-                    self.assertTrue(fx.wanted())
+            for platform in ("darwin", "win32", "linux"):
+                with mock.patch.object(fx.sys, "platform", platform):
+                    self.assertTrue(fx.wanted(), platform)
+                    with mock.patch.dict(os.environ, {"FAST_DEVICE_USE_FX": "0"}):
+                        self.assertFalse(fx.wanted(), platform)
 
     def test_effects_do_not_change_where_it_clicks_or_the_result(self):
         steps = [{"click": {"x": 40, "y": 60}}, {"type": "hi"}]

@@ -1,93 +1,248 @@
-// fast-device-use 조작 효과 오버레이(설치본용): AI 커서 이동, 클릭 물결, 입력란 테두리, 단계 말풍선.
-// e2e/scu_fx.swift 를 여러 화면용으로 고친 것이다. 화면마다 투명 창을 하나씩 띄우고,
-// 좌표가 들어 있는 화면에만 커서를 그린다.
+// fast-device-use 조작 효과 오버레이(macOS 설치본용): 흐르는 색 테두리, 조명, AI 커서, 입력란 테두리, 단계 말풍선.
+// 화면마다 투명 창을 하나씩 띄우고, 좌표가 들어 있는 화면에만 커서를 그린다.
 // 빌드: swiftc -O -swift-version 5 scu_fx.swift -o ../scu_fx
 // stdin 한 줄 JSON (좌표는 전역 화면 포인트, 주 화면 왼쪽 위 원점 = CG·AX 좌표계)
 //   {"k":"move","x":..,"y":..,"ms":220}  {"k":"click","x":..,"y":..}
 //   {"k":"focus","x0":..,"y0":..,"x1":..,"y1":..}  {"k":"unfocus"}  {"k":"step","text":".."}  {"k":"quit"}
-//   {"k":"frame","wid":..,"x0":..,"y0":..,"x1":..,"y1":..}  조작 중인 창 둘레에 파랑·보라 빛을 돌린다(overlay.py 배너와 같은 색).
-//       wid 가 있으면 1/30초마다 그 창 위치를 다시 읽어 따라간다. 창이 사라지면 숨기고, 그 앱이 맨 앞이 아니면 잠시 숨긴다.
-//   {"k":"unframe","after":1.0}  after 초 뒤 테두리 빛을 숨긴다(그 사이 frame 이 오면 취소).
-// 마지막 명령 뒤 4초가 지나면 커서·테두리·말풍선을 숨긴다. 창 빛은 unframe 또는 frame 뒤 30초에 숨긴다. stdin 이 닫히면 끝난다.
+//   {"k":"frame","wid":..,"x0":..,"y0":..,"x1":..,"y1":..}  조작 중인 창 둘레에 색이 흐르는 테두리를 두르고
+//       창 안에 조명을 켠다. wid 가 있으면 1/30초마다 그 창 위치를 다시 읽어 따라간다. 창이 사라지면 숨기고,
+//       그 앱이 맨 앞이 아니면 잠시 숨긴다.
+//   {"k":"unframe","after":1.0}  after 초 뒤 테두리와 조명을 숨긴다(그 사이 frame 이 오면 취소).
+//   click 이 커서가 미끄러지는 중에 오면 커서가 닿을 때 누름 효과를 시작한다(부르는 쪽은 기다리지 않는다).
+// 모습(Windows·Linux 의 fx_paint.py 와 같은 값):
+//   테두리: 네 색 원뿔 그라데이션이 창 둘레를 돈다(0.8 rad/s). 넓게 번진 빛·중간 빛·가는 선 세 겹.
+//   조명: 창 안을 옅게(7%) 어둡게 하고 빛 둘레(반지름 56pt)만 밝게 둔다. 빛은 커서를 늦게 따라간다.
+//   누름: 1.15초 동안 밝은 원이 46pt 로 좁아지고 둘레가 47%까지 어두워지며, 원 둘레에 흐르는 색 고리가 생긴다.
+//   커서: 검은 화살표, 흰 테두리, 옅은 그림자. 누르는 순간 12% 작아진다.
+//   색: FAST_DEVICE_USE_FX_COLORS="#08a7bf,#4fe3cf,#a5f0e2,#3aa8f0"(흐르는 색), FAST_DEVICE_USE_FX_SHADE="6,40,50"
+//   (어두워지는 색). 값이 없거나 틀리면 이 기본값(mint)을 쓴다.
+//   시스템 설정의 '동작 줄이기'가 켜져 있으면 색이 거의 돌지 않고(0.15배) 누를 때 밝은 원의 크기가 바뀌지 않는다.
+// scu_fx --render-preview <폴더> [누른 뒤 초] [회전 rad] [--dark]: 창을 띄우지 않고 한 장면을 PNG 로 그려 확인한다(개발용).
+// 마지막 명령 뒤 4초가 지나면 커서·입력란 테두리·말풍선을 숨긴다. 창 효과는 unframe 또는 frame 뒤 30초에 숨긴다.
+// stdin 이 닫히면 끝난다.
 // 창은 마우스를 통과시키고, observe 는 대상 창 하나만 찍으므로(CGWindowListCreateImage IncludingWindow,
 // SCContentFilter desktopIndependentWindow) 이 창들은 AI 가 받는 화면에 들어가지 않는다.
 import AppKit
+import Metal
 import QuartzCore
 
 let MINT = NSColor(srgbRed: 0x08 / 255.0, green: 0xa7 / 255.0, blue: 0xbf / 255.0, alpha: 1).cgColor
 let INK = NSColor(srgbRed: 0x1c / 255.0, green: 0x1c / 255.0, blue: 0x1c / 255.0, alpha: 0.92).cgColor
 let FONT = NSFont.systemFont(ofSize: 13, weight: .medium)
-let VIOLET = NSColor(srgbRed: 0x8b / 255.0, green: 0x5c / 255.0, blue: 0xf6 / 255.0, alpha: 1).cgColor
-let BLUE = NSColor(srgbRed: 0x3b / 255.0, green: 0x82 / 255.0, blue: 0xf6 / 255.0, alpha: 1).cgColor
-// overlay.py 배너 테두리 빛과 같은 두 색
-let GLOW_BLUE = NSColor(srgbRed: 0.30, green: 0.55, blue: 1.0, alpha: 1).cgColor
-let GLOW_VIOLET = NSColor(srgbRed: 0.66, green: 0.40, blue: 1.0, alpha: 1).cgColor
-let GLOW_CLEAR = NSColor(srgbRed: 0.4, green: 0.5, blue: 1.0, alpha: 0).cgColor
-let GLOW_WIDTH: CGFloat = 3
-// 빛 띠의 안쪽 가장자리가 창 경계에 바로 닿게 한다(예전 6pt 띄움은 창과 따로 노는 것처럼 보였다).
-let GLOW_PAD: CGFloat = GLOW_WIDTH / 2 + 0.5
-// 창 모서리 반경. macOS 26(Tahoe)부터 창 모서리가 크게 둥글어졌다. 빛 띠는 창 바깥으로 PAD 만큼 나가므로 그만큼 더한다.
+// macOS 26 부터 창 모서리가 크게 둥글다
 let WINDOW_RADIUS: CGFloat = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? 26 : 10
 let CURSOR_BOX: CGFloat = 32  // 커서를 그리는 정사각 캔버스(pt). 끝(클릭 지점)은 (CURSOR_TIP, CURSOR_TIP)
+let CURSOR_TIP: CGFloat = 5
 
-/// 창 둘레를 도는 그라데이션 빛. 바탕은 옅은 고정 띠, 위에 원뿔 그라데이션이 4초에 한 바퀴 돈다.
-final class Glow {
+// fx_paint.py 와 같은 값
+let BORDER_STROKES: [(width: CGFloat, blur: CGFloat, alpha: Float)] = [(18, 14, 0.5), (7, 5, 0.8), (2.2, 0.5, 1)]
+let BORDER_PRESS: (width: CGFloat, alpha: Float) = (8, 0.2)
+let BORDER_OUT: CGFloat = 1     // 창보다 1pt 바깥에 선을 둔다
+let BORDER_TURN = 0.8           // rad/s
+let RING_TURN = 1.6
+let REDUCE_TURN = 0.15
+let SPOT_R: CGFloat = 56
+let SPOT_PRESS_R: CGFloat = 10
+let SPOT_IN: CGFloat = 0.8, SPOT_OUT: CGFloat = 2.3
+let SHADE_BASE: CGFloat = 0.07, SHADE_PRESS: CGFloat = 0.40
+let LIGHT_FOLLOW = 11.0
+let PRESS_S = 1.15
+let CURSOR_PRESS: CGFloat = 0.12
+let ARROW: [(CGFloat, CGFloat)] = [(0, 0), (0, 19), (5.2, 14.6), (8.6, 22), (12, 20.4), (8.7, 13.4), (15, 13)]
+// CALayer 그림자의 흐림(shadowRadius)과 가우스 표준편차의 비. --render-preview 의 측정으로 맞췄다.
+let SHADOW_PER_SIGMA: CGFloat = 1.04  // --render-preview 의 blur-probe 로 잰 값(shadowRadius 20 → 표준편차 19.3)
+// 원뿔 그라데이션의 시작 방향. fx_paint 처럼 +x 에서 시작해 시계 방향으로 색이 이어지게 한다(--render-preview 로 확인).
+let CONIC_END = CGPoint(x: 1, y: 0.5)
+
+func hexColor(_ s: String) -> CGColor? {
+    var t = s.trimmingCharacters(in: .whitespaces)
+    if t.hasPrefix("#") { t.removeFirst() }
+    guard t.count == 6, let v = UInt32(t, radix: 16) else { return nil }
+    return CGColor(srgbRed: CGFloat((v >> 16) & 255) / 255, green: CGFloat((v >> 8) & 255) / 255,
+                   blue: CGFloat(v & 255) / 255, alpha: 1)
+}
+
+let FLOW: [CGColor] = {
+    let env = ProcessInfo.processInfo.environment["FAST_DEVICE_USE_FX_COLORS"] ?? ""
+    let parsed = env.split(separator: ",").compactMap { hexColor(String($0)) }
+    if parsed.count >= 2 { return parsed }
+    return ["#08a7bf", "#4fe3cf", "#a5f0e2", "#3aa8f0"].compactMap { hexColor($0) }
+}()
+
+let SHADE: CGColor = {
+    let env = ProcessInfo.processInfo.environment["FAST_DEVICE_USE_FX_SHADE"] ?? ""
+    let v = env.replacingOccurrences(of: " ", with: "").split(separator: ",").compactMap { Double($0) }.filter { $0.isFinite }
+    let c = v.count == 3 ? v.map { min(max($0, 0), 255) / 255 } : [6.0 / 255, 40.0 / 255, 50.0 / 255]
+    return CGColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: 1)
+}()
+
+func reduceMotion() -> Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+/// 누른 뒤 age 초의 세기(0~1). 0.14초에 오르고 0.7초부터 0.45초 동안 내려간다.
+func pressLevel(_ age: Double) -> CGFloat {
+    if age < 0 || age >= PRESS_S { return 0 }
+    var q = min(1, age / 0.14)
+    if age > 0.7 { q *= 1 - (age - 0.7) / 0.45 }
+    return CGFloat(max(0, q))
+}
+
+/// 색이 이어지게 첫 색을 끝에 한 번 더 둔 원뿔 그라데이션.
+func conicLayer() -> CAGradientLayer {
+    let g = CAGradientLayer()
+    g.type = .conic
+    g.colors = FLOW + [FLOW[0]]
+    g.startPoint = CGPoint(x: 0.5, y: 0.5)
+    g.endPoint = CONIC_END
+    return g
+}
+
+/// 마스크 안에서 쓰는 층. 내용 없이 그림자(shadowPath)만 그려 흐린 선이 된다.
+func blurredStroke(alpha: Float) -> CALayer {
+    let l = CALayer()
+    l.shadowColor = CGColor(gray: 0, alpha: 1)
+    l.shadowOffset = .zero
+    l.shadowOpacity = alpha
+    return l
+}
+
+/// 경로를 굵기 width 로 그린 모양을 흐림 blur(가우스 표준편차, pt)로 번지게 한다.
+func setStroke(_ l: CALayer, _ path: CGPath, width: CGFloat, blur: CGFloat) {
+    l.shadowPath = path.copy(strokingWithWidth: width, lineCap: .butt, lineJoin: .round, miterLimit: 10)
+    l.shadowRadius = blur * SHADOW_PER_SIGMA
+}
+
+func spin(_ l: CALayer, speed: Double) {
+    let a = CABasicAnimation(keyPath: "transform.rotation.z")
+    a.fromValue = 0; a.toValue = 2 * Double.pi
+    a.duration = 2 * Double.pi / speed; a.repeatCount = .infinity
+    l.add(a, forKey: "spin")
+}
+
+/// 창 둘레의 흐르는 색. 원뿔 그라데이션(돈다)을 흐린 선 세 겹의 마스크로 잘라 낸다.
+final class Border {
     let layer = CALayer()
-    let base = CAShapeLayer()
-    let spinBox = CALayer()
-    let grad = CAGradientLayer()
-    let mask = CAShapeLayer()
+    let grad = conicLayer()
+    let mask = CALayer()
+    let strokes = BORDER_STROKES.map { blurredStroke(alpha: $0.alpha) }
     var rect = CGRect.zero
+    var path: CGPath?
+    var q: CGFloat = -1
+    let margin: CGFloat = 70
 
     init() {
         layer.opacity = 0
-        base.fillColor = nil
-        base.strokeColor = GLOW_BLUE.copy(alpha: 0.35)
-        base.lineWidth = GLOW_WIDTH
-        layer.addSublayer(base)
-        grad.type = .conic
-        grad.startPoint = CGPoint(x: 0.5, y: 0.5)
-        grad.endPoint = CGPoint(x: 0.5, y: 0)
-        grad.colors = [GLOW_CLEAR, GLOW_BLUE, GLOW_VIOLET, GLOW_CLEAR, GLOW_CLEAR]
-        grad.locations = [0.0, 0.12, 0.26, 0.40, 1.0]
-        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
-        spin.fromValue = 0; spin.toValue = -2 * Double.pi
-        spin.duration = 4; spin.repeatCount = .infinity
-        grad.add(spin, forKey: "spin")
-        spinBox.addSublayer(grad)
-        mask.fillColor = nil
-        mask.strokeColor = NSColor.black.cgColor
-        mask.lineWidth = GLOW_WIDTH + 1
-        spinBox.mask = mask
-        spinBox.shadowColor = GLOW_VIOLET
-        spinBox.shadowOpacity = 0.9; spinBox.shadowRadius = 6; spinBox.shadowOffset = .zero
-        layer.addSublayer(spinBox)
+        layer.addSublayer(grad)
+        strokes.forEach { mask.addSublayer($0) }
+        layer.mask = mask
     }
 
-    /// 고해상도 화면에서 선이 흐려지지 않게 모든 하위 레이어를 화면 배율로 그린다.
-    func setScale(_ k: CGFloat) {
-        [layer, base, spinBox, grad, mask].forEach { $0.contentsScale = k }
-    }
+    func setMotion(reduce: Bool) { spin(grad, speed: BORDER_TURN * (reduce ? REDUCE_TURN : 1)) }
+
+    func setScale(_ k: CGFloat) { ([layer, grad, mask] + strokes).forEach { $0.contentsScale = k } }
 
     func place(_ r: CGRect) {
-        let o = r.insetBy(dx: -GLOW_PAD, dy: -GLOW_PAD)
-        guard o != rect else { return }
-        rect = o
+        guard r != rect else { return }
+        rect = r
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        layer.frame = o
-        spinBox.frame = layer.bounds
-        let rad = WINDOW_RADIUS + GLOW_PAD - GLOW_WIDTH / 2
-        let path = CGPath(roundedRect: layer.bounds.insetBy(dx: GLOW_WIDTH / 2, dy: GLOW_WIDTH / 2),
-                          cornerWidth: rad, cornerHeight: rad, transform: nil)
-        base.path = path; mask.path = path
-        let side = hypot(o.width, o.height)
-        grad.frame = CGRect(x: (o.width - side) / 2, y: (o.height - side) / 2, width: side, height: side)
+        layer.frame = r.insetBy(dx: -margin, dy: -margin)
+        mask.frame = layer.bounds
+        let side = hypot(layer.bounds.width, layer.bounds.height)
+        grad.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        grad.position = CGPoint(x: layer.bounds.midX, y: layer.bounds.midY)
+        let box = CGRect(x: margin - BORDER_OUT, y: margin - BORDER_OUT,
+                         width: r.width + 2 * BORDER_OUT, height: r.height + 2 * BORDER_OUT)
+        let rad = max(0, min(WINDOW_RADIUS + BORDER_OUT, box.width / 2, box.height / 2))  // 넘으면 CGPath 가 프로세스를 끝낸다
+        let p = CGPath(roundedRect: box, cornerWidth: rad, cornerHeight: rad, transform: nil)
+        path = p
+        for (l, s) in zip(strokes, BORDER_STROKES) { l.frame = mask.bounds; setStroke(l, p, width: s.width, blur: s.blur) }
+        q = -1
+        setPress(0)
         CATransaction.commit()
     }
 
-    func show(_ on: Bool) {
-        CATransaction.begin(); CATransaction.setAnimationDuration(on ? 0.2 : 0.35)
-        layer.opacity = on ? 1 : 0
+    /// 누름 세기에 따라 넓은 빛을 굵고 진하게 한다.
+    func setPress(_ v: CGFloat) {
+        guard abs(v - q) > 0.01, let path = path else { return }
+        q = v
+        let s = BORDER_STROKES[0]
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        setStroke(strokes[0], path, width: s.width + BORDER_PRESS.width * v, blur: s.blur)
+        strokes[0].shadowOpacity = s.alpha + BORDER_PRESS.alpha * Float(v)
+        CATransaction.commit()
+    }
+}
+
+/// 창 안의 조명. 창보다 넉넉히 큰 방사형 그라데이션 한 장을 빛 자리에 두고 창 모양으로 잘라 낸다.
+/// (Windows·Linux 는 그림을 보내는 양을 줄이려고 빛 둘레 정사각과 한 색 띠 넷으로 나누지만 보이는 모습은 같다.)
+final class Spot {
+    let layer = CALayer()
+    let radial = CAGradientLayer()
+    let ringBox = CALayer()
+    let ringGrad = conicLayer()
+    let ringMask = CALayer()
+    let wide = blurredStroke(alpha: 0.75)
+    let thin = blurredStroke(alpha: 0.9)
+    var half: CGFloat = 400          // 방사형 그라데이션의 반지름(창 대각선보다 길게)
+    let ringHalf: CGFloat = SPOT_R + 4 + 4.5 + 3 * 7 + 4
+    var reduce = false
+    var lastQ: CGFloat = -1
+
+    init() {
+        layer.opacity = 0
+        layer.masksToBounds = true
+        layer.cornerRadius = WINDOW_RADIUS
+        radial.type = .radial
+        radial.startPoint = CGPoint(x: 0.5, y: 0.5)
+        radial.endPoint = CGPoint(x: 1, y: 1)
+        layer.addSublayer(radial)
+        ringBox.bounds = CGRect(x: 0, y: 0, width: 2 * ringHalf, height: 2 * ringHalf)
+        ringGrad.frame = ringBox.bounds
+        ringMask.frame = ringBox.bounds
+        [wide, thin].forEach { $0.frame = ringMask.bounds; ringMask.addSublayer($0) }
+        ringBox.addSublayer(ringGrad)
+        ringBox.mask = ringMask
+        ringBox.opacity = 0
+        layer.addSublayer(ringBox)
+    }
+
+    func setMotion(reduce r: Bool) { reduce = r; spin(ringGrad, speed: RING_TURN * (r ? REDUCE_TURN : 1)) }
+
+    func setScale(_ k: CGFloat) { [layer, radial, ringBox, ringGrad, ringMask, wide, thin].forEach { $0.contentsScale = k } }
+
+    func place(_ r: CGRect) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer.frame = r
+        let need = hypot(r.width, r.height) + SPOT_OUT * SPOT_R
+        if need > half || radial.bounds.isEmpty {
+            half = need
+            radial.bounds = CGRect(x: 0, y: 0, width: 2 * half, height: 2 * half)
+            lastQ = -1
+        }
+        CATransaction.commit()
+    }
+
+    /// light 는 이 층(창) 좌표의 빛 가운데, q 는 누름 세기.
+    func update(light p: CGPoint, q: CGFloat) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        radial.position = p
+        ringBox.position = p
+        if abs(q - lastQ) > 0.002 {
+            lastQ = q
+            let shade = SHADE.copy(alpha: SHADE_BASE + SHADE_PRESS * q)!
+            let R = SPOT_R - (reduce ? 0 : SPOT_PRESS_R * q)
+            radial.colors = [SHADE.copy(alpha: 0)!, SHADE.copy(alpha: 0)!, shade, shade]
+            radial.locations = [0, NSNumber(value: Double(SPOT_IN * R / half)),
+                                NSNumber(value: Double(SPOT_OUT * R / half)), 1]
+            ringBox.opacity = Float(q)
+            if q > 0.005 {
+                let c = CGPoint(x: ringHalf, y: ringHalf)
+                func circle(_ r: CGFloat) -> CGPath {
+                    CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil)
+                }
+                setStroke(wide, circle(R + 4), width: 9, blur: 7)
+                setStroke(thin, circle(R), width: 1.6, blur: 0.5)
+            }
+        }
         CATransaction.commit()
     }
 }
@@ -105,26 +260,37 @@ func windowInfo(_ wid: CGWindowID) -> (rect: CGRect, pid: pid_t)? {
     return (r, pid)
 }
 
-let CURSOR_TIP: CGFloat = 4  // 캔버스 안에서 끝이 놓이는 자리(외곽선·그림자가 잘리지 않게 띄운다)
-
-// 끝이 클릭 지점인 화살표(약 16x25pt, macOS 기본 화살표 비율). 꼭짓점 반경은 변 길이의 절반을 넘지 않게
-// 작게 둔다. 예전 값(3~3.5pt)은 짧은 꼬리 변보다 커서 모양이 뭉개지고 끝이 뭉툭하게 찌그러져 보였다.
-func roundedArrow() -> CGPath {
-    let t = CURSOR_TIP
-    let pts: [(CGFloat, CGFloat, CGFloat)] = [
-        (t, t, 1.2), (t, t + 22, 1.2), (t + 5.2, t + 17.2, 0.8), (t + 9, t + 25.4, 1.2),
-        (t + 12.6, t + 23.8, 1.2), (t + 8.9, t + 15.8, 0.8), (t + 15.8, t + 15.8, 1.2)]
+func arrowPath() -> CGPath {
     let p = CGMutablePath()
-    let n = pts.count
-    let mid = { (a: (CGFloat, CGFloat, CGFloat), b: (CGFloat, CGFloat, CGFloat)) in
-        CGPoint(x: (a.0 + b.0) / 2, y: (a.1 + b.1) / 2) }
-    p.move(to: mid(pts[n - 1], pts[0]))
-    for i in 0..<n {
-        let c = pts[i], nx = pts[(i + 1) % n]
-        p.addArc(tangent1End: CGPoint(x: c.0, y: c.1), tangent2End: mid(c, nx), radius: c.2)
-    }
+    p.addLines(between: ARROW.map { CGPoint(x: $0.0 + CURSOR_TIP, y: $0.1 + CURSOR_TIP) })
     p.closeSubpath()
     return p
+}
+
+/// 검은 화살표, 흰 테두리(2.6pt, 둥근 이음), 옅은 그림자. 끝이 position 에 오도록 anchorPoint 를 끝 자리로 둔다.
+func makeCursor(scale k: CGFloat) -> CALayer {
+    let path = arrowPath()
+    let cursor = CALayer()
+    cursor.bounds = CGRect(x: 0, y: 0, width: CURSOR_BOX, height: CURSOR_BOX)
+    cursor.anchorPoint = CGPoint(x: CURSOR_TIP / CURSOR_BOX, y: CURSOR_TIP / CURSOR_BOX)
+    cursor.contentsScale = k
+    let outline = CAShapeLayer()
+    outline.path = path
+    outline.fillColor = nil
+    outline.strokeColor = CGColor(gray: 1, alpha: 1)
+    outline.lineWidth = 2.6
+    outline.lineJoin = .round
+    outline.contentsScale = k
+    outline.shadowPath = path.copy(strokingWithWidth: 2.6, lineCap: .round, lineJoin: .round, miterLimit: 10)
+    outline.shadowColor = CGColor(gray: 0, alpha: 1)
+    outline.shadowOpacity = 0.28; outline.shadowRadius = 2; outline.shadowOffset = CGSize(width: 0, height: 1.5)
+    let fill = CAShapeLayer()
+    fill.path = path
+    fill.fillColor = CGColor(srgbRed: 0x11 / 255.0, green: 0x11 / 255.0, blue: 0x11 / 255.0, alpha: 1)
+    fill.contentsScale = k
+    cursor.addSublayer(outline)
+    cursor.addSublayer(fill)
+    return cursor
 }
 
 final class FlippedView: NSView {
@@ -136,12 +302,18 @@ final class Pane {
     let origin: CGPoint   // 이 화면의 왼쪽 위, 전역 CG 좌표
     let size: CGSize
     let root = CALayer()
-    let cursor = CALayer()
+    let cursor: CALayer
     let focus = CAShapeLayer()
     let bubble = CALayer()
     let bubbleText = CATextLayer()
-    let glow = Glow()
+    let border = Border()
+    let spot = Spot()
     var pos = CGPoint(x: -100, y: -100)
+    var glideEnd = Date.distantPast  // 커서가 목적지에 닿는 시각
+    var pressAt = -1e9               // 누름 효과를 시작한 시각(CACurrentMediaTime)
+    var light: CGPoint?
+    var windowRect: CGRect?          // 이 화면 좌표의 대상 창
+    var shown = false
 
     init(screen: NSScreen, mainHeight: CGFloat) {
         let f = screen.frame
@@ -163,42 +335,16 @@ final class Pane {
         window.contentView = view
         root.frame = view.bounds
         view.layer!.addSublayer(root)
-
-        // AI 커서: 모서리를 모두 둥글린 통통한 화살표, 보라→파랑 대각선 그라데이션, 흰색 2px 외곽선
-        let path = roundedArrow()
         let k = screen.backingScaleFactor
         root.contentsScale = k
-        // 정사각 캔버스에 그리고, 끝이 position 에 오도록 anchorPoint 를 끝 자리로 둔다.
-        cursor.bounds = CGRect(x: 0, y: 0, width: CURSOR_BOX, height: CURSOR_BOX)
-        cursor.anchorPoint = CGPoint(x: CURSOR_TIP / CURSOR_BOX, y: CURSOR_TIP / CURSOR_BOX)
-        cursor.contentsScale = k
-        let fill = CAGradientLayer()
-        fill.colors = [VIOLET, BLUE]
-        fill.startPoint = CGPoint(x: 0, y: 0)
-        fill.endPoint = CGPoint(x: 1, y: 1)
-        fill.frame = cursor.bounds
-        fill.contentsScale = k
-        let fillMask = CAShapeLayer()
-        fillMask.path = path
-        fillMask.contentsScale = k
-        fill.mask = fillMask
-        let outline = CAShapeLayer()
-        outline.contentsScale = k
-        outline.path = path
-        outline.fillColor = nil
-        outline.strokeColor = NSColor.white.cgColor
-        outline.lineWidth = 2
-        outline.lineJoin = .round
-        cursor.addSublayer(fill)
-        cursor.addSublayer(outline)
-        cursor.shadowPath = path
-        cursor.shadowColor = NSColor.black.cgColor
-        cursor.shadowOpacity = 0.22; cursor.shadowRadius = 3; cursor.shadowOffset = CGSize(width: 0, height: 1)
+        cursor = makeCursor(scale: k)
         cursor.position = pos
         cursor.opacity = 0
-        glow.setScale(k)
-        root.addSublayer(glow.layer)
-        root.addSublayer(cursor)
+        let calm = reduceMotion()
+        spot.setScale(k); spot.setMotion(reduce: calm)
+        border.setScale(k); border.setMotion(reduce: calm)
+        root.addSublayer(spot.layer)
+        root.addSublayer(border.layer)
 
         focus.contentsScale = k
         focus.fillColor = nil
@@ -206,6 +352,7 @@ final class Pane {
         focus.lineWidth = 3
         focus.opacity = 0
         root.addSublayer(focus)
+        root.addSublayer(cursor)
 
         bubble.backgroundColor = INK
         bubble.cornerRadius = 8
@@ -213,7 +360,7 @@ final class Pane {
         bubbleText.fontSize = 13
         bubbleText.font = FONT
         bubbleText.foregroundColor = NSColor.white.cgColor
-        bubbleText.contentsScale = screen.backingScaleFactor
+        bubbleText.contentsScale = k
         bubbleText.alignmentMode = .left
         bubble.addSublayer(bubbleText)
         root.addSublayer(bubble)
@@ -241,6 +388,7 @@ final class Pane {
             cursor.position = q; pos = q; placeBubble()
             CATransaction.commit()
         }
+        glideEnd = Date().addingTimeInterval(ms / 1000)
         CATransaction.begin()
         CATransaction.setAnimationDuration(ms / 1000)
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
@@ -251,27 +399,49 @@ final class Pane {
         CATransaction.commit()
     }
 
-    func ripple(at q: CGPoint) {
-        let r = CAShapeLayer()
-        r.path = CGPath(ellipseIn: CGRect(x: -22, y: -22, width: 44, height: 44), transform: nil)
-        r.fillColor = BLUE.copy(alpha: 0.16)
-        r.strokeColor = VIOLET
-        r.lineWidth = 2.5
-        r.position = q
-        r.contentsScale = root.contentsScale
-        root.insertSublayer(r, below: cursor)
-        let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = 0.25; scale.toValue = 1.6
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 1; fade.toValue = 0
-        let g = CAAnimationGroup()
-        g.animations = [scale, fade]
-        g.duration = 0.6
-        g.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        g.isRemovedOnCompletion = false
-        g.fillMode = .forwards
-        r.add(g, forKey: "ripple")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { r.removeFromSuperlayer() }
+    func press() { pressAt = CACurrentMediaTime() }
+
+    /// 창 효과를 rect(이 화면 좌표)에 둔다.
+    func placeWindow(_ r: CGRect) {
+        windowRect = r
+        border.place(r)
+        spot.place(r)
+    }
+
+    func showWindow(_ on: Bool) {
+        guard on != shown else { return }
+        shown = on
+        CATransaction.begin(); CATransaction.setAnimationDuration(on ? 0.2 : 0.35)
+        border.layer.opacity = on ? 1 : 0
+        spot.layer.opacity = on ? 1 : 0
+        CATransaction.commit()
+    }
+
+    /// 1/60초마다: 빛이 커서를 따라가고, 누름 세기를 테두리·조명·커서에 반영한다.
+    func tick(dt: Double) {
+        let now = CACurrentMediaTime()
+        let q = pressLevel(now - pressAt)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        let s = 1 - CURSOR_PRESS * q
+        cursor.transform = CATransform3DMakeScale(s, s, 1)
+        CATransaction.commit()
+        guard let r = windowRect, shown else { light = nil; return }
+        let cur = (cursor.presentation() ?? cursor).position
+        var target = cursor.opacity > 0 && cur.x > -50
+            ? CGPoint(x: cur.x - r.minX, y: cur.y - r.minY) : CGPoint(x: r.width / 2, y: r.height / 2)
+        // 빛은 창에서 어두움이 끝나는 거리까지만 나간다. 더 나가면 조명 층이 창을 다 덮지 못한다
+        let ext = SPOT_OUT * SPOT_R
+        target.x = min(max(target.x, -ext), r.width + ext)
+        target.y = min(max(target.y, -ext), r.height + ext)
+        if var l = light {
+            let z = CGFloat(1 - exp(-dt * LIGHT_FOLLOW))
+            l.x += (target.x - l.x) * z; l.y += (target.y - l.y) * z
+            light = l
+        } else {
+            light = target
+        }
+        spot.update(light: light!, q: q)
+        border.setPress(q)
     }
 
     func setFocus(_ rect: CGRect?) {
@@ -311,36 +481,43 @@ final class FX {
     var framePane: Pane?
     var unframeAt: Date?
     var frameAt = Date()
+    var lastTick = CACurrentMediaTime()
 
     init() { rebuild() }
 
-    /// 창 빛을 rect(전역)에 둔다. 창이 다른 화면으로 넘어가면 그 화면의 창으로 옮긴다.
+    /// 창 효과를 rect(전역)에 둔다. 창이 다른 화면으로 넘어가면 그 화면의 창으로 옮긴다.
     func placeFrame(_ g: CGRect) {
         frameRect = g
         let p = pane(for: CGPoint(x: g.midX, y: g.midY))
-        if p !== framePane { framePane?.glow.show(false); framePane = p }
+        if p !== framePane { framePane?.showWindow(false); framePane = p }
         guard let p = p else { return }
         let l = p.local(g.origin)
-        p.glow.place(CGRect(x: l.x, y: l.y, width: g.width, height: g.height))
-        if p.glow.layer.opacity == 0 { p.glow.show(true) }
+        p.placeWindow(CGRect(x: l.x, y: l.y, width: g.width, height: g.height))
+        p.showWindow(true)
     }
 
     func clearFrame() {
-        panes.forEach { $0.glow.show(false) }
+        panes.forEach { $0.showWindow(false) }
         frameRect = nil; framePane = nil; frameWid = 0; unframeAt = nil
     }
 
     /// 1/30초마다: 창을 따라가고, 예약된 숨김을 처리한다.
-    /// 대상 창의 앱이 맨 앞이 아니면 다른 창이 그 위를 덮고 있을 수 있다. 빛은 화면 맨 위 층에 그려지므로
-    /// 덮은 창 위로 테두리가 떠 보이지 않게 그동안은 숨겼다가 다시 앞에 오면 보인다.
+    /// 대상 창의 앱이 맨 앞이 아니면 다른 창이 그 위를 덮고 있을 수 있다. 효과는 화면 맨 위 층에 그려지므로
+    /// 덮은 창 위로 떠 보이지 않게 그동안은 숨겼다가 다시 앞에 오면 보인다.
     func followFrame() {
         if let t = unframeAt, Date() >= t { clearFrame(); return }
         guard frameRect != nil, frameWid != 0 else { return }
         guard let w = windowInfo(frameWid) else { clearFrame(); return }
-        if w.rect != frameRect { placeFrame(w.rect) }
+        if w.rect != frameRect && w.rect.width > 1 && w.rect.height > 1 { placeFrame(w.rect) }
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let visible = front == nil || front == w.pid
-        if let p = framePane, (p.glow.layer.opacity > 0) != visible { p.glow.show(visible) }
+        framePane?.showWindow(front == nil || front == w.pid)
+    }
+
+    func tick() {
+        let now = CACurrentMediaTime()
+        let dt = min(0.1, now - lastTick)
+        lastTick = now
+        panes.forEach { $0.tick(dt: dt) }
     }
 
     func rebuild() {
@@ -357,7 +534,7 @@ final class FX {
     func handle(_ m: [String: Any]) {
         func d(_ k: String) -> CGFloat { CGFloat((m[k] as? NSNumber)?.doubleValue ?? 0) }
         lastAt = Date()
-        if frameRect != nil { frameAt = lastAt }  // 조작이 이어지는 동안은 창 빛의 30초 시한을 늘린다
+        if frameRect != nil { frameAt = lastAt }  // 조작이 이어지는 동안은 창 효과의 30초 시한을 늘린다
         switch m["k"] as? String ?? "" {
         case "move", "click":
             let g = CGPoint(x: d("x"), y: d("y"))
@@ -371,7 +548,12 @@ final class FX {
             let q = p.local(g)
             if (m["k"] as? String) == "click" {
                 if switched || p.cursor.opacity == 0 { p.move(to: q, ms: 0, appear: true) }
-                p.ripple(at: q)
+                let wait = p.glideEnd.timeIntervalSinceNow  // 커서가 아직 가는 중이면 닿을 때 시작한다
+                if wait > 0.005 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + wait) { p.press() }
+                } else {
+                    p.press()
+                }
             } else {
                 p.move(to: q, ms: (m["ms"] as? Double) ?? 220, appear: switched || p.cursor.opacity == 0)
             }
@@ -408,10 +590,105 @@ final class FX {
             current = nil
             lastAt = .distantFuture
         }
-        // 창 빛은 조작이 끝날 때(unframe) 끈다. 오래 기다리는 단계(wait_for 등) 동안은 켜 두되,
+        // 창 효과는 조작이 끝날 때(unframe) 끈다. 오래 기다리는 단계(wait_for 등) 동안은 켜 두되,
         // 끄라는 말 없이 30초가 지나면(부른 쪽이 죽는 등) 스스로 끈다.
         if frameRect != nil && Date().timeIntervalSince(frameAt) > 30 { clearFrame() }
     }
+}
+
+/// 창을 띄우지 않고 한 장면을 PNG 로 그린다(개발용). scripts/fx_preview.py 의 가짜 창과 같은 자리·상태다.
+/// 화면 합성과 같은 CARenderer(Metal 오프스크린)로 그린다. CALayer.render(in:) 는 마스크를 그리지 않는다.
+/// 회전은 애니메이션 대신 transform 으로 직접 둔다.
+/// blur-probe.png 는 굵기 2pt 가로선을 흐림 표준편차 10pt 로 그린 것이다(SHADOW_PER_SIGMA 를 맞추는 데 쓴다).
+func renderPreview(_ dir: String, age: Double, turn: Double, dark: Bool) {
+    let k: CGFloat = 2
+    let size = CGSize(width: 480, height: 300)
+    let win = CGRect(x: 44, y: 34, width: 392, height: 232)
+    func base() -> CALayer {
+        let root = CALayer()
+        root.frame = CGRect(origin: .zero, size: size)
+        root.isGeometryFlipped = true  // 효과 창의 뒤집힌 뷰와 같은 좌표(왼쪽 위 원점)
+        root.contentsScale = k
+        return root
+    }
+    let root = base()
+    root.backgroundColor = CGColor(srgbRed: 213 / 255, green: 221 / 255, blue: 231 / 255, alpha: 1)
+    let page = CALayer()
+    page.frame = win; page.cornerRadius = 12
+    page.backgroundColor = dark ? CGColor(srgbRed: 29 / 255, green: 32 / 255, blue: 38 / 255, alpha: 1) : CGColor(gray: 1, alpha: 1)
+    root.addSublayer(page)
+    let spot = Spot(), border = Border()
+    spot.setScale(k); border.setScale(k)
+    spot.layer.cornerRadius = 12
+    spot.place(win); border.place(win)
+    spot.layer.opacity = 1; border.layer.opacity = 1
+    let q = pressLevel(age)
+    spot.update(light: CGPoint(x: 352 - win.minX, y: 222 - win.minY), q: q)
+    border.setPress(q)
+    border.grad.setValue(turn, forKeyPath: "transform.rotation.z")
+    spot.ringGrad.setValue(turn * RING_TURN / BORDER_TURN, forKeyPath: "transform.rotation.z")
+    let cursor = makeCursor(scale: k)
+    cursor.position = CGPoint(x: 352, y: 222)
+    let s = 1 - CURSOR_PRESS * q
+    cursor.transform = CATransform3DMakeScale(s, s, 1)
+    root.addSublayer(spot.layer); root.addSublayer(border.layer); root.addSublayer(cursor)
+    let probe = base()
+    let line = blurredStroke(alpha: 1)
+    line.frame = probe.bounds
+    let lp = CGMutablePath(); lp.move(to: CGPoint(x: 20, y: 150)); lp.addLine(to: CGPoint(x: 460, y: 150))
+    setStroke(line, lp, width: 2, blur: 10)
+    let holder = CALayer(); holder.frame = probe.bounds; holder.backgroundColor = CGColor(gray: 1, alpha: 1)
+    holder.addSublayer(line); probe.addSublayer(holder)  // 흰 바탕 위 검은 그림자: 1 - 밝기 = 진하기
+    guard let device = MTLCreateSystemDefaultDevice() else { print("Metal 없음"); return }
+    let w = Int(size.width * k), h = Int(size.height * k)
+    for (layer, name) in [(root, "scene"), (probe, "blur-probe")] {
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]
+        desc.storageMode = .shared
+        let tex = device.makeTexture(descriptor: desc)!
+        let queue = device.makeCommandQueue()!
+        let r = CARenderer(mtlTexture: tex, options: [kCARendererColorSpace as String: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                      kCARendererMetalCommandQueue as String: queue])
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        // 렌더러는 화소 단위다. 왼쪽 위 원점을 기준으로 k 배 키운다(sublayerTransform 은 층 중심 기준이라 쓰지 않는다)
+        layer.anchorPoint = .zero
+        layer.bounds = CGRect(origin: .zero, size: size)
+        layer.position = .zero
+        layer.transform = CATransform3DMakeScale(k, k, 1)
+        CATransaction.commit()
+        CATransaction.flush()
+        r.layer = layer
+        r.bounds = CGRect(x: 0, y: 0, width: w, height: h)
+        // 렌더러에 층을 붙인 뒤 한 번 더 커밋해야 층 트리가 렌더러 쪽으로 넘어간다(앞에서만 커밋하면 빈 그림이 나온다)
+        CATransaction.begin(); layer.setNeedsDisplay(); CATransaction.commit(); CATransaction.flush()
+        for _ in 0..<3 {  // 첫 장면은 층 트리를 올리는 데 쓰인다
+            r.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
+            r.addUpdate(r.bounds)
+            r.render()
+            r.endFrame()
+            let done = queue.makeCommandBuffer()!  // 같은 큐의 빈 명령이 끝나면 앞의 그리기도 끝났다
+            done.commit(); done.waitUntilCompleted()
+        }
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        tex.getBytes(&px, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+        // 텍스처는 아래 행부터 담겨 있으므로 위아래를 뒤집어 저장한다
+        let out = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        out.translateBy(x: 0, y: CGFloat(h)); out.scaleBy(x: 1, y: -1)
+        out.draw(ctx.makeImage()!, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let rep = NSBitmapImageRep(cgImage: out.makeImage()!)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+    }
+}
+
+if let i = CommandLine.arguments.firstIndex(of: "--render-preview"), i + 1 < CommandLine.arguments.count {
+    let a = CommandLine.arguments
+    renderPreview(a[i + 1], age: a.count > i + 2 ? Double(a[i + 2]) ?? 0.3 : 0.3,
+                  turn: a.count > i + 3 ? Double(a[i + 3]) ?? 0.8 : 0.8, dark: a.contains("--dark"))
+    exit(0)
 }
 
 let app = NSApplication.shared
@@ -420,6 +697,7 @@ let fx = FX()
 NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in fx.rebuild() }
 Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in fx.idleCheck() }
 Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { _ in fx.followFrame() }
+Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { _ in fx.tick() }
 DispatchQueue.global().async {
     while let line = readLine() {
         guard let data = line.data(using: .utf8),
