@@ -459,7 +459,7 @@ class Entry(unittest.TestCase):
     def test_version_and_subcommands(self):
         with mock.patch("builtins.print") as out:
             entry.main(["--version"])
-        out.assert_called_once_with("0.4.0")
+        out.assert_called_once_with("0.4.1")
         with mock.patch.object(sys, "argv", ["x"]), mock.patch.object(web, "main") as serve:
             entry.main(["devices"])
             self.assertEqual(sys.argv[1:], ["devices"])
