@@ -211,6 +211,10 @@ class Observer:
                     info["event"] = r.settle_info.get("event", "")
                 if settle_s is not None and hint:
                     info.update(hint)
+                if settle_s is not None and os.environ.get("FAST_DEVICE_USE_SETTLE_TRACE"):
+                    # 진단용: 조작 뒤 움직임의 시각(ms)·넓은 변화 여부·면적·영역 좌표만 남긴다(픽셀은 남기지 않는다)
+                    info["motions"] = [(round((m.at - start) * 1000), int(m.major), m.area, m.bbox)
+                                       for m in list(r.motions) if m.at >= start][:80]
                 if settle_s is not None and r.complete and state in ("changed", "changed_moving") and r.settle_info:
                     info["quiet_s"] = r.settle_info.get("quiet_s")
                     if "moving_bbox_grid" in r.settle_info:

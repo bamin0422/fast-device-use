@@ -118,6 +118,11 @@ def follow(serial: str, r, f, state: str, events=None, clock=time.perf_counter, 
             return f, state, {}  # 이벤트 뒤에 그려진 화면이 이미 왔다
         # 이벤트 뒤 화면 변화를 기다린다. 이미 바뀌었으면 settled 가 멈춘 뒤의 최신 화면을 바로 돌려준다
         f2, state2 = r.settled(min(sig_at, now), now, min(FRAME_LAG_S, max(0.0, deadline - now)))
+        if state2 == "changed_unsettled" and clock() < deadline:
+            # FRAME_LAG_S 는 변화가 오기를 기다리는 상한이다. 변화가 왔는데 아직 움직이면 멈출 때까지 상한 안에서 더 본다
+            # (실기: 「연결」 전환 중 FRAME_LAG_S 가 끝나 changed_unsettled 로 돌아옴. 더 느린 전환이면 중간 화면이 된다)
+            now2 = clock()
+            f2, state2 = r.settled(min(sig_at, now), now2, max(0.0, deadline - now2))
         info = {"hint": "transition", "hint_wait_ms": round((clock() - t0) * 1000)}
     elif waited and content_at >= t0:
         f2, state2 = r.settled(t0, now, max(0.0, deadline - now))

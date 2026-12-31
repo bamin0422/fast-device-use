@@ -62,6 +62,25 @@ class Follow(unittest.TestCase):
         self.assertEqual(out[2]["hint"], "timeout")
         self.assertLessEqual(out[2]["hint_wait_ms"], android_settle.HINT_MAX_S * 1000 + 60)
 
+    def test_transition_still_moving_after_the_frame_lag_waits_until_it_stops(self):
+        """실기 「연결」: FRAME_LAG_S 안에 변화는 왔으나 아직 움직여 changed_unsettled. 상한 안에서 멈출 때까지 더 본다."""
+        t = [0.0]
+        r = mock.Mock()
+        r.content_at = -1.0  # 전환 이벤트 뒤 화면이 아직 없다
+        calls = []
+
+        def settled(start, end, timeout):
+            calls.append((start, end, timeout))
+            t[0] = end + min(timeout, 0.6 if len(calls) == 1 else 0.2)
+            return ("moving", "changed_unsettled") if len(calls) == 1 else ("stopped", "changed")
+
+        r.settled.side_effect = settled
+        out = android_settle.follow("S1", r, "f", "changed", events=lambda s: {"since_ms": 900, "events": [[CLICK, 5], [WIN_STATE, 800]]},
+                                    clock=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s))
+        self.assertEqual(out[:2], ("stopped", "changed"))
+        self.assertEqual(len(calls), 2)
+        self.assertLessEqual(calls[1][1] + calls[1][2], android_settle.HINT_MAX_S + 1e-9)  # 상한은 그대로
+
 
 @unittest.skipIf(sys.platform == "win32", "가짜 adb·디코더를 셸 스크립트로 띄운다")
 class LateTransition(tr.AndroidStream):
