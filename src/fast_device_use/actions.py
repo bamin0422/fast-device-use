@@ -225,6 +225,55 @@ def android_seen(win: dict, text: str):
     return seen
 
 
+# ---- iPhone: 이름 찾기와 글자 인식을 함께 시작 ----------------------------------------------
+# 이름이 없는 칸(예: 이름표 없는 검색란)은 /source(실기 0.6~1.0초)를 읽고 실패한 뒤에야 글자 인식을 했다.
+# 이제 둘을 함께 시작하고, 글자 인식은 relay 가 받아 둔 최신 화면(JPEG)을 읽는다. 가려진 단추를 누르지 않도록
+# Android 와 같은 확인 규칙(screen_text.locate: 어둡게 덮임·대비 부족·낮은 신뢰도면 누르지 않음)을 쓴다.
+
+def _ios_frame(win: dict):
+    f = relay.frame_now(win)
+    return f if f is not None else capture(win)
+
+
+def ios_ocr_find(win: dict, text: str) -> tuple[tuple[float, float] | None, dict]:
+    """(화면 좌표 또는 None, 정보). 한 자리로 확실할 때만 좌표를 준다."""
+    f = _ios_frame(win)
+    r = screen_text.read(("ios", win.get("window_id")), f)
+    status, hit, cands = screen_text.locate(r.items, text, gray=f.gray, png=f.png)
+    info = {"ocr": status, "ocr_ms": round(r.ms), "ocr_read": r.how}
+    if status == "unique":
+        x0, y0, x1, y1 = hit["box"]
+        return window_to_screen(f.win, f.scale, (x0 + x1) / 2, (y0 + y1) / 2), info
+    return None, info
+
+
+def ios_find(win: dict, name: str, role: str | None, fallback_ocr: bool) -> tuple[tuple[float, float] | None, dict, dict | None]:
+    """(좌표, 정보, 찾은 요소). 요소를 찾으면 그것을, 못 찾으면 함께 돌린 글자 인식 결과를 쓴다."""
+    import concurrent.futures as cf
+    pool = cf.ThreadPoolExecutor(max_workers=1)
+    fut = pool.submit(ios_ocr_find, win, name) if fallback_ocr else None
+    pool.shutdown(wait=False)
+    el = find_element(win, name, role)
+    if el:
+        fr = el["frame"]
+        return (fr["x"] + fr["w"] / 2, fr["y"] + fr["h"] / 2), {"via": "ax"}, el
+    if fut is None:
+        return None, {}, None
+    try:
+        pt, info = fut.result(timeout=20)
+    except Exception as e:  # noqa: BLE001 - 글자 인식 실패는 아래 옛 방식으로 넘긴다
+        pt, info = None, {"ocr": f"error: {type(e).__name__}"}
+    if pt:
+        return pt, {**info, "via": "ocr"}, None
+    if info.get("ocr") in ("dimmed", "faded", "low_conf"):
+        raise ActionError(f"'{name}' 글자가 막·흐림 뒤에 있거나 흐려서(판정 {info['ocr']}) 누르지 않았습니다.")
+    if info.get("ocr") in ("ambiguous", "repeated"):  # 0.3.0 과 같은 방식(가장 잘 맞는 줄)으로 고른다
+        pt = find_text_on_screen(win, name)
+        if pt:
+            return pt, {**info, "via": "ocr"}, None
+    return None, info, None
+
+
 def text_visible(win: dict, text: str) -> str | None:
     """접근성 트리 → OCR 순으로 글자가 보이는지 확인한다. 찾은 경로를 돌려준다.
 
@@ -361,6 +410,13 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
             if not pt:
                 raise ActionError(f"화면에서 '{name}' 을 찾지 못했습니다(OCR·접근성 트리 모두).")
             info.update(found)
+        elif "element" in spec and win.get("platform") == "ios":
+            pt, found, el = ios_find(win, spec["element"], spec.get("role"), spec.get("fallback_ocr", True))
+            if not pt:
+                raise ActionError(f"요소 '{spec['element']}' 을 찾지 못했습니다(접근성 트리·OCR 모두).")
+            info.update(found)
+            if el:
+                info["element"] = {"role": el.get("role"), "label": _label(el).strip()[:60]}
         elif "element" in spec:
             el = find_element(win, spec["element"], spec.get("role"))
             if not el:

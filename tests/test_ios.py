@@ -18,7 +18,7 @@ from unittest import mock
 
 from PIL import Image
 
-from fast_device_use import ios, ios_setup, relay, safety
+from fast_device_use import fx, ios, ios_setup, relay, safety
 
 SCREEN = {"screenSize": {"width": 100, "height": 200}, "scale": 2, "statusBarSize": {"width": 100, "height": 20}}
 
@@ -218,6 +218,146 @@ class Devices(Base):
         self.assertEqual(Image.open(out).size, (50, 100))
 
 
+class Speed(Base):
+    def test_swipe_holds_before_lifting(self):
+        ios.swipe(UDID, 50, 150, 50, 50)
+        steps = self.wda.posted("/actions")[-1]["actions"][0]["actions"]
+        self.assertEqual([x["type"] for x in steps], ["pointerMove", "pointerDown", "pointerMove", "pause", "pointerUp"])
+        self.assertEqual(steps[3]["duration"], ios.SWIPE_HOLD_MS)
+        ios.swipe(UDID, 50, 150, 50, 50, hold_ms=0)
+        self.assertNotIn("pause", [x["type"] for x in self.wda.posted("/actions")[-1]["actions"][0]["actions"]])
+
+    def test_prefetched_elements_are_reused_only_while_the_screen_is_unchanged(self):
+        state = {"seq": 3, "end": 0.0}
+        with mock.patch.object(ios, "_relay_state", lambda u: (state["seq"], state["end"])), \
+                mock.patch.object(ios.Wda, "app_info", lambda self: "com.apple.Preferences"):
+            ios.prefetch_elements(UDID)
+            ios._PREFETCHING[UDID].join(5)
+            n = len([c for c in self.wda.calls if c[1].startswith("/source")])
+            ios.elements(UDID)
+            self.assertEqual(len([c for c in self.wda.calls if c[1].startswith("/source")]), n)  # 미리 읽은 것을 썼다
+            state["seq"] = 4  # 화면이 바뀌었다
+            ios.elements(UDID)
+            self.assertEqual(len([c for c in self.wda.calls if c[1].startswith("/source")]), n + 1)
+
+    def test_prefetch_log_and_a_changed_screen_or_action_drops_it(self):
+        state = {"seq": 3, "end": 0.0}
+        nsrc = lambda: len([c for c in self.wda.calls if c[1].startswith("/source")])
+        ios.reset_cache()
+        ios.CACHE_LOG.clear()
+        with mock.patch.object(ios, "_relay_state", lambda u: (state["seq"], state["end"])), \
+                mock.patch.object(ios.Wda, "app_info", lambda self: "com.apple.Preferences"):
+            ios.elements(UDID)
+            self.assertEqual(ios.CACHE_LOG[UDID][-1]["r"], "none:not_called")
+            ios.prefetch_elements(UDID)
+            ios._PREFETCHING[UDID].join(5)
+            state["seq"] = 4  # 미리 읽은 뒤 화면이 조금이라도 바뀌면 새로 읽는다
+            n = nsrc()
+            ios.elements(UDID)
+            self.assertEqual(ios.CACHE_LOG[UDID][-1]["r"], "seq")
+            self.assertEqual(nsrc(), n + 1)
+            ios.prefetch_elements(UDID)
+            ios._PREFETCHING[UDID].join(5)
+            state["end"] = time.perf_counter() + 1  # 조작 뒤에는 언제나 새로 읽는다
+            n = nsrc()
+            ios.elements(UDID)
+            self.assertEqual(ios.CACHE_LOG[UDID][-1]["r"], "action")
+            self.assertEqual(nsrc(), n + 1)
+
+    def test_first_action_keeps_the_prefetch_but_a_wda_touch_drops_it(self):
+        from fast_device_use import relay as rl
+        win = {"serial": UDID, "platform": "ios"}
+        fake = mock.Mock(seq=3)
+        self.addCleanup(rl._ACTIONS.clear)
+        with mock.patch.object(rl, "get", lambda w: fake), \
+                mock.patch.object(ios.Wda, "app_info", lambda self: "com.apple.Preferences"):
+            ios.prefetch_elements(UDID)
+            ios._PREFETCHING[UDID].join(5)
+            rl.begin_action(win)  # 이 프로세스의 첫 조작 묶음: 끝난 단계가 아직 없다
+            n = len([c for c in self.wda.calls if c[1].startswith("/source")])
+            ios.elements(UDID)
+            self.assertEqual(ios.CACHE_LOG[UDID][-1]["r"], "hit")
+            ios.prefetch_elements(UDID)
+            ios._PREFETCHING[UDID].join(5)
+            n = len([c for c in self.wda.calls if c[1].startswith("/source")])
+            ios.client(UDID).call("POST", "/wda/keys", {"value": ["a"]}, session=True)  # 단계 중간의 조작
+            ios.elements(UDID)
+            self.assertEqual(ios.CACHE_LOG[UDID][-1]["r"], "action")
+            self.assertEqual(len([c for c in self.wda.calls if c[1].startswith("/source")]), n + 1)
+            ios.prefetch_elements(UDID)
+            ios._PREFETCHING[UDID].join(5)
+            ios.client(UDID).call("POST", "/elements", {"using": "id", "value": "x"}, session=True)  # 찾기는 조작이 아니다
+            ios.elements(UDID)
+            self.assertEqual(ios.CACHE_LOG[UDID][-1]["r"], "hit")
+
+    def test_no_prefetch_on_home_screen(self):
+        with mock.patch.object(ios, "_relay_state", lambda u: (1, 0.0)), \
+                mock.patch.object(ios.Wda, "app_info", lambda self: "com.apple.springboard"):
+            n = len([c for c in self.wda.calls if c[1].startswith("/source")])
+            ios.prefetch_elements(UDID)
+            ios._PREFETCHING[UDID].join(5)
+            self.assertEqual(len([c for c in self.wda.calls if c[1].startswith("/source")]), n)
+            self.assertFalse(ios.prefetch_ok(UDID))
+
+    def test_h264_is_used_only_when_asked_and_falls_back_to_mjpeg(self):
+        win = ios.list_devices(fresh=True)[0]
+        self.assertEqual(ios.make_relay(win).source, "ios_mjpeg")  # 기본값
+        ios.write_registry({UDID: {"kind": "usb", "port": self.wda.port, "mjpeg": self.wda.mjpeg_port}})
+        with mock.patch.object(ios, "SCREEN", "h264"):
+            self.assertEqual(ios.make_relay(win).source, "ios_h264")
+            ios._H264_FAILED[UDID] = (time.monotonic(), "시험")
+            self.addCleanup(ios._H264_FAILED.clear)
+            r = ios.make_relay(win)
+            self.assertEqual(r.source, "ios_mjpeg")
+            self.assertIn("MJPEG", r.note)
+
+    def _fake_helper(self, size):
+        """도우미 앱 대신 소켓에 붙어 정보 줄 하나와 프레임 하나를 보낸다. 받은 실행 인자를 돌려준다."""
+        argv: list[list[str]] = []
+
+        def run(cmd, **_):
+            argv.append(cmd)
+            path = cmd[cmd.index("--socket") + 1]
+
+            def go():
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.connect(path)
+                info = {"info": {"src_w": 1242, "src_h": 2688, "exact": "--exact" in cmd}, "len": 0}
+                body = jpeg("white", size)
+                s.sendall(json.dumps(info).encode() + b"\n" + json.dumps({"seq": 1, "len": len(body)}).encode()
+                          + b"\n" + body)
+                time.sleep(2)
+                s.close()
+            threading.Thread(target=go, daemon=True).start()
+        return argv, run
+
+    def test_h264_exact_asks_helper_for_the_relay_size(self):
+        win = ios.list_devices(fresh=True)[0]
+        ios.write_registry({UDID: {"kind": "usb", "port": self.wda.port, "mjpeg": self.wda.mjpeg_port}})
+        want = ios.frame_size(SCREEN)
+        self.addCleanup(ios._H264_FAILED.clear)
+        for exact in (False, True):
+            argv, run = self._fake_helper(want)
+            with mock.patch.object(ios, "SCREEN", "h264"), mock.patch.object(ios, "H264_EXACT", exact), \
+                    mock.patch.object(ios, "SCREEN_APP", Path(self.tmp.name)), \
+                    mock.patch.object(ios, "usb_devices", lambda *a, **k: [{"udid": UDID, "device_id": 1}]), \
+                    mock.patch.object(ios, "usb_connect",
+                                      lambda u, port, timeout=5.0: socket.create_connection(("127.0.0.1", port), timeout)), \
+                    mock.patch("subprocess.run", side_effect=run):
+                r = ios.make_relay(win)
+                r.start()
+                f, st = r.current(float("-inf"), timeout=5)
+                r.close("시험")
+            self.assertIsNotNone(f, st)
+            self.assertEqual(f.size, want)
+            self.assertEqual(r.info.get("exact"), exact)  # 첫 프레임 정보 줄을 받아 둔다
+            if exact:
+                i = argv[0].index("--exact")
+                self.assertEqual(argv[0][i + 1:i + 5], ["--width", str(want[0]), "--height", str(want[1])])
+            else:
+                self.assertNotIn("--exact", argv[0])
+
+
 class Elements(Base):
     def test_source_is_flattened_without_secret_values(self):
         els = ios.elements(UDID)
@@ -325,6 +465,13 @@ class Relay(Base):
         r, why = relay.use(self.win)
         self.assertIsNone(why)
         self.assertEqual(relay.active()[0]["mode"], "ios_mjpeg")
+        time.sleep(0.5)
+        st = r.stats()
+        self.assertEqual(st["source"], "ios_mjpeg")
+        self.assertGreater(st["fps"], 0)
+        self.assertIsNotNone(st["last_frame_ms"])
+        self.assertEqual(st["breaks"], 0)
+        self.assertEqual(fx.relay_state(f"ios:{UDID}")["label"], "연속 화면(WDA)")
         f, _ = r.current(float("-inf"), timeout=5)
         self.assertEqual(f.fmt, "jpeg")
         self.assertEqual(f.size, ios.frame_size(SCREEN))

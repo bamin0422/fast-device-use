@@ -8,6 +8,7 @@
   GET  /api/stream?device=&token=   바뀐 화면만 multipart/x-mixed-replace 로 보냄
   GET  /api/stats?device=       지금까지 보낸 프레임 수 (X-Fast-Device-Use-Token 헤더)
   GET  /api/fx?device=          AI 가 이 Android 기기를 조작 중인지와 마지막으로 누른 자리(화면 비율) (같은 헤더)
+  GET  /api/relay?device=       AI 조작이 쓰는 화면 받기 방식과 초당 장수·끊김 횟수(엔진이 남긴 상태 파일) (같은 헤더)
   POST /api/input               {"device","type":"tap|text|key|scroll", ...}   (X-Fast-Device-Use-Token 헤더)
 """
 from __future__ import annotations
@@ -81,6 +82,8 @@ class Handler(BaseHTTPRequestHandler):
             if not device.startswith(("android:", "ios:")):
                 return self._json(200, {"active": False})
             return self._json(200, fx.phone_state(device.split(":", 1)[1]))
+        if url.path == "/api/relay":
+            return self._json(200, fx.relay_state(query.get("device", "")))
         if url.path == "/api/stream":
             return self._stream(query.get("device", ""))
         return self._json(404, {"error": "not found"})

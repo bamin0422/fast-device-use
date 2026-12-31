@@ -27,7 +27,7 @@ from dataclasses import replace
 import numpy as np
 from PIL import Image
 
-from fast_device_use import android, driver, engine, ios, safety, settle
+from fast_device_use import android, driver, engine, fx, ios, safety, settle
 from fast_device_use.observe import MAX_DIM, Frame, capture
 
 ENABLED = os.environ.get("FAST_DEVICE_USE_RELAY", "1") != "0"
@@ -56,6 +56,13 @@ IDLE_REASON = "쓰지 않아 멈춤"
 UNPLUGGED = "기기가 분리되었습니다"
 RESIZED_REASON = "창 크기가 바뀌어 다시 띄움"
 QUIET_REASONS = (IDLE_REASON, RESIZED_REASON)  # 실패가 아니므로 다음 호출에서 바로 다시 띄운다
+# 결과의 relay.source 와 조작 화면 표시에 쓰는 이름. mode 는 판정 방식(poll·stream·android_stream)이고 source 는 받는 방식이다.
+SOURCE_LABELS = {"ios_mjpeg": "연속 화면(WDA)", "android_stream": "연속 화면(H.264)", "stream": "연속 화면(창 스트림)",
+                 "poll": "반복 캡처"}
+FPS_WINDOW_S = 2.0     # 초당 장수를 셀 때 보는 최근 구간
+STATUS_EVERY_S = 1.0   # 조작 화면이 읽는 상태 파일을 고쳐 쓰는 간격
+_BREAKS: dict[tuple, int] = {}  # 대상 → 이 프로세스에서 relay 가 끊긴 횟수(조용히 멈춘 것은 세지 않는다)
+_BREAKS_LOCK = threading.Lock()  # _LOCK 을 쥔 채로 부르는 곳(use)이 있어 따로 둔다
 
 
 def key_of(win: dict) -> tuple:
@@ -144,6 +151,9 @@ class Relay:
         self.restarts = 0                # Android 연속 화면: 끊겨서 다시 띄운 횟수
         self.last_break: str | None = None  # 마지막으로 끊긴 이유(디코더·adb 종료 코드와 메시지)
         self._breaks: deque[float] = deque()
+        self.source = mode               # 받는 방식(SOURCE_LABELS). iOS 는 ios_mjpeg 로 바꾼다
+        self._arrivals: deque[float] = deque(maxlen=256)  # 프레임 도착 시각(바뀌지 않은 프레임 포함)
+        self._status_at = float("-inf")
 
     # -- 수명 --
     def start(self) -> Relay:
@@ -164,10 +174,18 @@ class Relay:
 
     def close(self, reason: str) -> None:
         with self._cond:
-            if self.reason is None:
+            first = self.reason is None
+            if first:
                 self.reason = reason
             self._stop.set()
             self._cond.notify_all()
+        if first:
+            quiet = self.reason in QUIET_REASONS or self.reason in ("멈춤", "종료")
+            if not quiet:
+                with _BREAKS_LOCK:
+                    _BREAKS[self.key] = _BREAKS.get(self.key, 0) + 1
+            write_status(self.key, {"used": False, "source": "idle" if quiet else "single", "reason": self.reason,
+                                    "breaks": breaks(self.key) + self.restarts})
         for p in (self._proc, *self._procs):
             if p and p.poll() is None:
                 p.kill()
@@ -191,6 +209,25 @@ class Relay:
         if time.perf_counter() - self.last_used > IDLE_S:
             return IDLE_REASON
         return None
+
+    # -- 상태 --
+    def stats(self) -> dict:
+        """받는 방식, 최근 초당 장수(바뀌지 않은 프레임 포함, 도착 기준), 마지막 프레임이 온 지, 끊긴 횟수."""
+        now = time.perf_counter()
+        recent = [t for t in list(self._arrivals) if now - t <= FPS_WINDOW_S]
+        fps = (len(recent) - 1) / (recent[-1] - recent[0]) if len(recent) > 2 and recent[-1] > recent[0] else 0.0
+        out = {"source": self.source, "fps": round(fps, 1),
+               "last_frame_ms": round((now - self.latest_at) * 1000) if self.latest_at > float("-inf") else None,
+               "breaks": breaks(self.key) + self.restarts}
+        if self.mode in ("stream", "android_stream"):
+            out["fps_counts"] = "changes"  # 화면이 바뀔 때만 프레임이 온다. 가만히 있으면 0 이 정상이다
+        return out
+
+    def _status(self, now: float) -> None:
+        if now - self._status_at < STATUS_EVERY_S:
+            return
+        self._status_at = now
+        write_status(self.key, {"used": True, **self.stats(), "note": self.note})
 
     # -- 받기 --
     def _small(self, gray, checked_at: float, act: tuple[float, float]) -> bool:
@@ -220,6 +257,7 @@ class Relay:
         조작 밖에서 바뀌던 타일(시계·동영상)은 작은 구역 변화에서만 뺀다.
         """
         act = action_times(self.win)  # _LOCK 을 _cond 안에서 잡지 않는다
+        self._arrivals.append(time.perf_counter())
         with self._cond:
             if self.latest is not None and frame.mono < self.latest.mono:
                 return  # 늦게 끝난 옛 캡처(조작 직후 따로 띄운 캡처와 겹친 경우)
@@ -246,6 +284,7 @@ class Relay:
                 self.seq += 1
             self.checked = max(self.checked, checked_at)
             self._cond.notify_all()
+        self._status(time.perf_counter())
 
     def _run_poll(self) -> None:
         try:
@@ -589,7 +628,9 @@ def use(win: dict) -> tuple[Relay | None, str | None]:
                     _FAILED[k] = (now, r.reason or "멈춤")
         failed = _FAILED.get(k)
         if failed and now - failed[0] < RETRY_S:
-            return None, f"relay 가 끊겨 단발 캡처로 바꿨습니다: {failed[1]}"
+            why = f"relay 가 끊겨 단발 캡처로 바꿨습니다: {failed[1]}"
+            write_status(k, {"used": False, "source": "single", "reason": why, "breaks": breaks(k)})
+            return None, why
         _FAILED.pop(k, None)
         if win.get("platform") == "ios":  # WDA MJPEG(ios.py). 끊기면 위의 _FAILED 로 RETRY_S 동안 단발 캡처한다
             r = ios.make_relay(win)
@@ -599,6 +640,29 @@ def use(win: dict) -> tuple[Relay | None, str | None]:
             r.note = note
         _RELAYS[k] = r.start()
         return r, None
+
+
+def breaks(key: tuple) -> int:
+    with _BREAKS_LOCK:
+        return _BREAKS.get(key, 0)
+
+
+def target_name(key: tuple) -> str:
+    """조작 화면의 기기 id 와 같은 이름(ios:<UDID>, android:<일련번호>, window:<번호>)."""
+    return f"{key[0]}:{key[1]}"
+
+
+def write_status(key: tuple, info: dict) -> None:
+    """조작 화면(viewer, 다른 프로세스)이 읽을 relay 상태를 남긴다. 실패해도 조작에는 영향이 없다."""
+    info = {k: v for k, v in info.items() if v is not None}
+    if "source" in info:
+        info["label"] = SOURCE_LABELS.get(info["source"], {"single": "단발 캡처", "idle": "쉬는 중"}.get(info["source"], info["source"]))
+    fx.relay_mark(target_name(key), info)
+
+
+def fallback_info(win: dict, why: str | None) -> dict:
+    """relay 를 쓰지 못했을 때 결과에 붙일 항목."""
+    return {"used": False, "reason": why, "source": "single", "breaks": breaks(key_of(win))}
 
 
 def get(win: dict) -> Relay | None:
@@ -686,7 +750,7 @@ def active() -> list[dict]:
     with _LOCK:
         relays = list(_RELAYS.values())
     return [{"target": ":".join(map(str, r.key)), "mode": getattr(r, "source", r.mode), "frames": r.seq,
-             "restarts": r.restarts,
+             "restarts": r.restarts, **r.stats(),
              "idle_s": round(time.perf_counter() - r.last_used, 1)} for r in relays if r.alive]
 
 

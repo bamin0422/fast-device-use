@@ -511,8 +511,13 @@ def check(udid: str | None = None) -> tuple[bool, str]:
         text = log.read_text(errors="replace") if log.exists() else ""
         return False, hint(text) or f"WDA 가 응답하지 않습니다. iPhone 잠금을 풀고 fast-device-use ios start {udid} 를 다시 실행하십시오."
     exp = signing_expiry() if kind == "usb" else None
-    return True, f"준비되었습니다: ios:{udid} (WDA {st.get('build', {}).get('version', '?')}" + (
-        f", 서명 만료 {exp})" if exp else ")")
+    msg = f"준비되었습니다: ios:{udid} (WDA {st.get('build', {}).get('version', '?')}" + (f", 서명 만료 {exp})" if exp else ")")
+    try:
+        fps, n = ios.stream_fps(udid, 1.5)
+        msg += f"\n화면 흐름(MJPEG, relay 가 쓰는 방식): 1.5초 동안 {n}장, 초당 {fps:.1f}장"
+    except ios.IosError as e:
+        msg += f"\n화면 흐름(MJPEG)을 받지 못했습니다. 조작은 되지만 결과 화면은 한 장씩 찍습니다: {e}"
+    return True, msg
 
 
 def _devicectl_info(udid: str) -> dict:

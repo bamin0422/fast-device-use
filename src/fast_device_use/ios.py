@@ -20,10 +20,12 @@ import io
 import json
 import os
 import plistlib
+import re
 import socket
 import struct
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 HOME = Path(os.environ.get("FAST_DEVICE_USE_IOS_HOME") or Path.home() / ".fast-device-use" / "ios")
@@ -183,6 +185,11 @@ def _peer_closed(sock: socket.socket) -> bool:
         return True
 
 
+# 화면을 바꿀 수 있는 WDA 요청(요소 찾기 말고 모든 POST)을 보낸 마지막 시각. 미리 읽은 요소는 이 시각 뒤에 버린다.
+_TOUCHED: dict[str, float] = {}
+_READ_ONLY_POST = re.compile(r"/elements?$")
+
+
 class Wda:
     """WDA 하나와의 연결. 연결을 열어 두고 다시 쓴다(요청마다 usbmuxd 연결을 새로 맺지 않도록)."""
 
@@ -234,6 +241,16 @@ class Wda:
         raise AssertionError("unreachable")
 
     def call(self, method: str, path: str, body=None, *, session: bool = False, timeout: float = CALL_TIMEOUT_S):
+        touch = method == "POST" and not _READ_ONLY_POST.search(path)
+        if touch:
+            _TOUCHED[self.target.get("udid", "")] = time.perf_counter()
+        try:
+            return self._call(method, path, body, session=session, timeout=timeout)
+        finally:
+            if touch:  # 보낸 시각과 끝난 시각을 모두 남긴다(미리 읽기가 그 사이에 시작했어도 버리게)
+                _TOUCHED[self.target.get("udid", "")] = time.perf_counter()
+
+    def _call(self, method: str, path: str, body=None, *, session: bool = False, timeout: float = CALL_TIMEOUT_S):
         with self.lock:
             for attempt in (0, 1):
                 full = f"/session/{self.ensure_session()}{path}" if session else path
@@ -263,6 +280,21 @@ class Wda:
                 "mjpegServerFramerate": MJPEG_FPS, "mjpegServerScreenshotQuality": MJPEG_QUALITY,
                 "mjpegScalingFactor": mjpeg_scale(self.screen_info())}}, CALL_TIMEOUT_S)
             return sid
+
+    def os_major(self) -> int:
+        """iOS 주 판 번호. 읽지 못하면 0."""
+        if getattr(self, "_os", None) is None:
+            st = status(self.target) or {}
+            try:
+                self._os = int(str((st.get("os") or {}).get("version") or "0").split(".")[0])
+            except ValueError:
+                self._os = 0
+        return self._os
+
+    def app_info(self) -> str:
+        """앞에 있는 앱의 번들 ID(약 0.2초)."""
+        v = self.call("GET", "/wda/activeAppInfo") or {}
+        return str(v.get("bundleId") or "") if isinstance(v, dict) else ""
 
     def screen_info(self) -> dict:
         with self.lock:  # 연결 하나를 relay 스레드와 조작 스레드가 함께 쓴다
@@ -294,6 +326,9 @@ def reset_cache() -> None:
     with _LOCK:
         _CACHE.update(at=float("-inf"), devices=[])
         _IDS.clear()
+        _EL_CACHE.clear()
+        _LAST_ROOT.clear()
+        _PF_STATUS.clear()
         clients = list(_CLIENTS.values())
         _CLIENTS.clear()
     for c in clients:
@@ -444,13 +479,136 @@ def parse_source(tree: dict) -> list[dict]:
     return out
 
 
+# ---- 요소 미리 읽기 -------------------------------------------------------------------
+# /source 는 실기에서 한 번에 0.6~1.0초다(iPhone XS Max, 2026-12-30). 화면이 멈춘 뒤 다음 동작을 위해 미리 읽어 두고,
+# 그 뒤 relay 가 바뀐 프레임을 하나도 받지 않았고 조작도 없었을 때만 다시 쓴다. 바뀌었으면 새로 읽는다.
+# 홈 화면과 iOS 27 이상 실기에서는 미리 읽지 않는다(홈 화면에서 /source 를 부르면 WDA 가 끝나는 문제, WDA #1266).
+PREFETCH = os.environ.get("FAST_DEVICE_USE_IOS_PREFETCH", "1") != "0"
+# 첫 조작 묶음에서는 relay 가 끝난 시각을 시작 시각으로 적는다. 켜면 그 경우 WDA 에 실제로 조작을 보낸 시각을 쓴다.
+TOUCH_CLOCK = os.environ.get("FAST_DEVICE_USE_IOS_TOUCH_CLOCK", "1") != "0"
+HOME_BUNDLES = {"com.apple.springboard"}
+_EL_CACHE: dict[str, dict] = {}     # udid → {"els", "seq", "at"}
+_LAST_ROOT: dict[str, str] = {}     # udid → 마지막으로 읽은 트리의 앱 이름(홈 화면 판정)
+_PREFETCHING: dict[str, threading.Thread] = {}
+_PF_STATUS: dict[str, str] = {}     # udid → 마지막 미리 읽기의 결과(담음, 건너뜀 이유)
+CACHE_LOG: dict[str, deque] = {}    # udid → elements() 마다 적중·폐기 이유(측정용, 화면 내용 없음)
+
+
+def _log(udid: str, **kw) -> None:
+    CACHE_LOG.setdefault(udid, deque(maxlen=64)).append(kw)
+
+
+def _read_elements(udid: str, c: Wda | None = None) -> list[dict]:
+    tree = (c or client(udid)).call("GET", SOURCE_PATH, timeout=20) or {}
+    _LAST_ROOT[udid] = str(tree.get("name") or tree.get("label") or "")
+    return parse_source(tree)
+
+
+def _relay_state(udid: str) -> tuple[int, float] | None:
+    """(relay 가 받은 바뀐 프레임 수, 마지막 조작이 끝난 시각). relay 가 돌지 않으면 None."""
+    from fast_device_use import relay
+    win = {"serial": udid, "platform": "ios"}
+    r = relay.get(win)
+    if r is None:
+        return None
+    start, end = relay.action_times(win)
+    if not TOUCH_CLOCK:
+        return r.seq, end
+    # 이 프로세스의 첫 조작 묶음은 시작과 동시에 '끝' 시각도 찍힌다(relay.begin_action). 아직 끝난 단계가 없는데도 미리
+    # 읽은 요소가 버려지므로, 그때는 WDA 로 실제 보낸 조작 시각만 본다. 단계 중간의 조작은 _TOUCHED 가 잡는다.
+    if start == end:
+        end = float("-inf")
+    return r.seq, max(end, _TOUCHED.get(udid, float("-inf")))
+
+
+
 def elements(udid: str) -> list[dict]:
-    """화면 요소. iOS 27 실기의 홈 화면처럼 WDA 가 트리를 읽다 멈추면 빈 목록(부른 쪽이 OCR 로 찾는다)."""
+    """화면 요소. iOS 27 실기의 홈 화면처럼 WDA 가 트리를 읽다 멈추면 빈 목록(부른 쪽이 OCR 로 찾는다).
+
+    미리 읽어 둔 요소가 있고 그 뒤 화면이 바뀌지 않았으면 그것을 준다(prefetch_elements).
+    """
+    t0 = time.perf_counter()
+    th = _PREFETCHING.get(udid)
+    waited = 0.0
+    if th is not None and th.is_alive():
+        th.join(timeout=20)  # 이미 읽는 중이면 같은 것을 또 읽지 않는다
+        waited = time.perf_counter() - t0
+    hit = _EL_CACHE.get(udid)
+    st = _relay_state(udid)
+    info: dict = {"wait_s": round(waited, 3)}
+    if st is None:
+        why = "no_relay"
+    elif not hit:
+        why = "none:" + _PF_STATUS.get(udid, "not_called")
+    elif st[1] >= hit["at"]:
+        why = "action"   # 조작 뒤에는 언제나 새로 읽는다
+    elif st[0] == hit["seq"]:
+        why = "hit"
+    else:
+        why = "seq"      # 미리 읽은 뒤 화면이 바뀌었다
+    if why == "hit":
+        _log(udid, r=why, **info)
+        return copy.deepcopy(hit["els"])
+    _EL_CACHE.pop(udid, None)
+    t1 = time.perf_counter()
     try:
-        tree = client(udid).call("GET", SOURCE_PATH, timeout=20)
+        return _read_elements(udid)
     except IosError:
         return []
-    return parse_source(tree or {})
+    finally:
+        _log(udid, r=why, read_s=round(time.perf_counter() - t1, 3), **info)
+
+
+def prefetch_ok(udid: str) -> bool:
+    if not PREFETCH:
+        return False
+    t = read_registry().get(udid) or {}
+    c = client(udid)
+    if t.get("kind") == "usb" and c.os_major() >= 27:
+        return False
+    root = _LAST_ROOT.get(udid, "")
+    return root not in ("SpringBoard", "홈 화면", "Home screen")
+
+
+def prefetch_elements(udid: str) -> None:
+    """화면이 멈춘 뒤 불린다. 요소를 따로 읽어 두고, 읽는 동안 화면이 바뀌지 않았을 때만 담아 둔다."""
+    st = _relay_state(udid)
+    if st is None:
+        _PF_STATUS[udid] = "no_relay"
+        return
+    if not prefetch_ok(udid):
+        _PF_STATUS[udid] = "not_ok"
+        return
+    old = _PREFETCHING.get(udid)
+    if old is not None and old.is_alive():
+        _PF_STATUS[udid] = "busy"
+        return
+    seq0, at = st[0], time.perf_counter()
+    _EL_CACHE.pop(udid, None)
+    _PF_STATUS[udid] = "reading"
+
+    def run():
+        try:
+            info = client(udid).app_info()
+            if info in HOME_BUNDLES:
+                _LAST_ROOT[udid] = "SpringBoard"
+                _PF_STATUS[udid] = "home"
+                return
+            els = _read_elements(udid)
+        except IosError:
+            _PF_STATUS[udid] = "error"
+            return
+        now = _relay_state(udid)
+        if not now or now[1] >= at:
+            _PF_STATUS[udid] = "action_while_reading"
+        elif now[0] != seq0:
+            _PF_STATUS[udid] = "changed_while_reading"
+        else:
+            _EL_CACHE[udid] = {"els": els, "seq": seq0, "at": at}
+            _PF_STATUS[udid] = "stored"
+    th = threading.Thread(target=run, name=f"ios-prefetch-{short(udid)}", daemon=True)
+    _PREFETCHING[udid] = th
+    th.start()
 
 
 # ---- 조작 -----------------------------------------------------------------------------
@@ -467,12 +625,19 @@ def tap(udid: str, x: float, y: float) -> None:
         {"type": "pointerDown"}, {"type": "pause", "duration": 40}, {"type": "pointerUp"}]), session=True)
 
 
-def swipe(udid: str, x0: float, y0: float, x1: float, y1: float, ms: int = 200) -> None:
-    client(udid).call("POST", "/actions", _pointer([
-        {"type": "pointerMove", "duration": 0, "x": round(x0), "y": round(y0)},
-        {"type": "pointerDown"},
-        {"type": "pointerMove", "duration": int(ms), "x": round(x1), "y": round(y1)},
-        {"type": "pointerUp"}]), session=True)
+# 밀기 끝에서 손을 떼기 전에 멈춘다. 움직이던 채 떼면 목록이 관성으로 더 가서(실기에서 2초 넘게) 거리가 매번 다르고
+# 멈춘 화면 판정이 상한까지 기다린다. 멈췄다 떼면 iOS 는 속도를 0 으로 보고 관성을 주지 않는다.
+SWIPE_HOLD_MS = int(os.environ.get("FAST_DEVICE_USE_IOS_SWIPE_HOLD_MS", "150"))
+
+
+def swipe(udid: str, x0: float, y0: float, x1: float, y1: float, ms: int = 200, hold_ms: int | None = None) -> None:
+    hold = SWIPE_HOLD_MS if hold_ms is None else hold_ms
+    steps = [{"type": "pointerMove", "duration": 0, "x": round(x0), "y": round(y0)},
+             {"type": "pointerDown"},
+             {"type": "pointerMove", "duration": int(ms), "x": round(x1), "y": round(y1)}]
+    if hold > 0:
+        steps.append({"type": "pause", "duration": int(hold)})
+    client(udid).call("POST", "/actions", _pointer([*steps, {"type": "pointerUp"}]), session=True)
 
 
 def focused(udid: str) -> dict | None:
@@ -552,6 +717,7 @@ def press_key(udid: str, key: str) -> None:
 LAG_S = float(os.environ.get("FAST_DEVICE_USE_IOS_LAG_S", "0.12"))  # 캡처→도착 지연(스크린샷·축소·전송)
 QUIET_S = float(os.environ.get("FAST_DEVICE_USE_IOS_QUIET_S", "0.2"))
 STALL_S = 3.0  # 이만큼 프레임이 오지 않으면 끊긴 것으로 본다
+EDGE_COLS = int(os.environ.get("FAST_DEVICE_USE_IOS_EDGE_COLS", "3"))  # 1/4 흑백 기준(이미지 12픽셀, 약 8pt)
 _RELAY_CLASS: list = []
 
 
@@ -597,10 +763,56 @@ def _readable(sock: socket.socket) -> bool:
         return False
 
 
+def stream_fps(udid: str, secs: float = 1.5) -> tuple[float, int]:
+    """WDA 화면 흐름(MJPEG)을 secs 초 받아 (초당 장수, 받은 장수). ios check 가 쓴다. 받지 못하면 IosError."""
+    c = client(udid)
+    c.ensure_session()  # 빈도·크기 설정은 세션을 만들 때 넣는다
+    s = open_socket(c.target, c.target.get("mjpeg") or 9100, STALL_S)
+    arr: list[float] = []
+    try:
+        gen = read_mjpeg(s)
+        next(gen)  # 연결 직후 한 장은 쌓여 있던 것일 수 있어 세지 않는다
+        end = time.perf_counter() + secs
+        for _ in gen:
+            arr.append(time.perf_counter())
+            if arr[-1] >= end:
+                break
+    except (OSError, StopIteration) as e:
+        raise IosError(f"WDA 화면 흐름을 받지 못했습니다: {type(e).__name__}") from e
+    finally:
+        s.close()
+    if len(arr) < 2:
+        return 0.0, len(arr)
+    return (len(arr) - 1) / (arr[-1] - arr[0]), len(arr)
+
+
+# ---- 케이블 화면 영상(H.264, QuickTime 과 같은 CoreMediaIO·AVFoundation 경로) ----------------------
+# 도우미 앱(native/ios_screen, FastDeviceUseiPhoneScreen.app)이 UDID 가 같은 iPhone 화면 장치만 열어, 바뀐 프레임만
+# JPEG 으로 Unix 소켓에 보낸다. 카메라 권한이 이 앱에 있어야 한다. 실기에서 확인하기 전이라 기본값은 MJPEG 이다
+# (FAST_DEVICE_USE_IOS_SCREEN=h264 로 켠다). 켜지 못하면 H264_RETRY_S 동안 MJPEG 로 받는다.
+SCREEN = os.environ.get("FAST_DEVICE_USE_IOS_SCREEN", "mjpeg")
+SCREEN_APP = Path(__file__).resolve().parents[2] / "native" / "bin" / "FastDeviceUseiPhoneScreen.app"
+# 기본 1(2026-12-31 실기 켬/끔: 멈춘 화면 판정 0/21 → 21/21, 시간 같음). 1 이면 도우미가 relay 크기(frame_size)로 바로 Lanczos 축소하고 색 변환을 하지 않는다. 0 이면 0.3.0 방식
+# (도우미가 1280 기준으로 줄여 sRGB 로 내보내고, 크기가 1화소 다르면 여기서 다시 줄여 JPEG 으로 다시 만든다).
+H264_EXACT = os.environ.get("FAST_DEVICE_USE_IOS_H264_EXACT", "1") != "0"
+H264_START_S = 15.0     # 도우미가 붙고 첫 장을 보내기까지의 상한
+H264_RETRY_S = 60.0
+_H264_FAILED: dict[str, tuple[float, str]] = {}
+
+
 def make_relay(win: dict):
-    """WDA MJPEG 을 받는 relay. relay.Relay 의 폴링 규칙을 그대로 쓰고 받는 부분만 바꾼다."""
+    """iPhone relay. 케이블 기기에 H.264 를 켰고 최근에 실패하지 않았으면 화면 영상, 아니면 WDA MJPEG."""
     if not _RELAY_CLASS:
-        _RELAY_CLASS.append(_relay_class())
+        _RELAY_CLASS.extend(_relay_class())
+    udid = win["serial"]
+    t = read_registry().get(udid) or {}
+    failed = _H264_FAILED.get(udid)
+    if SCREEN == "h264" and t.get("kind") == "usb" and SCREEN_APP.exists():
+        if failed and time.monotonic() - failed[0] < H264_RETRY_S:
+            r = _RELAY_CLASS[0](win)
+            r.note = f"케이블 화면 영상을 쓰지 못해 MJPEG 로 받습니다: {failed[1]}"
+            return r
+        return _RELAY_CLASS[1](win)
     return _RELAY_CLASS[0](win)
 
 
@@ -643,6 +855,11 @@ def _relay_class():
                 img.save(out, "JPEG", quality=85)
                 jpeg = out.getvalue()
             gray = np.asarray(img.convert("L").reduce(4), dtype=np.int16)
+            if EDGE_COLS and gray.shape[1] > 4 * EDGE_COLS:
+                # 오른쪽 끝 띠(스크롤 막대 자리)는 바뀜 판정에서 뺀다. 화면이 넘어간 뒤 막대가 잠깐 나타났다 사라져서
+                # 멈춘 화면 판정이 0.2~0.3초 늦어졌다(실기 측정). 내용이 바뀌면 이 띠 밖도 바뀌므로 놓치지 않는다.
+                gray = gray.copy()
+                gray[:, -EDGE_COLS:] = 0
             return Frame(png=jpeg, win=self.win, scale=want[0] / self.win["bounds"]["width"], gray=gray,
                          mono=mono, fmt="jpeg", size=want)
 
@@ -686,4 +903,114 @@ def _relay_class():
                 if self._sock is not None:
                     self._sock.close()
 
-    return MjpegRelay
+    class H264Relay(relay.Relay):
+        """케이블 화면 영상. 화면이 바뀔 때만 프레임이 온다(complete). 멈춤 판정은 Android 연속 화면과 같다."""
+
+        def __init__(self, win: dict):
+            super().__init__(win, mode="android_stream")
+            self.source = "ios_h264"
+            self.info: dict = {}
+            self._sock: socket.socket | None = None
+            self._srv: socket.socket | None = None
+
+        def start(self):
+            t = threading.Thread(target=self._run_h264, name=f"relay-{self.key}", daemon=True)
+            self._threads.append(t)
+            t.start()
+            return self
+
+        def kick(self, end: float) -> None:
+            return
+
+        def close(self, reason: str) -> None:
+            super().close(reason)
+            for s in (self._sock, self._srv):
+                if s is not None:
+                    try:
+                        s.close()
+                    except OSError:
+                        pass
+
+        def _frame(self, jpeg: bytes, want: tuple[int, int], mono: float):
+            img = Image.open(io.BytesIO(jpeg))
+            if img.size != want:
+                img = img.convert("RGB").resize(want, Image.BILINEAR)
+                out = io.BytesIO()
+                img.save(out, "JPEG", quality=85)
+                jpeg = out.getvalue()
+            gray = np.asarray(img.convert("L").reduce(4), dtype=np.int16)
+            if EDGE_COLS and gray.shape[1] > 4 * EDGE_COLS:
+                gray = gray.copy()
+                gray[:, -EDGE_COLS:] = 0
+            return Frame(png=jpeg, win=self.win, scale=want[0] / self.win["bounds"]["width"], gray=gray,
+                         mono=mono, fmt="jpeg", size=want)
+
+        def _run_h264(self) -> None:
+            import shutil
+            import subprocess
+            import tempfile
+            udid = self.win["serial"]
+            d = tempfile.mkdtemp(prefix="fdu-ios-")
+            path = os.path.join(d, "s")
+            got_first = False
+            try:
+                want = frame_size(client(udid).screen_info())
+                srv = self._srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                srv.bind(path)
+                os.chmod(path, 0o600)
+                srv.listen(1)
+                srv.settimeout(H264_START_S)
+                # LaunchServices 로 띄워야 카메라 권한이 이 도우미 앱의 것으로 쓰인다
+                # 화면 장치의 uniqueID 는 UDID 와 다를 수 있다(실기 확인). 케이블 iPhone 이 한 대뿐일 때만 --single 로
+                # 하나뿐인 iPhone 화면 장치를 쓰게 한다. 여러 대면 어느 장치가 어느 폰인지 알 수 없어 주지 않는다.
+                single = ["--single"] if len(usb_devices()) == 1 else []
+                exact = ["--exact", "--width", str(want[0]), "--height", str(want[1])] if H264_EXACT else []
+                subprocess.run(["open", "-n", str(SCREEN_APP), "--args", "--capture", "--udid", udid, *single, *exact,
+                                "--socket", path, "--out", os.path.join(d, "err.json")], timeout=10, check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    s, _ = srv.accept()
+                except socket.timeout:
+                    err = ""
+                    try:
+                        err = json.loads(Path(d, "err.json").read_text()).get("error", "")
+                    except (OSError, ValueError):
+                        pass
+                    raise IosError(f"화면 도우미가 붙지 않았습니다{(': ' + err) if err else ''}") from None
+                self._sock = s
+                s.settimeout(STALL_S)  # 도우미는 1초마다 살아 있음을 보낸다
+                f = s.makefile("rb")
+                while not self._stop.is_set():
+                    why = self._idle_or_stopped()
+                    if why:
+                        self.close(why)
+                        break
+                    line = f.readline()
+                    if not line:
+                        break
+                    head = json.loads(line)
+                    n = int(head.get("len") or 0)
+                    body = f.read(n) if n else b""
+                    if n == 0:
+                        if isinstance(head.get("info"), dict):  # 첫 프레임의 원본 크기·색 표시(화면 내용 없음)
+                            self.info = head["info"]
+                        continue
+                    if len(body) != n:
+                        break
+                    got_first = True
+                    mono = time.perf_counter() - relay.ANDROID_LAG_S
+                    self._publish(self._frame(body, want, mono), None, time.perf_counter())
+                if not self._stop.is_set():
+                    self.close("케이블 화면 영상이 끝났습니다")
+            except Exception as e:  # noqa: BLE001 - 부른 쪽이 단발 캡처로, 다음 relay 는 MJPEG 로 돌아간다
+                if not self._stop.is_set():
+                    reason = (f"{STALL_S:g}초 동안 화면 영상이 오지 않았습니다" if isinstance(e, socket.timeout)
+                              else f"{type(e).__name__}: {e}"[:200])
+                    if not got_first:
+                        _H264_FAILED[udid] = (time.monotonic(), reason)
+                    self.close(reason)
+            finally:
+                self.close("멈춤")
+                shutil.rmtree(d, ignore_errors=True)
+
+    return MjpegRelay, H264Relay

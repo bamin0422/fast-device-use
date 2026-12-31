@@ -143,6 +143,7 @@
     <span class="chip" id="state" role="status">대기</span>
     <span class="chip" data-chip>입력 지연 <b id="latency">–</b></span>
     <span class="chip" data-chip>화면 갱신 <b id="fps">–</b></span>
+    <span class="chip" data-chip title="AI 조작이 화면을 받는 방식(relay)">AI 화면 <b id="relay">–</b></span>
   </header>
   <div id="stage">
     <div class="empty" id="empty">
@@ -293,6 +294,26 @@ setInterval(async () => {
   if (error) { $("msg").textContent = error; return setState("error"); }
   if (lastFrames !== null) $("fps").textContent = `${frames - lastFrames}/초`;
   lastFrames = frames;
+}, 1000);
+
+// AI 조작이 화면을 받는 방식(relay). 엔진(MCP 서버)이 남긴 상태를 1초마다 읽는다.
+// 예: 「연속 화면(WDA) · 초당 10장 · 끊김 0회」, 끊겼으면 「단발 캡처 · 이유」.
+function relayText(m) {
+  if (m.used === null || m.used === undefined) return "꺼짐(조작할 때 켜짐)";
+  const brk = `끊김 ${m.breaks || 0}회`;
+  if (!m.used) return `${m.label || "단발 캡처"} · ${m.reason || "relay 멈춤"} · ${brk}`;
+  const late = m.age > 3 ? ` · 마지막 화면 ${Math.round(m.age)}초 전` : "";
+  const fps = m.fps_counts === "changes" ? `바뀐 화면 초당 ${m.fps}장` : `초당 ${m.fps}장`;
+  return `${m.label || m.source} · ${fps} · ${brk}${late}`;
+}
+setInterval(async () => {
+  const id = device?.id;
+  if (!id) { $("relay").textContent = "–"; return; }
+  const res = await fetch(`/api/relay?device=${encodeURIComponent(id)}`, { headers }).catch(() => null);
+  if (!res || !res.ok || device?.id !== id) return;
+  const m = await res.json();
+  $("relay").textContent = relayText(m);
+  $("relay").parentElement.title = m.used === false && m.reason ? `relay 를 쓰지 못해 한 장씩 찍습니다: ${m.reason}` : "AI 조작이 화면을 받는 방식(relay)";
 }, 1000);
 
 // AI 조작 표시: 엔진이 남긴 마지막 표시를 읽어 폰 틀에 빛과 커서를 그린다. 조작이 끝나면 끄고,

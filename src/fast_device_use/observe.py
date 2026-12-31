@@ -201,7 +201,8 @@ class Observer:
             else:
                 f, state = r.current(end)
             if f is not None:
-                info = {"used": True, "mode": r.mode, "state": state}
+                # mode 는 멈춤 판정 방식(옛 값 그대로), source·fps·last_frame_ms·breaks 는 받는 방식과 상태다.
+                info = {"used": True, "mode": r.mode, "state": state, **r.stats()}
                 if settle_s is not None and r.complete and state in ("changed", "changed_moving") and r.settle_info:
                     info["quiet_s"] = r.settle_info.get("quiet_s")
                     if "moving_bbox_grid" in r.settle_info:
@@ -229,7 +230,7 @@ class Observer:
                 self.latest = f
         else:
             f = self._fresh(win, max_age_s)
-        return f, {"used": False, "reason": why}
+        return f, relay.fallback_info(win, why)
 
     def observe(self, win: dict, *, include_ax: bool = False, full: bool = False,
                 max_age_s: float = 0.6, settle_s: float | None = None, fallback_sleep: float = 0.15) -> dict:
@@ -271,6 +272,9 @@ class Observer:
         if include_ax:
             res["ax_summary"] = ax_summary(cur.win)
         res["ms"] = round((time.perf_counter() - t0) * 1000)
+        if win.get("platform") == "ios" and info.get("used"):
+            from fast_device_use import ios  # 멈춘 화면의 요소를 다음 동작을 위해 미리 읽는다(바뀌면 버린다)
+            ios.prefetch_elements(win["serial"])
         return res
 
 

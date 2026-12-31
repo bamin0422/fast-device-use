@@ -11,4 +11,40 @@ mkdir -p "$app/MacOS"
 cp native/Info.plist "$app/Info.plist"
 swiftc -O -swift-version 5 native/stt.swift -o "$app/MacOS/fast-device-use-stt"
 codesign -s - -f native/bin/FastDeviceUseSTT.app || echo "경고: 음성 인식 앱 서명에 실패했습니다(음성 입력만 영향)"
+# iPhone 화면 도우미(카메라 권한을 이 앱 이름으로 받는다). 서명이 빌드마다 바뀌면 macOS 가 권한을 다시 물을 수 있으므로,
+# WDA 를 서명한 개발 인증서가 있으면 그것으로 서명한다(FAST_DEVICE_USE_SIGN_ID 로 지정 가능). 10초 안에 끝나지 않으면
+# (키체인 창이 뜬 경우) 멈추고 ad-hoc 으로 한다. 인증서 이름·팀 ID 는 출력하지 않는다.
+scr=native/bin/FastDeviceUseiPhoneScreen.app
+rm -rf "$scr"
+mkdir -p "$scr/Contents/MacOS" "$scr/Contents/Resources"
+cp native/ios_screen/Info.plist "$scr/Contents/Info.plist"
+cp -R native/ios_screen/*.lproj "$scr/Contents/Resources/"
+swiftc -O -swift-version 5 native/ios_screen/main.swift -o "$scr/Contents/MacOS/fast-device-use-iphone-screen"
+sign_id="${FAST_DEVICE_USE_SIGN_ID:-}"
+if [ -z "$sign_id" ]; then
+  wda=$(ls -d "$HOME"/.fast-device-use/ios/build/device/Build/Products/*/WebDriverAgentRunner-Runner.app 2>/dev/null | head -1 || true)
+  if [ -n "$wda" ]; then
+    tmp=$(mktemp -d)
+    if codesign -d --extract-certificates="$tmp/c" "$wda" 2>/dev/null && [ -f "$tmp/c0" ]; then
+      h=$(shasum -a 1 "$tmp/c0" | awk '{print toupper($1)}')
+      security find-identity -v -p codesigning | grep -q "$h" && sign_id="$h"
+    fi
+    rm -rf "$tmp"
+  fi
+fi
+signed=adhoc
+if [ -n "$sign_id" ]; then
+  codesign -s "$sign_id" -f "$scr" >/dev/null 2>&1 &
+  pid=$!
+  i=0
+  while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  if kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+    echo "경고: 개발 인증서 서명이 10초 안에 끝나지 않아 ad-hoc 으로 서명합니다(권한을 다시 물을 수 있습니다)"
+  elif wait "$pid"; then
+    signed=developer
+  fi
+fi
+[ "$signed" = developer ] || codesign -s - -f "$scr" || echo "경고: iPhone 화면 도우미 서명에 실패했습니다"
+echo "iPhone 화면 도우미 서명: $signed"
 echo "빌드 완료: native/bin"
