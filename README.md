@@ -138,6 +138,7 @@ What each technique saves, where it lives in the code, and the full diagram are 
 
 - Windows and Linux have not been checked on real desktops. Scrolling, the action indicator, stopping with Esc, voice and iPhone Mirroring have not been checked on real hardware either.
 - Android 14 and earlier have not been checked.
+- On a cable-connected iPhone, if the screen stays still for more than 0.2 s after typing, the returned screen may not be fully drawn yet. Details are in [docs/IOS.md](docs/IOS.md).
 - While the Android agent runs, other tools that use uiautomator on the same device (Appium, phone-harness and others) do not work, because a device allows only one UiAutomation connection. The agent stops when fast-device-use exits.
 - On Android, when the on-device agent cannot set the text of the focused field (no editable field found, or the app refuses), the text is pasted once through the device clipboard. Nothing is installed on the phone and the default keyboard is not changed; the original clipboard is put back after pasting. In the Settings search box of a real Android 15 phone, the same Korean search term was typed 7 times and came out exactly right all 7 times, with a median of 1.74 s including the typing check. Whether the keyboard app's clipboard history keeps the pasted text has not been checked. Details are in [docs/USAGE.md](docs/USAGE.md#english).
 - `agent_task`, where the model makes its own decisions, and voice input need a source install or extra tools.
