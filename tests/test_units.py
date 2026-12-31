@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import types
+import time
 import unittest
 __import__("os").environ["FAST_DEVICE_USE_FX"] = "0"  # macOS 기본 켬인 조작 효과 창을 시험 중 띄우지 않는다(FxEffects 가 따로 켠다)
 import urllib.error
@@ -131,6 +132,24 @@ class Actions(Patched):
         self.elements.return_value = ("", [{"role": "AXStaticText", "value": "완료"}], {})
         res = self.run_steps({"wait_for": "완료"})
         self.assertEqual(res["done"][0]["via"], "ax")
+
+    def test_wait_for_does_not_block_on_slow_ocr(self):
+        """페이지가 뜨는 동안 OCR 이 몇 초씩 걸려도 접근성 트리에 글자가 나오면 바로 끝낸다(Safari 검색 결과 대기)."""
+        import threading
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.patch(actions, "find_text_on_screen", side_effect=lambda *a: release.wait(5) and None)
+        self.elements.side_effect = [("", [], {}), ("", [], {}), ("", [{"role": "AXLink", "label": "https://a.example"}], {})]
+        t0 = time.monotonic()
+        res = self.run_steps({"wait_for": {"text": "https://", "timeout": 4}})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["done"][0]["via"], "ax")
+        self.assertLess(time.monotonic() - t0, 2.0)
+
+    def test_wait_for_falls_back_to_ocr(self):
+        self.patch(actions, "find_text_on_screen", return_value=(10.0, 10.0))
+        res = self.run_steps({"wait_for": {"text": "그림 속 글자", "timeout": 3}})
+        self.assertEqual(res["done"][0]["via"], "ocr")
 
 
 class RememberedPosition(Patched):

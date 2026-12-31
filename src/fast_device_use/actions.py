@@ -19,6 +19,7 @@ import io
 import json
 import os
 import sys
+import threading
 import time
 
 from PIL import Image
@@ -232,6 +233,10 @@ def text_visible(win: dict, text: str) -> str | None:
     """
     if android_ocr(win):
         return android_text_visible(win, text)
+    return _ax_visible(win, text) or ("ocr" if find_text_on_screen(win, text) else None)
+
+
+def _ax_visible(win: dict, text: str) -> str | None:
     try:
         _, els, _ = driver.window_elements(win["pid"], win["window_id"], query=text, max_elements=200)
         n = text.replace(" ", "").lower()
@@ -240,7 +245,34 @@ def text_visible(win: dict, text: str) -> str | None:
             return "ax"
     except driver.DriverError:
         pass
-    return "ocr" if find_text_on_screen(win, text) else None
+    return None
+
+
+class _OcrWatch:
+    """Mac wait_for 동안 화면 글자 읽기(OCR)를 따로 돌린다.
+
+    창 전체 캡처와 정밀 인식은 한 번에 몇 초가 걸린다(가상 머신에서 2~6초). 같은 줄에서 돌리면 그동안
+    접근성 트리를 다시 보지 못해, 페이지가 이미 떴어도 OCR 이 끝날 때까지 기다린다(Safari 검색 결과 대기 10초 안팎).
+    """
+
+    def __init__(self, win: dict, text: str):
+        self.found: str | None = None
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, args=(win, text), name="fdu-wait-ocr", daemon=True)
+        self._thread.start()
+
+    def _run(self, win: dict, text: str) -> None:
+        while not self._stop.is_set():
+            try:
+                if find_text_on_screen(win, text):
+                    self.found = "ocr"
+                    return
+            except Exception:  # 캡처 실패(창이 닫힘 등)는 다음 차례에 다시 본다
+                pass
+            self._stop.wait(0.25)
+
+    def stop(self) -> None:
+        self._stop.set()
 
 
 # ---- 실행 ----------------------------------------------------------------------
@@ -270,6 +302,7 @@ def _guard_typing(win: dict, spec: dict, baseline_title: str) -> None:
 
 
 WAIT_RECHECK_S = 1.0
+WAIT_AX_RECHECK_S = 0.25  # OCR 을 따로 돌릴 때 접근성 트리를 다시 보는 간격
 BASELINE_S = 1.5  # relay 를 막 띄웠을 때 조작 전 첫 프레임을 기다리는 상한
 FX_GLIDE_MS = int(__import__("os").environ.get("FAST_DEVICE_USE_FX_GLIDE_MS", "220"))
 FX_LINGER_S = 1.0  # 조작이 끝난 뒤 창 빛을 남겨 두는 시간(이어지는 act 사이에 깜박이지 않게)
@@ -411,17 +444,24 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
             deadline = 0  # 아래 반복을 건너뛴다
         r, _ = relay.use(win) if deadline else (None, None)
         seq = r.seq if r else -1
-        while time.monotonic() < deadline:
-            safety.checkpoint()
-            _fx_alive(win)
-            found = text_visible(win, spec["text"])
-            if found:
-                break
-            if r and r.alive:
-                # 화면이 바뀌면 바로 다시 보고, 바뀌지 않으면 WAIT_RECHECK_S 마다 다시 본다(바뀐 양이 작아 relay 가 못 잡는 경우).
-                seq = r.wait_change(seq, min(WAIT_RECHECK_S, max(0.0, deadline - time.monotonic())))
-            else:
-                time.sleep(0.25)
+        # Mac 창은 접근성 트리를 이 줄에서 계속 보고, 느린 OCR 은 따로 돌린다. iOS·Android 는 전과 같다.
+        watch = _OcrWatch(win, spec["text"]) if deadline and not win.get("serial") and not android_ocr(win) else None
+        try:
+            while time.monotonic() < deadline:
+                safety.checkpoint()
+                _fx_alive(win)
+                found = (_ax_visible(win, spec["text"]) or watch.found) if watch else text_visible(win, spec["text"])
+                if found:
+                    break
+                recheck = WAIT_AX_RECHECK_S if watch else WAIT_RECHECK_S
+                if r and r.alive:
+                    # 화면이 바뀌면 바로 다시 보고, 바뀌지 않으면 recheck 마다 다시 본다(바뀐 양이 작아 relay 가 못 잡는 경우).
+                    seq = r.wait_change(seq, min(recheck, max(0.0, deadline - time.monotonic())))
+                else:
+                    time.sleep(0.25)
+        finally:
+            if watch:
+                watch.stop()
         if not found:
             raise ActionError(f"'{spec['text']}' 이 {spec.get('timeout', 8)}초 안에 나타나지 않았습니다.")
         info["via"] = found
