@@ -21,7 +21,8 @@ def facts(text):
     body = re.sub(r"\]\([^)]*\)", "]", body)  # 링크 주소 안의 숫자(앵커, 날짜)는 링크 비교에서 본다
     nums = set(re.findall(r"(?<![\w.\-])\d[\d,]*(?:\.\d+)?(?!\d)", body))
     nums = {n.rstrip(",.") for n in nums}
-    ticks = set(re.findall(r"`[^`\n]+`", body))
+    # 예시 앱 이름(app="체스")은 언어마다 그 언어의 앱 이름을 쓰므로 비교에서 뺀다.
+    ticks = {re.sub(r'app="[^"]*"', 'app="…"', t) for t in re.findall(r"`[^`\n]+`", body)}
     cmds = {line.split("#")[0].strip() for block in code for line in block.splitlines()[1:-1] if line.strip()}
     links = set(re.findall(r"\]\(((?!#)[^)#]+)", text)) | set(re.findall(r"<(https?://[^>]+)>", text))
     links = {re.sub(r"README\.(ko|ja|zh-CN)\.md", "README.md", re.sub(r"docs/media/[^/]+/", "docs/media/*/", l)) for l in links}
@@ -33,9 +34,9 @@ def expected_numbers():
     out = set()
     f = DATA["flow"]
     out |= {str(f["calls_before"]), str(f["calls_after"]), f"{f['tokens_before']:,}", f"{f['tokens_after']:,}"}
-    for r in DATA["bars"]["rows"]:
-        for v in (r["before"], r["after"]):
-            out.add(f"{v:.{r.get('digits', 2)}f}" if r["unit"] == "s" else f"{v:,}")
+    for p in DATA["compare"].values():
+        for r in p.get("rows", []) if isinstance(p, dict) else []:
+            out |= {f"{r['total_s']:.1f}", str(r["ok"]), f"{r['tokens']:,}", f"{r['calls']:g}"}
     s = DATA["settle"]
     out |= {str(s["quiet_s"]), str(s["android_extra_s"])}
     return out

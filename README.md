@@ -92,17 +92,48 @@ fast-device-use serve            # open the printed address in a browser
 
 ## Benchmark results
 
-![Bar chart comparing 0.2.0 and 0.3.0 on a real Android 15 phone. Of 56 steps in four flows, steps where the continuous screen broke went from 17 to 0, and results returned while the screen was changing went from 4 to 0. The four-step mail flow median went from 3.84 s to 3.64 s, and delivering a tap went from 0.119 s to 0.077 s. Each bar is drawn as a share of that row's 0.2.0 value, which is 100%.](docs/media/en/bars.gif)
+fast-device-use was compared with other tools by giving each the same tasks on the same device and the same screens. Devices and tasks differ from platform to platform, so tools are compared only within one platform. AI model response time is left out of every number. Changes between versions and per-round numbers are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md#english).
 
-<!-- android-numbers: must match docs/motion/src/data.json -->
-The Android numbers were measured on 2026-12-30 on a real Android 15 phone over USB, alternating 0.2.0 and 0.3.0 on a Mac with a load average of 5 to 20. The biggest gain is stability. Over 56 steps (four flows run four times each: switching tabs, the calendar, a board list and scrolling the org chart), steps handled by polling or a single capture because the continuous screen broke went from 17 to 0. Results returned while the screen was still changing went from 4 to 0. In five runs of a four-step mail flow, 0.2.0 failed once and 0.3.0 succeeded every time. The failure was a result returned before the screen had stopped. Speed is about the same. The mail flow median was 3.84 s for 0.2.0 (its 4 successful runs) and 3.64 s for 0.3.0, and the median step across the four flows was 0.775 s and 0.769 s. Delivering a tap to the device went from 0.119 s to 0.077 s. The continuous screen is the H.264 video the device sends whenever its screen changes. Devices that cannot provide it fall back to polling, which captures at fixed intervals. Measured in 0.2.0, the polling path was slower than 0.1.2.
+### Android
 
-The four macOS numbers were measured on 2026-12-28 on an Apple M1 with a single test window. Noticing a change went from 280 ms to 28 ms, reading a toast from 986 ms to 127 ms, picking an autocomplete entry from 1,878 ms to 598 ms and pressing a timed button from 1,371 ms to 406 ms. Noticing a change is the median of 20 changes, and the other three are medians of 10 runs. Model response time is not included. Under the same conditions, the timed button was missed 5 times out of 10 before and 0 times after.
+![Bar chart comparing five ways of driving four tasks in the Settings app on an Android emulator. Time for all four tasks: fast-device-use 30.3 s, mobile-mcp 23.5 s, appium-mcp 24.0 s, uiautomator2 23.8 s, and a screencap after every step 22.1 s. Successes out of 20: 9, 16, 18, 15 and 14. Estimated image tokens sent to the model: 5,197, 30,240, 66,465, 107,821 and 11,816. Bars are to scale.](docs/media/en/compare-android.gif)
+
+<!-- compare-android: must match docs/motion/src/data.json -->
+| Tool | Time for all four tasks | Successes out of 20 | Tool calls | Image tokens sent (estimate) |
+|---|---|---|---|---|
+| fast-device-use 0.3.0 | 30.3 s | 9 | 8 | 5,197 |
+| mobile-mcp 1.0.25 | 23.5 s | 16 | 60 | 30,240 |
+| appium-mcp 3.27.0 | 24.0 s | 18 | 58 | 66,465 |
+| uiautomator2 3.17.0 | 23.8 s | 15 | 81 | 107,821 |
+| `adb screencap` after every step | 22.1 s | 14 | 16 | 11,816 |
+
+Measured on 2026-12-31 on an Android 15 emulator, not on a real phone; real phone numbers will be measured again and listed separately. Each tool ran four tasks in the Settings app five times, alternating with the others: typing a search, opening a menu, scrolling a list and a four-step walk through menus. The load average of the Mac was 25 to 136 during the runs. A step ends when the settled screen after the action has been received. Tools that do not wait for the result were polled with their own screenshot call until the screen had not changed for 0.35 s, and every one of those calls and images is counted. The screenshot-after-every-step baseline follows Anthropic's computer use example: wait 2 s after the action, then take one screenshot. A run fails when a returned screen differs from the screen 1.5 s later by more than 2% or the expected screen was not reached.
+
+Under these conditions fast-device-use made the fewest calls and sent the fewest image tokens, but it was the slowest and failed most often. Most failures were screens returned while still changing, because the continuous screen did not settle within 2 s after the tap. Finding a target by text took about 2 s per step, and typing the search took 7 to 9 s. If the other tools sent only the last screenshot of each step to the model, mobile-mcp would send 5,040 tokens, fewer than fast-device-use.
+
+### macOS
+
+<!-- compare-macos: the table and diagram go here when the results arrive -->
+A comparison with cua-driver and with the computer use approach of a screenshot after every step is being measured.
+
+### Windows
+
+<!-- compare-windows -->
+Being measured.
+
+### Linux
+
+<!-- compare-linux -->
+Being measured.
+
+### iPhone
+
+To be measured.
 
 <!-- android-ocr-default: if the default changes, edit only this paragraph in all four READMEs -->
 0.3.0 adds an option for Android to find targets by text with OCR, which reads text from images, before anything else; it is off by default. With `FAST_DEVICE_USE_ANDROID_TEXT=ocr`, one text lookup took about 0.08 s on synthetic screens. It can, however, tap a button that is covered by a dialog or a translucent scrim.
 
-Per-round numbers and measurement conditions are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md#english). The bottleneck analysis is in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). The time breakdown of one Android step is in [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md), and how the phone was measured is in [docs/TESTING.md](docs/TESTING.md).
+The method and the settings used for each tool are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md#english), and the measuring script is [scripts/compare_android.py](scripts/compare_android.py). The bottleneck analysis is in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). The time breakdown of one Android step is in [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md), and how the phone was measured is in [docs/TESTING.md](docs/TESTING.md).
 
 ## Techniques
 

@@ -12,19 +12,18 @@
       "tokens": "Image tokens (estimate)",
       "foot": "Apple M1 macOS, test window, 2026-12-28. Model response time not included."
     },
-    "bars": {
-      "title": "Android, 0.2.0 vs 0.3.0",
-      "before": "0.2.0",
-      "after": "0.3.0",
-      "labels": {
-        "breaks": "Stream broke",
-        "transitional": "Mid-change result",
-        "mail": "Mail, 4 steps",
-        "tap": "Tap delivery"
+    "compare": {
+      "titles": {
+        "android": "Android emulator: four tasks in Settings"
       },
-      "count": "{0} of 56 steps",
-      "scale": "Bar length: each row's 0.2.0 value is 100%.",
-      "foot": "Android 15 phone, USB, 2026-12-30. Top two: 56 steps in 4 flows. Mail: median of 5 runs (0.2.0: 4 successful). Tap: 20 pairs."
+      "time": "Time for all four tasks",
+      "tokens": "Image tokens sent (estimate)",
+      "ok": "{0} of {1} runs succeeded",
+      "seconds": "{0} s",
+      "scale": "Bars are to scale within this chart. Time is the sum of the four task medians; tokens count every screenshot received.",
+      "foots": {
+        "android": "Android 15 emulator, 2026-12-31, 5 alternating runs per tool, load average 25 to 136. Not a real phone. Model response time not included."
+      }
     },
     "settle": {
       "title": "Settle detection after an action",
@@ -53,19 +52,18 @@
       "tokens": "이미지 토큰 (추정)",
       "foot": "Apple M1 macOS 시험 창, 2026-12-28. 모델 응답 시간은 넣지 않았습니다."
     },
-    "bars": {
-      "title": "Android 0.2.0과 0.3.0 비교",
-      "before": "0.2.0",
-      "after": "0.3.0",
-      "labels": {
-        "breaks": "연속 화면 끊김",
-        "transitional": "전환 중 결과",
-        "mail": "메일 4단계",
-        "tap": "누르기 전달"
+    "compare": {
+      "titles": {
+        "android": "Android 에뮬레이터: 설정 앱 네 작업"
       },
-      "count": "56단계 중 {0}",
-      "scale": "막대 길이는 항목마다 0.2.0 값을 100%로 둔 비율입니다.",
-      "foot": "Android 15 실기, USB, 2026-12-30. 위 두 줄: 네 흐름 56단계. 메일: 5회 중앙값(0.2.0은 성공 4회). 누르기: 20쌍."
+      "time": "네 작업 전체 시간",
+      "tokens": "보낸 이미지 토큰 (추정)",
+      "ok": "{1}회 중 {0}회 성공",
+      "seconds": "{0}초",
+      "scale": "막대 길이는 이 도표 안에서 실제 비율입니다. 시간은 네 작업 중앙값의 합이고, 토큰은 받은 스크린샷을 모두 셉니다.",
+      "foots": {
+        "android": "Android 15 에뮬레이터, 2026-12-31, 도구마다 5회 번갈아, 부하 평균 25~136. 실제 폰 값이 아닙니다. 모델 응답 시간은 넣지 않았습니다."
+      }
     },
     "settle": {
       "title": "조작 후 화면 정지 판정",
@@ -94,19 +92,18 @@
       "tokens": "画像トークン（推定）",
       "foot": "Apple M1 macOS のテストウィンドウ、2026-12-28。モデルの応答時間は含みません。"
     },
-    "bars": {
-      "title": "Android 0.2.0 と 0.3.0 の比較",
-      "before": "0.2.0",
-      "after": "0.3.0",
-      "labels": {
-        "breaks": "連続画面の切断",
-        "transitional": "変化途中の結果",
-        "mail": "メール 4 ステップ",
-        "tap": "タップの伝達"
+    "compare": {
+      "titles": {
+        "android": "Android エミュレーター: 設定アプリの 4 作業"
       },
-      "count": "56 ステップ中 {0}",
-      "scale": "棒の長さは各項目の 0.2.0 の値を 100% とした割合です。",
-      "foot": "Android 15 実機、USB、2026-12-30。上の 2 行は 4 つの流れの 56 ステップ。メールは 5 回の中央値（0.2.0 は成功 4 回）。タップは 20 組。"
+      "time": "4 作業の合計時間",
+      "tokens": "送った画像トークン (推定)",
+      "ok": "{1} 回中 {0} 回成功",
+      "seconds": "{0} 秒",
+      "scale": "棒の長さはこの図の中で実際の比率です。時間は 4 作業の中央値の合計、トークンは受け取ったスクリーンショットをすべて数えます。",
+      "foots": {
+        "android": "Android 15 エミュレーター、2026-12-31、ツールごとに 5 回交互、負荷平均 25〜136。実機の値ではありません。モデルの応答時間は含みません。"
+      }
     },
     "settle": {
       "title": "操作後の画面静止判定",
@@ -135,19 +132,18 @@
       "tokens": "图像 token（估算）",
       "foot": "Apple M1 macOS 测试窗口，2026-12-28。不含模型响应时间。"
     },
-    "bars": {
-      "title": "Android 0.2.0 与 0.3.0 对比",
-      "before": "0.2.0",
-      "after": "0.3.0",
-      "labels": {
-        "breaks": "连续画面中断",
-        "transitional": "变化途中的结果",
-        "mail": "邮件 4 步",
-        "tap": "点击传递"
+    "compare": {
+      "titles": {
+        "android": "Android 模拟器：设置应用中的 4 个任务"
       },
-      "count": "56 步中 {0}",
-      "scale": "条形长度以每项的 0.2.0 值为 100%。",
-      "foot": "Android 15 真机，USB，2026-12-30。上两行：4 个流程共 56 步。邮件：5 次中位数（0.2.0 成功 4 次）。点击：20 对。"
+      "time": "4 个任务的总时间",
+      "tokens": "发送的图像 token（估算）",
+      "ok": "{1} 次中成功 {0} 次",
+      "seconds": "{0} 秒",
+      "scale": "条形长度在本图内按实际比例。时间为 4 个任务中位数之和，token 计入收到的所有截图。",
+      "foots": {
+        "android": "Android 15 模拟器，2026-12-31，每个工具交替 5 次，负载平均 25～136。不是真机数值。不含模型响应时间。"
+      }
     },
     "settle": {
       "title": "操作后的画面静止判定",

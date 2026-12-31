@@ -92,17 +92,48 @@ fast-device-use serve            # 用浏览器打开输出的地址
 
 ## 性能测试结果
 
-![在 Android 15 真机上对比 0.2.0 与 0.3.0 的条形图。4 个流程共 56 步中，连续画面中断的步骤从 17 降到 0，在画面变化途中返回的结果从 4 降到 0。邮件 4 步的中位数从 3.84 秒降到 3.64 秒，点击传递从 0.119 秒降到 0.077 秒。条形长度以每项的 0.2.0 值为 100%。](docs/media/zh-CN/bars.gif)
+在同一台设备、同一画面上让各工具执行相同任务，与其他工具进行比较。各平台的设备和任务不同，因此只在同一平台内比较工具。所有数值都不含 AI 模型的响应时间。版本之间的变化和各轮数据见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md#简体中文)。
 
-<!-- android-numbers: 必须与 docs/motion/src/data.json 一致 -->
-Android 数据于 2026-12-30 在通过 USB 连接的 Android 15 真机上测得，在负载均值 5～20 的 Mac 上交替运行 0.2.0 和 0.3.0。改进最大的是稳定性。切换标签页、日历、公告板列表、滚动组织架构图这 4 个流程各跑 4 次，共 56 步，其中因连续画面中断而改用轮询或单次截图的步骤从 17 步降到 0 步。在画面变化途中返回的结果也从 4 个降到 0 个。邮件 4 步流程各跑 5 次，0.2.0 失败 1 次，0.3.0 全部成功。失败的那次是在结果画面停稳前就返回了。速度基本相同：邮件 4 步的中位数 0.2.0 为 3.84 秒（成功的 4 次），0.3.0 为 3.64 秒；4 个流程的单步中位数分别为 0.775 秒和 0.769 秒。把点击传到设备的时间从 0.119 秒缩短到 0.077 秒。连续画面是设备在画面变化时发送的 H.264 视频。无法使用它的设备会退回到按固定间隔截图的轮询方式。在 0.2.0 中测得的轮询路径比 0.1.2 还慢。
+### Android
 
-macOS 的 4 项于 2026-12-28 在 Apple M1 上打开一个测试窗口测得。检测画面变化从 280ms 降到 28ms，读取 Toast 从 986ms 降到 127ms，选择自动补全从 1,878ms 降到 598ms，限时按钮从 1,371ms 降到 406ms。检测画面变化取 20 次变化的中位数，其余 3 项取 10 次的中位数。不含模型响应时间。同样条件下，限时按钮的漏按次数从 10 次中 5 次降到 0 次。
+![在 Android 模拟器上用 5 种方式完成设置应用中 4 个任务的条形图。4 个任务的总时间：fast-device-use 30.3 秒，mobile-mcp 23.5 秒，appium-mcp 24.0 秒，uiautomator2 23.8 秒，每步截一次 screencap 的方式 22.1 秒。20 次中成功 9、16、18、15、14 次。发送给模型的图像 token 估算为 5,197、30,240、66,465、107,821、11,816。条形长度按实际比例。](docs/media/zh-CN/compare-android.gif)
+
+<!-- compare-android: 必须与 docs/motion/src/data.json 一致 -->
+| 工具 | 4 个任务的总时间 | 20 次中成功 | 工具调用 | 发送的图像 token（估算） |
+|---|---|---|---|---|
+| fast-device-use 0.3.0 | 30.3 秒 | 9 | 8 | 5,197 |
+| mobile-mcp 1.0.25 | 23.5 秒 | 16 | 60 | 30,240 |
+| appium-mcp 3.27.0 | 24.0 秒 | 18 | 58 | 66,465 |
+| uiautomator2 3.17.0 | 23.8 秒 | 15 | 81 | 107,821 |
+| 每步 `adb screencap` | 22.1 秒 | 14 | 16 | 11,816 |
+
+2026-12-31 在 Android 15 模拟器上测得，不是真机数值。真机数值将重新测量并另行列出。在设置应用中执行输入搜索词、打开菜单、滚动列表、4 步跳转共 4 个任务，每个工具交替运行 5 次。测量期间 Mac 的负载平均为 25～136。一步在收到操作后已静止的结果画面时结束。不等待结果的工具，用它自己的截图调用反复获取，直到画面 0.35 秒内不再变化，这些调用和图像全部计入。每步截图的方式按照 Anthropic computer use 示例，操作后等待 2 秒再截一张。返回的画面与 1.5 秒后的画面差异超过 2%，或没有到达预期画面，即记为失败。
+
+在这些条件下，fast-device-use 的调用次数和图像量最少，但速度最慢，失败也最多。失败大多是点击后 2 秒内连续画面没有静止，返回了仍在变化的画面。按文字查找目标每步约需 2 秒，输入搜索词需要 7～9 秒。如果其他工具每步只把最后一张截图发给模型，mobile-mcp 发送的 token 为 5,040，少于 fast-device-use。
+
+### macOS
+
+<!-- compare-macos: 收到结果后在此放入表格和图表 -->
+正在测量与 cua-driver 以及每步截图的 computer use 方式的对比。
+
+### Windows
+
+<!-- compare-windows -->
+正在测量。
+
+### Linux
+
+<!-- compare-linux -->
+正在测量。
+
+### iPhone
+
+计划测量。
 
 <!-- android-ocr-default: 默认值改变时，只改四个 README 中的这一段 -->
 0.3.0 为 Android 新增了先用 OCR（从图像中读取文字）按文字查找目标的功能，默认关闭。用 `FAST_DEVICE_USE_ANDROID_TEXT=ocr` 开启后，在合成画面上一次文字查找约 0.08 秒。不过，它可能会点到被对话框或半透明遮罩挡住的按钮。
 
-各轮数据和测量条件见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md#简体中文)。瓶颈分析见 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)。Android 一步操作的耗时拆分见 [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)，真机测量方法见 [docs/TESTING.md](docs/TESTING.md)。
+测量方法和各工具的设置见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md#简体中文)，测量脚本见 [scripts/compare_android.py](scripts/compare_android.py)。瓶颈分析见 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)。Android 一步操作的耗时拆分见 [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)，真机测量方法见 [docs/TESTING.md](docs/TESTING.md)。
 
 ## 所用技术
 

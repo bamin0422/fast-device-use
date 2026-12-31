@@ -112,43 +112,43 @@ export const Flow = ({lang}) => {
 
 /* (나) 측정값 막대 ---------------------------------------------------------------- */
 
-export const Bars = ({lang}) => {
+export const Compare = ({lang, platform}) => {
   const {f, opacity} = useClock();
-  const t = strings[lang].bars;
-  const rows = data.bars.rows;
-  const x0 = 360;
-  const full = 560;
-  const rowH = 84;
-  const y0 = 140;
-  const gap = 24; // space between the stability rows and the speed rows
-  const fmt = (r, v) => (r.unit === 'count' ? fill(t.count, num(v)) : r.unit === 's' ? `${v.toFixed(r.digits ?? 2)} s` : `${num(v)} ms`);
-  const rowY = (i) => y0 + i * rowH + (rows.slice(0, i + 1).some((r) => r.group !== rows[0].group) ? gap : 0);
-  const last = rowY(rows.length - 1) + 62;
+  const t = strings[lang].compare;
+  const p = data.compare[platform];
+  const rows = p.rows;
+  const nameW = 300;
+  const tx0 = 48 + nameW; // time bars
+  const tFull = 330;
+  const kx0 = tx0 + tFull + 150; // image token bars
+  const kFull = 200;
+  const rowH = 70;
+  const y0 = 170;
+  const maxT = Math.max(...rows.map((r) => r.total_s));
+  const maxK = Math.max(...rows.map((r) => r.tokens));
   return (
-    <Frame lang={lang} title={t.title} opacity={opacity}>
-      <div style={{position: 'absolute', right: 48, top: 46, display: 'flex', gap: 24, fontSize: 26, color: SUB, alignItems: 'center'}}>
-        <span style={{width: 22, height: 22, background: BEFORE, borderRadius: 4}} />{t.before}
-        <span style={{width: 22, height: 22, background: AFTER, borderRadius: 4, marginLeft: 8}} />{t.after}
-      </div>
+    <Frame lang={lang} title={t.titles[platform]} opacity={opacity}>
+      <Text x={tx0} y={118} size={24} color={SUB} weight={700}>{t.time}</Text>
+      <Text x={kx0} y={118} size={24} color={SUB} weight={700}>{t.tokens}</Text>
       {rows.map((r, i) => {
-        const y = rowY(i);
-        const at = 8 + i * 18;
-        const gB = interpolate(f, [at, at + 18], [0, 1], CLAMP);
-        const gA = interpolate(f, [at + 10, at + 28], [0, 1], CLAMP);
-        const wA = full * (r.after / r.before);
+        const y = y0 + i * rowH;
+        const at = 8 + i * 14;
+        const g = interpolate(f, [at, at + 22], [0, 1], CLAMP);
+        const color = r.ours ? AFTER : BEFORE;
+        const wT = (tFull * r.total_s) / maxT;
+        const wK = (kFull * r.tokens) / maxK;
         return (
-          <React.Fragment key={r.key}>
-            {i > 0 && r.group !== rows[i - 1].group ? <div style={{position: 'absolute', left: 48, right: 48, top: y - 8 - gap / 2, height: 2, background: LINE, opacity: appear(f, at)}} /> : null}
-            <Text x={48} y={y + 10} size={30} weight={700} o={appear(f, at)}>{t.labels[r.key]}</Text>
-            <div style={{position: 'absolute', left: x0, top: y + 4, height: 26, borderRadius: 5, background: BEFORE, width: full * gB}} />
-            <Text x={x0 + full * gB + 12} y={y} size={26} color={SUB} o={appear(f, at + 12)}>{fmt(r, r.before)}</Text>
-            <div style={{position: 'absolute', left: x0, top: y + 36, height: 26, borderRadius: 5, background: AFTER, width: wA * gA}} />
-            <Text x={x0 + wA * gA + 12} y={y + 32} size={26} weight={700} color={AFTER} o={appear(f, at + 22)}>{fmt(r, r.after)}</Text>
+          <React.Fragment key={r.tool}>
+            <Text x={48} y={y} size={27} weight={r.ours ? 700 : 500} color={r.ours ? AFTER : INK} o={appear(f, at)}>{r.tool}</Text>
+            <Text x={48} y={y + 32} size={20} color={SUB} o={appear(f, at)}>{fill(t.ok, num(r.ok), num(r.runs))}</Text>
+            <div style={{position: 'absolute', left: tx0, top: y + 8, height: 30, borderRadius: 5, background: color, width: wT * g}} />
+            <Text x={tx0 + wT * g + 10} y={y + 6} size={24} weight={r.ours ? 700 : 500} color={r.ours ? AFTER : SUB} o={appear(f, at + 16)}>{fill(t.seconds, r.total_s.toFixed(1))}</Text>
+            <div style={{position: 'absolute', left: kx0, top: y + 8, height: 30, borderRadius: 5, background: color, width: wK * g}} />
+            <Text x={kx0 + wK * g + 10} y={y + 6} size={24} weight={r.ours ? 700 : 500} color={r.ours ? AFTER : SUB} o={appear(f, at + 16)}>{num(r.tokens)}</Text>
           </React.Fragment>
         );
       })}
-      <Text x={48} y={last + 22} w={1104} wrap size={24} color={SUB}>{t.scale}</Text>
-      <Text x={48} y={last + 56} w={1104} wrap size={22} color={SUB}>{t.foot}</Text>
+      <Text x={48} y={y0 + rows.length * rowH + 6} w={1104} wrap size={21} color={SUB}>{`${t.scale} ${t.foots[platform]}`}</Text>
     </Frame>
   );
 };

@@ -7,40 +7,84 @@
     "tokens_before": 35154,
     "tokens_after": 2852
   },
-  "bars": {
-    "source": "fdu-bench flows.jsonl 회차 1~4(네 흐름 56단계), ab4-results.jsonl act 21~25(메일 네 단계), tap 1(20쌍). 2026-12-30 Android 15 실기, USB, 부하 평균 5~20",
-    "rows": [
-      {
-        "key": "breaks",
-        "group": "stability",
-        "before": 17,
-        "after": 0,
-        "unit": "count"
-      },
-      {
-        "key": "transitional",
-        "group": "stability",
-        "before": 4,
-        "after": 0,
-        "unit": "count"
-      },
-      {
-        "key": "mail",
-        "group": "speed",
-        "before": 3.84,
-        "after": 3.64,
-        "unit": "s",
-        "digits": 2
-      },
-      {
-        "key": "tap",
-        "group": "speed",
-        "before": 0.119,
-        "after": 0.077,
-        "unit": "s",
-        "digits": 3
-      }
-    ]
+  "compare": {
+    "_comment": "플랫폼마다 그 플랫폼 안의 도구끼리만 비교합니다. rows가 있는 플랫폼만 도표를 만듭니다.",
+    "android": {
+      "source": "scripts/compare_android.py, Android 15 에뮬레이터(1080x2400), 2026-12-31 11:55~12:27, 도구마다 5회 번갈아, 부하 평균 25.1~136.1. total_s는 네 작업 중앙값의 합, tokens는 단계마다 받은 모든 이미지의 추정 토큰 합(중앙값), ok는 20회 중 성공",
+      "device": "emulator",
+      "date": "2026-12-31",
+      "load_min": 25.1,
+      "load_max": 136.1,
+      "rows": [
+        {
+          "key": "fast-device-use",
+          "tool": "fast-device-use 0.3.0",
+          "ours": true,
+          "total_s": 30.3,
+          "ok": 9,
+          "runs": 20,
+          "calls": 8.0,
+          "tokens": 5197,
+          "last_tokens": 5197
+        },
+        {
+          "key": "mobile-mcp",
+          "tool": "mobile-mcp 1.0.25",
+          "ours": false,
+          "total_s": 23.5,
+          "ok": 16,
+          "runs": 20,
+          "calls": 60,
+          "tokens": 30240,
+          "last_tokens": 5040
+        },
+        {
+          "key": "appium-mcp",
+          "tool": "appium-mcp 3.27.0",
+          "ours": false,
+          "total_s": 24.0,
+          "ok": 18,
+          "runs": 20,
+          "calls": 58,
+          "tokens": 66465,
+          "last_tokens": 11816
+        },
+        {
+          "key": "uiautomator2",
+          "tool": "uiautomator2 3.17.0",
+          "ours": false,
+          "total_s": 23.8,
+          "ok": 15,
+          "runs": 20,
+          "calls": 81,
+          "tokens": 107821,
+          "last_tokens": 11816
+        },
+        {
+          "key": "screencap-every-step",
+          "tool": "screencap",
+          "ours": false,
+          "total_s": 22.1,
+          "ok": 14,
+          "runs": 20,
+          "calls": 16,
+          "tokens": 11816,
+          "last_tokens": 11816
+        }
+      ]
+    },
+    "macos": {
+      "status": "pending"
+    },
+    "windows": {
+      "status": "pending"
+    },
+    "linux": {
+      "status": "pending"
+    },
+    "iphone": {
+      "status": "planned"
+    }
   },
   "settle": {
     "source": "src/fast_device_use/relay.py 기본값 QUIET_S(Mac), ANDROID_LAG_S, SETTLE_MAX_S. src/fast_device_use/settle.py 기본값 QUIET_S(Android 연속 화면). 프레임이 오는 시각은 설명을 위한 예시입니다",
