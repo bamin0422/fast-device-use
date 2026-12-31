@@ -28,6 +28,7 @@ CLICK_GRACE_MS = 500  # 입력 뒤 이 시간 안에 클릭 이벤트가 아직 
 TRANSITION_GRACE_MS = 700  # 클릭 뒤 이 시간 안에 창 전환이 없으면 전환이 없는 클릭(스위치 등)으로 본다
 HINT_MAX_S = float(os.environ.get("FAST_DEVICE_USE_ANDROID_HINT_S", "1.5"))  # 0 이면 보정하지 않는다. 안전 상한
 POLL_S = 0.05
+FRAME_LAG_S = 0.6  # 창 전환 이벤트 뒤 화면 변화가 relay 에 닿기까지 기다리는 상한
 
 
 def pending(ev: dict | None) -> bool:
@@ -59,6 +60,7 @@ def follow(serial: str, r, f, state: str, events=None, clock=time.perf_counter, 
         return f, state, {}
     t0 = clock()
     deadline = t0 + HINT_MAX_S
+    ev = None
     while clock() < deadline:  # 전환이 시작되거나 기다릴 이유가 없어질 때까지
         sleep(POLL_S)
         ev = events(serial)
@@ -68,10 +70,21 @@ def follow(serial: str, r, f, state: str, events=None, clock=time.perf_counter, 
             break
     else:
         return f, state, {"hint": "timeout", "hint_wait_ms": round((clock() - t0) * 1000)}
-    if getattr(r, "changed_at", float("inf")) < t0:  # 그 사이 화면이 바뀌지 않았다. 첫 답을 쓴다
+    if transitioned(ev):
+        # 창 전환 이벤트는 화소 변화보다 조금 먼저 온다. 바뀔 때까지 짧게 기다린다
+        f2, state2 = r.settled(t0, clock(), min(FRAME_LAG_S, max(0.0, deadline - clock())))
+    elif getattr(r, "changed_at", float("-inf")) >= t0:
+        f2, state2 = r.settled(t0, clock(), max(0.0, deadline - clock()))
+    else:  # 전환도 화면 변화도 없었다. 첫 답을 쓴다
         return f, state, {"hint": "none", "hint_wait_ms": round((clock() - t0) * 1000)}
-    f2, state2 = r.settled(t0, clock(), max(0.0, deadline - clock()))
-    info = {"hint": "transition", "hint_wait_ms": round((clock() - t0) * 1000)}
+    info = {"hint": "transition" if transitioned(ev) else "change", "hint_wait_ms": round((clock() - t0) * 1000)}
     if f2 is None or state2 not in ("changed", "changed_moving", "changed_unsettled"):
         return f, state, info
     return f2, state2, info
+
+
+def transitioned(ev: dict | None) -> bool:
+    """마지막 클릭 뒤에 창 전환 이벤트가 왔는가."""
+    events = (ev or {}).get("events") or []
+    clicks = [t for typ, t in events if typ == VIEW_CLICKED]
+    return bool(clicks) and any(typ == WINDOW_STATE_CHANGED and t >= clicks[-1] for typ, t in events)
