@@ -149,6 +149,14 @@ class MacWindowsAndAccessibility(unittest.TestCase):
             self.assertEqual(self.d.pid_at(200, 200), 3)   # Dock 의 화면 크기 창은 건너뛴다
             self.assertEqual(self.d.pid_at(5, 5), 51)      # 작은 알림 배너는 실제로 가린다
 
+    def test_full_screen_agent_overlay_is_not_frontmost(self):
+        overlay = {"kCGWindowOwnerName": "Cua Spacesd", "kCGWindowOwnerPID": 60, "kCGWindowNumber": 90, "kCGWindowName": "",
+                   "kCGWindowLayer": 0, "kCGWindowBounds": {"X": 0, "Y": 0, "Width": 1024, "Height": 768}}
+        with mock.patch.object(self.d.Quartz, "CGWindowListCopyWindowInfo", return_value=[overlay] + self.INFO), \
+                mock.patch.object(self.d, "_is_regular_app", side_effect=lambda pid: pid != 60):
+            self.assertEqual(self.d.frontmost_pid(), 3)
+            self.assertEqual(self.d.pid_at(5, 5), 3)
+
     def test_accessibility_tree_is_searched_breadth_first(self):
         tree = {"app": {"AXWindows": [], "AXRole": "AXApplication", "AXChildren": ["menu", "button"]},
                 "menu": {"AXRole": "AXMenuBar"}, "button": {"AXRole": "AXButton", "AXTitle": "저장"}}

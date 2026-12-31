@@ -265,13 +265,6 @@ def activate(pid: int, timeout: float = 1.0) -> bool:
     return False
 
 
-def frontmost_pid() -> int | None:
-    for w in list_windows(devices=False):
-        if w["layer"] == 0 and w["bounds"]["width"] > 100:
-            return w["pid"]
-    return None
-
-
 # 화면 전체를 덮는 투명 창을 늘 띄워 두는 시스템 프로세스. 이 창은 클릭을 가로채지 않는다.
 # macOS 27 에서는 Dock(layer 20)과 알림 센터(layer 23)가 주 화면 크기의 창을 띄운다.
 _PASS_THROUGH_BUNDLES = {"com.apple.dock", "com.apple.notificationcenterui"}
@@ -282,16 +275,38 @@ def _bundle_id(pid: int) -> str:
     return str(app.bundleIdentifier() or "") if app is not None else ""
 
 
+def _is_regular_app(pid: int) -> bool:
+    """Dock 에 아이콘이 있는 보통 앱인가. 표시창만 띄우는 에이전트(LSUIElement)·배경 프로세스는 아니다."""
+    app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    return app is not None and int(app.activationPolicy()) == 0  # NSApplicationActivationPolicyRegular
+
+
 def _is_pass_through(w: dict) -> bool:
-    """Dock·알림 센터가 띄운 화면 크기 창. 배너처럼 작은 창은 실제로 가리므로 그대로 본다."""
+    """클릭을 받지 않는 화면 크기 표시창.
+
+    Dock·알림 센터의 화면 크기 창(layer 1 이상), 그리고 보통 앱이 아닌 프로세스가 띄운 제목 없는 화면 크기 창
+    (cua Space 의 cua-spacesd 가 layer 0 에 늘 띄워 두는 참가자 커서 표시창 등)이다.
+    배너처럼 작은 창은 실제로 가리므로 그대로 본다.
+    """
     b = w["bounds"]
-    return w["layer"] > 0 and b["width"] >= 800 and b["height"] >= 600 and _bundle_id(w["pid"]) in _PASS_THROUGH_BUNDLES
+    if b["width"] < 800 or b["height"] < 600:
+        return False
+    if w["layer"] > 0 and _bundle_id(w["pid"]) in _PASS_THROUGH_BUNDLES:
+        return True
+    return not w.get("title") and not _is_regular_app(w["pid"])
+
+
+def frontmost_pid() -> int | None:
+    for w in list_windows(devices=False):
+        if w["layer"] == 0 and w["bounds"]["width"] > 100 and not _is_pass_through(w):
+            return w["pid"]
+    return None
 
 
 def pid_at(x: float, y: float) -> int | None:
     """그 좌표에서 클릭을 받을 창의 pid. 시스템 권한 창처럼 위에 뜬 창(layer 1~24)도 본다.
 
-    layer 25 이상(메뉴 막대 항목, 배너 같은 통과 표시창)과 Dock·알림 센터의 화면 크기 투명 창은 건너뛴다.
+    layer 25 이상(메뉴 막대 항목, 배너 같은 통과 표시창)과 화면 크기 표시창(_is_pass_through)은 건너뛴다.
     """
     for w in list_windows(devices=False):
         b = w["bounds"]
