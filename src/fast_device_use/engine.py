@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -27,6 +28,11 @@ STREAM_BIN = safety.ROOT / "native" / "bin" / "fast_device_use_stream"
 H264_BIN = safety.ROOT / "native" / "bin" / "fast_device_use_h264"  # Android 연속 화면(screenrecord H.264) 디코더, macOS 만
 PIX_DELTA = 18
 CHANGE_MIN = 0.001
+# 작은 구역 변화: 화면 전체 비율은 문턱 아래여도, 축소 흑백 TILE×TILE 칸(원본 약 32픽셀) 창 하나에서 TILE_CELLS 칸 넘게
+# 바뀌면 바뀐 것으로 본다. 창은 STEP 칸씩 겹쳐 놓아 타일 경계에 걸친 글자도 한 창에 들어간다.
+# 한 줄 입력의 글자 하나(16칸 안팎)는 넘고, 1픽셀 커서 깜빡임(4칸 안팎)은 넘지 못한다.
+TILE, STEP = 8, 4
+TILE_CELLS = int(os.environ.get("FAST_DEVICE_USE_TILE_CELLS", "10"))
 DESKTOP_KIND = {"darwin": "mac", "win32": "windows"}.get(sys.platform, "linux")
 
 
@@ -74,6 +80,43 @@ def changed(prev: np.ndarray | None, cur: np.ndarray) -> bool:
     if prev is None or prev.shape != cur.shape:
         return True
     return float((np.abs(cur - prev) > PIX_DELTA).mean()) >= CHANGE_MIN
+
+
+def tile_sums(mask: np.ndarray) -> np.ndarray:
+    """바뀐 칸 마스크를 STEP 칸 간격으로 놓은 TILE×TILE 창마다 센다. 결과 [i, j] 는 칸 (STEP*i, STEP*j) 에서 시작하는 창."""
+    h, w = mask.shape
+    gh, gw = -(-h // STEP), -(-w // STEP)
+    pad = np.zeros((gh * STEP + TILE, gw * STEP + TILE), dtype=np.int32)
+    pad[:h, :w] = mask
+    s = np.zeros((pad.shape[0] + 1, pad.shape[1] + 1), dtype=np.int32)
+    s[1:, 1:] = pad.cumsum(0).cumsum(1)
+    ys, xs = np.arange(gh)[:, None] * STEP, np.arange(gw)[None, :] * STEP
+    return s[ys + TILE, xs + TILE] - s[ys, xs + TILE] - s[ys + TILE, xs] + s[ys, xs]
+
+
+def tile_cells(hot: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """tile_sums 격자의 창 마스크를 칸 마스크로 펼친다(창이 덮는 칸 전부)."""
+    blocks = hot.copy()
+    k = TILE // STEP
+    for dy in range(k):
+        for dx in range(k):
+            if dy or dx:
+                blocks[dy:, dx:] |= hot[:hot.shape[0] - dy, :hot.shape[1] - dx]
+    return np.kron(blocks, np.ones((STEP, STEP), dtype=bool))[:shape[0], :shape[1]]
+
+
+def tile_counts(prev: np.ndarray, cur: np.ndarray) -> np.ndarray:
+    return tile_sums(np.abs(cur - prev) > PIX_DELTA)
+
+
+def small_change(prev: np.ndarray | None, cur: np.ndarray, busy: np.ndarray | None = None) -> bool:
+    """화면 전체로는 문턱 아래인 작은 구역 변화가 있는가. busy 는 조작과 무관하게 바뀌던 타일(시계·동영상)이며 뺀다."""
+    if prev is None or prev.shape != cur.shape:
+        return False
+    hot = tile_counts(prev, cur) >= TILE_CELLS
+    if busy is not None and busy.shape == hot.shape:
+        hot &= ~busy
+    return bool(hot.any())
 
 
 def read_frame(pipe) -> tuple[dict, bytes] | None:

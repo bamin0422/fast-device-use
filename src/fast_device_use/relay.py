@@ -36,6 +36,10 @@ SETTLE_MAX_S = float(os.environ.get("FAST_DEVICE_USE_SETTLE_MAX_S", "2"))  # 조
 FIRST_S = 5.0          # relay 를 막 띄웠을 때 첫 프레임을 기다리는 상한
 POLL_S = 0.03          # 폴링 캡처 사이의 쉼
 QUIET_S = 0.3          # 스트림: 마지막 프레임 뒤 이만큼 새 프레임이 없으면 화면이 멈췄다고 본다
+# 작은 구역 변화(engine.small_change)에서 뺄 타일: 조작 밖에서 BUSY_S 안에 바뀐 적이 있는 타일(시계·동영상·로딩 표시).
+# 조작 묶음 시작부터 마지막 단계 뒤 SETTLE_MAX_S + 0.5초까지의 변화는 조작의 결과일 수 있어 세지 않는다.
+# 조작을 쉬지 않고 이어 가면 조작 밖 프레임이 드물어지므로, 한 번 본 시계는 넉넉히 30초 기억한다.
+BUSY_S = float(os.environ.get("FAST_DEVICE_USE_BUSY_S", "30"))
 STREAM_LAG_S = 0.15    # 스트림: 기준 시각 뒤 이만큼 지나도록 프레임이 없으면 그 사이 바뀐 것이 없다고 본다
 ANDROID_STREAM = os.environ.get("FAST_DEVICE_USE_ANDROID_STREAM", "1") != "0"
 ANDROID_LAG_S = 0.25   # Android 연속 화면: 기기 인코딩·USB·디코딩 지연을 넉넉히 잡은 값
@@ -128,6 +132,8 @@ class Relay:
         self._procs: list[subprocess.Popen] = []  # Android 연속 화면: adb, 디코더
         self._threads: list[threading.Thread] = []
         self._prev_gray = None           # 마지막으로 '바뀐' 프레임의 축소 흑백(변화 판정 기준)
+        self._tile_prev = None           # 직전 프레임의 축소 흑백(작은 구역 변화는 프레임 사이로 본다)
+        self._tile_seen = None           # 타일마다 조작 밖에서 바뀐 마지막 시각(작은 구역 변화에서 뺄 타일)
         self._inflight = float("-inf")   # 폴링: 지금 도는 캡처의 시작 시각
         self._kicking = False
         self._ready_cache: tuple | None = None
@@ -187,8 +193,33 @@ class Relay:
         return None
 
     # -- 받기 --
+    def _small(self, gray, checked_at: float, act: tuple[float, float]) -> bool:
+        """직전 프레임과 비교한 작은 구역 변화. 조작 밖의 변화는 그 타일을 BUSY_S 동안 빼도록 적어 둔다."""
+        prev, self._tile_prev = self._tile_prev, gray
+        if prev is None or prev.shape != gray.shape:
+            return False
+        hot = engine.tile_counts(prev, gray) >= engine.TILE_CELLS
+        if self._tile_seen is None or self._tile_seen.shape != hot.shape:
+            self._tile_seen = np.full(hot.shape, float("-inf"))
+        busy = checked_at - self._tile_seen <= BUSY_S
+        start, end = act
+        if not (start - 0.05 <= checked_at <= end + SETTLE_MAX_S + 0.5):
+            self._tile_seen[hot] = checked_at
+        return bool((hot & ~busy).any())
+
+    def busy_tiles(self) -> np.ndarray | None:
+        with self._cond:
+            if self._tile_seen is None:
+                return None
+            return time.perf_counter() - self._tile_seen <= BUSY_S
+
     def _publish(self, frame: Frame, changed: bool | None, checked_at: float) -> None:
-        """changed 가 None 이면 마지막으로 바뀐 프레임과 비교해 정한다."""
+        """changed 가 None 이면 마지막으로 바뀐 프레임과 비교해 정한다.
+
+        화면 전체 비율(engine.CHANGE_MIN)로는 문턱 아래여도 작은 구역 변화(engine.small_change)가 있으면 바뀐 것이다.
+        조작 밖에서 바뀌던 타일(시계·동영상)은 작은 구역 변화에서만 뺀다.
+        """
+        act = action_times(self.win)  # _LOCK 을 _cond 안에서 잡지 않는다
         with self._cond:
             if self.latest is not None and frame.mono < self.latest.mono:
                 return  # 늦게 끝난 옛 캡처(조작 직후 따로 띄운 캡처와 겹친 경우)
@@ -197,8 +228,9 @@ class Relay:
                 self._last_gray = frame.gray
                 if m is not None and self.latest is not None:
                     self.motions.append(m)
+            small = self._small(frame.gray, checked_at, act)  # 스트림도 바쁜 타일은 적어 둔다(observe.diff 가 뺀다)
             if changed is None:
-                changed = engine.changed(self._prev_gray, frame.gray)
+                changed = engine.changed(self._prev_gray, frame.gray) or small
                 if changed:
                     self._prev_gray = frame.gray
             if self.live_since == float("inf"):
@@ -598,6 +630,13 @@ def note_action(win: dict) -> float:
         r.touch()
         r.kick(t)
     return t
+
+
+def busy_tiles(win: dict) -> np.ndarray | None:
+    """그 대상의 relay 가 조작과 무관하게 바뀌는 것을 본 타일(observe.diff 가 작은 구역 변화에서 뺀다)."""
+    with _LOCK:
+        r = _RELAYS.get(key_of(win))
+    return r.busy_tiles() if r is not None else None
 
 
 def action_times(win: dict) -> tuple[float, float]:
