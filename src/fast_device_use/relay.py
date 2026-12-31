@@ -44,9 +44,10 @@ BUSY_S = float(os.environ.get("FAST_DEVICE_USE_BUSY_S", "30"))
 # 않는 조작은 이 신호가 오면 EVENT_QUIET_S 동안 화면이 더 바뀌지 않는지만 보고 끝낸다(2초 상한까지 기다리지 않는다).
 # 그 사이 화면이 바뀌면 보통 판정으로 넘어간다. 끄기: FAST_DEVICE_USE_ACTION_EVENTS=0.
 # 신호 종류마다 조용히 볼 시간이 다르다. 클립보드(Ctrl+C)는 화면이 원래 바뀌지 않는다. 입력란 포커스·글자·커서 뒤에는
-# 자동완성처럼 조금 늦게 뜨는 화면이 있을 수 있어 더 본다. 조작 끝에서 EVENT_WINDOW_S 안에 온 신호만 센다.
+# 자동완성처럼 조금 늦게 뜨는 화면이 있을 수 있어 더 본다. 1.2초는 조작 뒤 1초 늦게 바뀌는 화면까지 잡는 값이다
+# (0.6초로 두면 그런 화면을 놓쳤다). 조작 끝에서 EVENT_WINDOW_S 안에 온 신호만 센다.
 ACTION_EVENTS = os.environ.get("FAST_DEVICE_USE_ACTION_EVENTS", "1") != "0"
-EVENT_QUIET_S = float(os.environ.get("FAST_DEVICE_USE_EVENT_QUIET_S", "0.6"))
+EVENT_QUIET_S = float(os.environ.get("FAST_DEVICE_USE_EVENT_QUIET_S", "1.2"))
 EVENT_QUIET_CLIPBOARD_S = float(os.environ.get("FAST_DEVICE_USE_EVENT_QUIET_CLIPBOARD_S", "0.3"))
 EVENT_WINDOW_S = float(os.environ.get("FAST_DEVICE_USE_EVENT_WINDOW_S", "0.5"))
 

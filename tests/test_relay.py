@@ -296,6 +296,16 @@ class ActionEvents(Base):
         self.assertEqual(state, "changed")
         self.assertEqual(color_of(f), (255, 0, 0))
 
+    def test_change_a_second_after_a_focus_signal_is_returned(self):
+        r = self.ready()
+        start = relay.begin_action(WIN)
+        end = relay.note_action(WIN)
+        relay.note_app_change(WIN["pid"], time.perf_counter(), "focus")
+        self.screen.change(7, "red", delay=1.0)  # 입력란을 누르고 1초 뒤에 바뀌는 화면
+        f, state = r.settled(start, end, 2.0)
+        self.assertEqual(state, "changed")
+        self.assertEqual(color_of(f), (255, 0, 0))
+
     def test_late_change_without_a_signal_is_still_caught(self):
         r = self.ready()
         start = relay.begin_action(WIN)
