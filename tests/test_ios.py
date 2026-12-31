@@ -261,6 +261,52 @@ class Speed(Base):
             self.assertEqual(r.source, "ios_mjpeg")
             self.assertIn("MJPEG", r.note)
 
+    def _fake_helper(self, size):
+        """도우미 앱 대신 소켓에 붙어 정보 줄 하나와 프레임 하나를 보낸다. 받은 실행 인자를 돌려준다."""
+        argv: list[list[str]] = []
+
+        def run(cmd, **_):
+            argv.append(cmd)
+            path = cmd[cmd.index("--socket") + 1]
+
+            def go():
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.connect(path)
+                info = {"info": {"src_w": 1242, "src_h": 2688, "exact": "--exact" in cmd}, "len": 0}
+                body = jpeg("white", size)
+                s.sendall(json.dumps(info).encode() + b"\n" + json.dumps({"seq": 1, "len": len(body)}).encode()
+                          + b"\n" + body)
+                time.sleep(2)
+                s.close()
+            threading.Thread(target=go, daemon=True).start()
+        return argv, run
+
+    def test_h264_exact_asks_helper_for_the_relay_size(self):
+        win = ios.list_devices(fresh=True)[0]
+        ios.write_registry({UDID: {"kind": "usb", "port": self.wda.port, "mjpeg": self.wda.mjpeg_port}})
+        want = ios.frame_size(SCREEN)
+        self.addCleanup(ios._H264_FAILED.clear)
+        for exact in (False, True):
+            argv, run = self._fake_helper(want)
+            with mock.patch.object(ios, "SCREEN", "h264"), mock.patch.object(ios, "H264_EXACT", exact), \
+                    mock.patch.object(ios, "SCREEN_APP", Path(self.tmp.name)), \
+                    mock.patch.object(ios, "usb_devices", lambda *a, **k: [{"udid": UDID, "device_id": 1}]), \
+                    mock.patch.object(ios, "usb_connect",
+                                      lambda u, port, timeout=5.0: socket.create_connection(("127.0.0.1", port), timeout)), \
+                    mock.patch("subprocess.run", side_effect=run):
+                r = ios.make_relay(win)
+                r.start()
+                f, st = r.current(float("-inf"), timeout=5)
+                r.close("시험")
+            self.assertIsNotNone(f, st)
+            self.assertEqual(f.size, want)
+            self.assertEqual(r.info.get("exact"), exact)  # 첫 프레임 정보 줄을 받아 둔다
+            if exact:
+                i = argv[0].index("--exact")
+                self.assertEqual(argv[0][i + 1:i + 5], ["--width", str(want[0]), "--height", str(want[1])])
+            else:
+                self.assertNotIn("--exact", argv[0])
+
 
 class Elements(Base):
     def test_source_is_flattened_without_secret_values(self):

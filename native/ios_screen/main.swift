@@ -66,14 +66,31 @@ func fail(_ msg: String) -> Never {
 }
 
 final class Sink: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
-    let ci = CIContext()
+    let ci: CIContext
     let fd: Int32
     let maxDim: Double
+    // --exact: 부른 쪽이 정한 크기(--width/--height)로 Lanczos 축소하고 색 관리를 끈다. 단발 캡처(WDA PNG → PIL)는
+    // 색 프로필을 보지 않고 값을 그대로 쓰므로, 같은 화면이면 같은 값이 나오게 여기서도 변환하지 않는다.
+    let exact: (w: Double, h: Double)?
     var seq = 0
     var last: [UInt8] = []
+    var told = false
     let lock = NSLock()
 
-    init(fd: Int32, maxDim: Double) { self.fd = fd; self.maxDim = maxDim }
+    init(fd: Int32, maxDim: Double, exact: (w: Double, h: Double)?) {
+        self.fd = fd; self.maxDim = maxDim; self.exact = exact
+        ci = exact == nil ? CIContext() : CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
+    }
+
+    /// 첫 프레임의 원본 크기와 색 표시. 화면 내용은 담지 않는다.
+    func info(_ pixels: CVPixelBuffer) -> [String: Any] {
+        var out: [String: Any] = ["src_w": CVPixelBufferGetWidth(pixels), "src_h": CVPixelBufferGetHeight(pixels),
+                                  "exact": exact != nil]
+        for key in [kCVImageBufferColorPrimariesKey, kCVImageBufferTransferFunctionKey, kCVImageBufferYCbCrMatrixKey] {
+            if let v = CVBufferCopyAttachment(pixels, key, nil) { out[key as String] = "\(v)" }
+        }
+        return out
+    }
 
     func send(_ head: [String: Any], _ body: Data) {
         var data = try! JSONSerialization.data(withJSONObject: head)
@@ -111,15 +128,29 @@ final class Sink: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard let pixels = sb.imageBuffer, changed(pixels) else { return }
+        guard let pixels = sb.imageBuffer else { return }
+        if !told {
+            told = true
+            send(["info": info(pixels), "t": Date().timeIntervalSince1970 * 1000, "len": 0], Data())
+        }
+        guard changed(pixels) else { return }
         var image = CIImage(cvImageBuffer: pixels)
-        let big = max(image.extent.width, image.extent.height)
-        if big > maxDim {
-            let r = maxDim / big
-            image = image.transformed(by: CGAffineTransform(scaleX: r, y: r))
+        if let e = exact {
+            let w = e.w, h = e.h
+            let f = CIFilter(name: "CILanczosScaleTransform")!
+            f.setValue(image, forKey: kCIInputImageKey)
+            f.setValue(h / image.extent.height, forKey: kCIInputScaleKey)
+            f.setValue((w / image.extent.width) / (h / image.extent.height), forKey: kCIInputAspectRatioKey)
+            image = f.outputImage!.cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+        } else {
+            let big = max(image.extent.width, image.extent.height)
+            if big > maxDim {
+                let r = maxDim / big
+                image = image.transformed(by: CGAffineTransform(scaleX: r, y: r))
+            }
         }
         guard let jpeg = ci.jpegRepresentation(
-            of: image, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+            of: image, colorSpace: exact == nil ? CGColorSpace(name: CGColorSpace.sRGB)! : CGColorSpaceCreateDeviceRGB(),
             options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.8]) else { return }
         seq += 1
         send(["seq": seq, "t": Date().timeIntervalSince1970 * 1000, "len": jpeg.count,
@@ -177,7 +208,11 @@ func capture() -> Never {
     let output = AVCaptureVideoDataOutput()
     output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
     output.alwaysDiscardsLateVideoFrames = true
-    let sink = Sink(fd: fd, maxDim: maxDim)
+    var exact: (w: Double, h: Double)? = nil
+    if args.contains("--exact"), let w = Double(arg("--width") ?? ""), let h = Double(arg("--height") ?? ""), w > 0, h > 0 {
+        exact = (w, h)
+    }
+    let sink = Sink(fd: fd, maxDim: maxDim, exact: exact)
     output.setSampleBufferDelegate(sink, queue: DispatchQueue(label: "fast-device-use.iphone-screen"))
     guard session.canAddOutput(output) else { fail("cannot add video output") }
     session.addOutput(output)

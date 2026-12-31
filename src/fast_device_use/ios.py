@@ -726,6 +726,9 @@ def stream_fps(udid: str, secs: float = 1.5) -> tuple[float, int]:
 # (FAST_DEVICE_USE_IOS_SCREEN=h264 로 켠다). 켜지 못하면 H264_RETRY_S 동안 MJPEG 로 받는다.
 SCREEN = os.environ.get("FAST_DEVICE_USE_IOS_SCREEN", "mjpeg")
 SCREEN_APP = Path(__file__).resolve().parents[2] / "native" / "bin" / "FastDeviceUseiPhoneScreen.app"
+# 1 이면 도우미가 relay 크기(frame_size)로 바로 Lanczos 축소하고 색 변환을 하지 않는다. 0 이면 0.3.0 방식
+# (도우미가 1280 기준으로 줄여 sRGB 로 내보내고, 크기가 1화소 다르면 여기서 다시 줄여 JPEG 으로 다시 만든다).
+H264_EXACT = os.environ.get("FAST_DEVICE_USE_IOS_H264_EXACT", "0") != "0"
 H264_START_S = 15.0     # 도우미가 붙고 첫 장을 보내기까지의 상한
 H264_RETRY_S = 60.0
 _H264_FAILED: dict[str, tuple[float, str]] = {}
@@ -840,6 +843,7 @@ def _relay_class():
         def __init__(self, win: dict):
             super().__init__(win, mode="android_stream")
             self.source = "ios_h264"
+            self.info: dict = {}
             self._sock: socket.socket | None = None
             self._srv: socket.socket | None = None
 
@@ -894,7 +898,8 @@ def _relay_class():
                 # 화면 장치의 uniqueID 는 UDID 와 다를 수 있다(실기 확인). 케이블 iPhone 이 한 대뿐일 때만 --single 로
                 # 하나뿐인 iPhone 화면 장치를 쓰게 한다. 여러 대면 어느 장치가 어느 폰인지 알 수 없어 주지 않는다.
                 single = ["--single"] if len(usb_devices()) == 1 else []
-                subprocess.run(["open", "-n", str(SCREEN_APP), "--args", "--capture", "--udid", udid, *single,
+                exact = ["--exact", "--width", str(want[0]), "--height", str(want[1])] if H264_EXACT else []
+                subprocess.run(["open", "-n", str(SCREEN_APP), "--args", "--capture", "--udid", udid, *single, *exact,
                                 "--socket", path, "--out", os.path.join(d, "err.json")], timeout=10, check=True,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 try:
@@ -921,6 +926,8 @@ def _relay_class():
                     n = int(head.get("len") or 0)
                     body = f.read(n) if n else b""
                     if n == 0:
+                        if isinstance(head.get("info"), dict):  # 첫 프레임의 원본 크기·색 표시(화면 내용 없음)
+                            self.info = head["info"]
                         continue
                     if len(body) != n:
                         break
