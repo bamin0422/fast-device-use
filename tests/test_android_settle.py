@@ -15,24 +15,36 @@ CLICK, WIN_STATE = android_settle.VIEW_CLICKED, android_settle.WINDOW_STATE_CHAN
 
 
 class Pending(unittest.TestCase):
-    def test_click_without_window_event_is_pending(self):
-        self.assertTrue(android_settle.pending({"ok": True, "events": [[CLICK, 40]]}))
+    """실기 보정값: 클릭 372ms, WINDOWS_CHANGED 383ms(전환 아님), WINDOW_STATE_CHANGED 532ms."""
 
-    def test_window_event_after_click_is_not_pending(self):
-        self.assertFalse(android_settle.pending({"ok": True, "events": [[CLICK, 40], [WIN_STATE, 700]]}))
+    @staticmethod
+    def ev(since, *events):
+        return {"ok": True, "since_ms": since, "events": [list(e) for e in events]}
 
-    def test_window_event_before_click_does_not_count(self):
-        self.assertTrue(android_settle.pending({"ok": True, "events": [[WIN_STATE, 10], [CLICK, 40]]}))
+    def test_click_without_window_state_is_pending(self):
+        self.assertTrue(android_settle.pending(self.ev(450, (CLICK, 372), (0x400000, 383))))
 
-    def test_no_click_or_no_agent_is_not_pending(self):
-        self.assertFalse(android_settle.pending({"ok": True, "events": [[0x800, 40]]}))
+    def test_window_state_after_click_ends_the_wait(self):
+        self.assertFalse(android_settle.pending(self.ev(560, (CLICK, 372), (0x400000, 383), (WIN_STATE, 532))))
+
+    def test_click_that_opens_nothing_stops_waiting_after_the_grace(self):
+        self.assertFalse(android_settle.pending(self.ev(372 + android_settle.TRANSITION_GRACE_MS, (CLICK, 372))))
+
+    def test_window_state_before_the_click_does_not_count(self):
+        self.assertTrue(android_settle.pending(self.ev(400, (WIN_STATE, 10), (CLICK, 300))))
+
+    def test_click_may_still_come_early_after_the_touch(self):
+        self.assertTrue(android_settle.pending(self.ev(200)))
+        self.assertFalse(android_settle.pending(self.ev(android_settle.CLICK_GRACE_MS)))
+
+    def test_no_agent_is_not_pending(self):
         self.assertFalse(android_settle.pending(None))
 
 
 class Follow(unittest.TestCase):
     def test_settled_answer_is_kept_without_a_pending_click(self):
         r = mock.Mock()
-        out = android_settle.follow("S1", r, "frame", "changed", events=lambda s: {"events": [[WIN_STATE, 5]]})
+        out = android_settle.follow("S1", r, "frame", "changed", events=lambda s: {"since_ms": 900, "events": [[CLICK, 5], [WIN_STATE, 50]]})
         self.assertEqual(out, ("frame", "changed", {}))
         r.settled.assert_not_called()
 
@@ -43,7 +55,7 @@ class Follow(unittest.TestCase):
 
     def test_click_that_opens_nothing_waits_at_most_the_cap(self):
         t = [0.0]
-        out = android_settle.follow("S1", mock.Mock(), "f", "changed", events=lambda s: {"events": [[CLICK, 5]]},
+        out = android_settle.follow("S1", mock.Mock(), "f", "changed", events=lambda s: {"since_ms": 100, "events": [[CLICK, 5]]},
                                     clock=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s))
         self.assertEqual(out[:2], ("f", "changed"))
         self.assertEqual(out[2]["hint"], "timeout")
@@ -77,10 +89,11 @@ class LateTransition(tr.AndroidStream):
         t_next = start + 1.0  # 이 시각부터 기기가 창 전환 이벤트를 보낸다
 
         def events(serial):
+            since = round((time.perf_counter() - start) * 1000)
             ev = [[CLICK, 300]]
             if time.perf_counter() >= t_next:
                 ev.append([WIN_STATE, 1000])
-            return {"ok": True, "events": ev}
+            return {"ok": True, "since_ms": min(since, 900), "events": ev}  # 클릭 뒤 0.7초 안에 전환이 시작된다
 
         f, state = r.settled(start, end, 2.0)
         f, state, info = android_settle.follow("S1", r, f, state, events=events)
@@ -93,7 +106,7 @@ class LateTransition(tr.AndroidStream):
 
         def events(serial):
             calls.append(serial)
-            return {"ok": True, "events": [[CLICK, 300]] + ([[WIN_STATE, 1000]] if len(calls) > 8 else [])}
+            return {"ok": True, "since_ms": 800, "events": [[CLICK, 300]] + ([[WIN_STATE, 900]] if len(calls) > 8 else [])}
 
         with mock.patch("fast_device_use.android.events", side_effect=events):
             res = observe.OBSERVER.observe(tr.AWIN, settle_s=2.0)

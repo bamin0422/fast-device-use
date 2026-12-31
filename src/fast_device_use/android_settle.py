@@ -5,12 +5,14 @@ relay.settled 는 화면이 QUIET_S(0.35초) 동안 멈추면 「바뀌고 멈�
 결과로 돌려준다(실기 측정에서 「연결」을 누른 단계의 실패 대부분이 이 경우였다).
 
 기다리는 시간을 늘리면 모든 단계가 느려진다. 그래서 기기 에이전트가 모아 둔 접근성 이벤트를 본다.
-마지막 입력 뒤에 클릭 이벤트(TYPE_VIEW_CLICKED)가 왔는데 그 뒤로 창이 바뀌었다는 이벤트가 아직 없으면
-「전환이 남아 있다」로 보고, 그때만 HINT_MAX_S 까지 다음 변화를 더 기다린다. 클릭 이벤트가 없거나
-창 이벤트가 이미 왔으면 첫 답을 그대로 쓴다(추가 대기 0).
+입력 뒤 클릭 이벤트(TYPE_VIEW_CLICKED)가 왔는데 그 뒤 창 전환(TYPE_WINDOW_STATE_CHANGED)이 아직 없으면 클릭 뒤
+TRANSITION_GRACE_MS 까지, 클릭 이벤트가 아직 없으면 입력 뒤 CLICK_GRACE_MS 까지 기다린다. 기다리는 동안 화면이
+바뀌었으면 다시 멈출 때까지 기다린 화면을, 바뀌지 않았으면 첫 답을 쓴다. 판정은 기기 시각으로 하므로, 첫 답이
+이 시간보다 늦게 나왔으면 추가 대기는 없다.
 
 한계: 에이전트가 없으면(dump 방식) 이벤트가 없어 이 보정을 하지 않는다. 클릭을 받고도 아무 화면도 띄우지 않는
-요소(스위치 등)는 HINT_MAX_S 동안 창 이벤트를 기다린 뒤 첫 답을 쓴다.
+요소(스위치 등)는 클릭 뒤 TRANSITION_GRACE_MS 까지 기다린다. 앱이 클릭을 0.5초보다 늦게 처리하거나 창 전환을
+0.7초보다 늦게 시작하면 이 보정으로도 잡지 못한다.
 """
 
 from __future__ import annotations
@@ -20,21 +22,27 @@ import time
 
 VIEW_CLICKED = 0x1
 WINDOW_STATE_CHANGED = 0x20
-WINDOWS_CHANGED = 0x400000
-TRANSITION = (WINDOW_STATE_CHANGED, WINDOWS_CHANGED)  # 이 이벤트가 클릭 뒤에 왔으면 전환이 시작된 것이다
-HINT_MAX_S = float(os.environ.get("FAST_DEVICE_USE_ANDROID_HINT_S", "1.5"))  # 0 이면 보정하지 않는다
+# 실기(SM-S901N 설정 「연결」): 손가락이 닿고 372ms 뒤 클릭 이벤트, 11ms 뒤 WINDOWS_CHANGED(누름 효과에 딸린 것, 전환 아님),
+# 532ms 에 WINDOW_STATE_CHANGED(다음 화면). 그래서 전환 신호는 WINDOW_STATE_CHANGED 만 본다.
+CLICK_GRACE_MS = 500  # 입력 뒤 이 시간 안에 클릭 이벤트가 아직 없으면 올 수 있다(앱이 누름 효과 뒤에 클릭을 처리)
+TRANSITION_GRACE_MS = 700  # 클릭 뒤 이 시간 안에 창 전환이 없으면 전환이 없는 클릭(스위치 등)으로 본다
+HINT_MAX_S = float(os.environ.get("FAST_DEVICE_USE_ANDROID_HINT_S", "1.5"))  # 0 이면 보정하지 않는다. 안전 상한
 POLL_S = 0.05
 
 
 def pending(ev: dict | None) -> bool:
-    """events 응답으로 보아 클릭 뒤 전환이 아직 시작하지 않았는가."""
+    """events 응답으로 보아 입력 뒤 화면 전환이 아직 남아 있을 수 있는가. 기기 시각(입력 시작 뒤 ms)으로만 판정한다."""
     if not ev or not ev.get("ok", True):
         return False
     events = ev.get("events") or []
+    since = ev.get("since_ms", 0)
     clicks = [t for typ, t in events if typ == VIEW_CLICKED]
     if not clicks:
+        return since < CLICK_GRACE_MS and not any(typ == WINDOW_STATE_CHANGED for typ, _ in events)
+    c = clicks[-1]
+    if any(typ == WINDOW_STATE_CHANGED and t >= c for typ, t in events):
         return False
-    return not any(typ in TRANSITION and t >= clicks[-1] for typ, t in events)
+    return since < c + TRANSITION_GRACE_MS
 
 
 def follow(serial: str, r, f, state: str, events=None, clock=time.perf_counter, sleep=time.sleep):
@@ -51,7 +59,7 @@ def follow(serial: str, r, f, state: str, events=None, clock=time.perf_counter, 
         return f, state, {}
     t0 = clock()
     deadline = t0 + HINT_MAX_S
-    while clock() < deadline:  # 창 이벤트가 올 때까지(전환이 시작될 때까지)
+    while clock() < deadline:  # 전환이 시작되거나 기다릴 이유가 없어질 때까지
         sleep(POLL_S)
         ev = events(serial)
         if ev is None:
@@ -60,9 +68,10 @@ def follow(serial: str, r, f, state: str, events=None, clock=time.perf_counter, 
             break
     else:
         return f, state, {"hint": "timeout", "hint_wait_ms": round((clock() - t0) * 1000)}
-    left = max(0.0, deadline - clock())
-    f2, state2 = r.settled(t0, clock(), left)
+    if getattr(r, "changed_at", float("inf")) < t0:  # 그 사이 화면이 바뀌지 않았다. 첫 답을 쓴다
+        return f, state, {"hint": "none", "hint_wait_ms": round((clock() - t0) * 1000)}
+    f2, state2 = r.settled(t0, clock(), max(0.0, deadline - clock()))
     info = {"hint": "transition", "hint_wait_ms": round((clock() - t0) * 1000)}
     if f2 is None or state2 not in ("changed", "changed_moving", "changed_unsettled"):
-        return f, state, info  # 창 이벤트는 왔지만 화면은 그대로다(같은 화면 안의 창). 첫 답을 쓴다
+        return f, state, info
     return f2, state2, info
