@@ -205,7 +205,11 @@ class Fallback(Base):
     def test_disabled_relay_keeps_the_old_path(self):
         with mock.patch.object(relay, "ENABLED", False):
             res = observe.OBSERVER.observe(WIN, max_age_s=-1)
-        self.assertEqual(res["relay"], {"used": False, "reason": "relay 를 껐습니다(FAST_DEVICE_USE_RELAY=0)"})
+        # 옛 항목(used, reason)은 그대로 두고 받는 방식과 끊긴 횟수를 더한다(읽는 쪽이 깨지지 않게)
+        self.assertEqual({k: res["relay"][k] for k in ("used", "reason")},
+                         {"used": False, "reason": "relay 를 껐습니다(FAST_DEVICE_USE_RELAY=0)"})
+        self.assertEqual(res["relay"]["source"], "single")
+        self.assertIsInstance(res["relay"]["breaks"], int)
 
 
 class Lifecycle(Base):

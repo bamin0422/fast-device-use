@@ -58,6 +58,7 @@ SOURCE_LABELS = {"ios_mjpeg": "연속 화면(WDA)", "android_stream": "연속 �
 FPS_WINDOW_S = 2.0     # 초당 장수를 셀 때 보는 최근 구간
 STATUS_EVERY_S = 1.0   # 조작 화면이 읽는 상태 파일을 고쳐 쓰는 간격
 _BREAKS: dict[tuple, int] = {}  # 대상 → 이 프로세스에서 relay 가 끊긴 횟수(조용히 멈춘 것은 세지 않는다)
+_BREAKS_LOCK = threading.Lock()  # _LOCK 을 쥔 채로 부르는 곳(use)이 있어 따로 둔다
 
 
 def key_of(win: dict) -> tuple:
@@ -175,7 +176,7 @@ class Relay:
         if first:
             quiet = self.reason in QUIET_REASONS or self.reason in ("멈춤", "종료")
             if not quiet:
-                with _LOCK:
+                with _BREAKS_LOCK:
                     _BREAKS[self.key] = _BREAKS.get(self.key, 0) + 1
             write_status(self.key, {"used": False, "source": "idle" if quiet else "single", "reason": self.reason,
                                     "breaks": breaks(self.key) + self.restarts})
@@ -610,7 +611,7 @@ def use(win: dict) -> tuple[Relay | None, str | None]:
 
 
 def breaks(key: tuple) -> int:
-    with _LOCK:
+    with _BREAKS_LOCK:
         return _BREAKS.get(key, 0)
 
 

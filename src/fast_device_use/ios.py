@@ -309,6 +309,8 @@ def reset_cache() -> None:
     with _LOCK:
         _CACHE.update(at=float("-inf"), devices=[])
         _IDS.clear()
+        _EL_CACHE.clear()
+        _LAST_ROOT.clear()
         clients = list(_CLIENTS.values())
         _CLIENTS.clear()
     for c in clients:
@@ -718,10 +720,30 @@ def stream_fps(udid: str, secs: float = 1.5) -> tuple[float, int]:
     return (len(arr) - 1) / (arr[-1] - arr[0]), len(arr)
 
 
+# ---- 케이블 화면 영상(H.264, QuickTime 과 같은 CoreMediaIO·AVFoundation 경로) ----------------------
+# 도우미 앱(native/ios_screen, FastDeviceUseiPhoneScreen.app)이 UDID 가 같은 iPhone 화면 장치만 열어, 바뀐 프레임만
+# JPEG 으로 Unix 소켓에 보낸다. 카메라 권한이 이 앱에 있어야 한다. 실기에서 확인하기 전이라 기본값은 MJPEG 이다
+# (FAST_DEVICE_USE_IOS_SCREEN=h264 로 켠다). 켜지 못하면 H264_RETRY_S 동안 MJPEG 로 받는다.
+SCREEN = os.environ.get("FAST_DEVICE_USE_IOS_SCREEN", "mjpeg")
+SCREEN_APP = Path(__file__).resolve().parents[2] / "native" / "bin" / "FastDeviceUseiPhoneScreen.app"
+H264_START_S = 15.0     # 도우미가 붙고 첫 장을 보내기까지의 상한
+H264_RETRY_S = 60.0
+_H264_FAILED: dict[str, tuple[float, str]] = {}
+
+
 def make_relay(win: dict):
-    """WDA MJPEG 을 받는 relay. relay.Relay 의 폴링 규칙을 그대로 쓰고 받는 부분만 바꾼다."""
+    """iPhone relay. 케이블 기기에 H.264 를 켰고 최근에 실패하지 않았으면 화면 영상, 아니면 WDA MJPEG."""
     if not _RELAY_CLASS:
-        _RELAY_CLASS.append(_relay_class())
+        _RELAY_CLASS.extend(_relay_class())
+    udid = win["serial"]
+    t = read_registry().get(udid) or {}
+    failed = _H264_FAILED.get(udid)
+    if SCREEN == "h264" and t.get("kind") == "usb" and SCREEN_APP.exists():
+        if failed and time.monotonic() - failed[0] < H264_RETRY_S:
+            r = _RELAY_CLASS[0](win)
+            r.note = f"케이블 화면 영상을 쓰지 못해 MJPEG 로 받습니다: {failed[1]}"
+            return r
+        return _RELAY_CLASS[1](win)
     return _RELAY_CLASS[0](win)
 
 
@@ -812,4 +834,107 @@ def _relay_class():
                 if self._sock is not None:
                     self._sock.close()
 
-    return MjpegRelay
+    class H264Relay(relay.Relay):
+        """케이블 화면 영상. 화면이 바뀔 때만 프레임이 온다(complete). 멈춤 판정은 Android 연속 화면과 같다."""
+
+        def __init__(self, win: dict):
+            super().__init__(win, mode="android_stream")
+            self.source = "ios_h264"
+            self._sock: socket.socket | None = None
+            self._srv: socket.socket | None = None
+
+        def start(self):
+            t = threading.Thread(target=self._run_h264, name=f"relay-{self.key}", daemon=True)
+            self._threads.append(t)
+            t.start()
+            return self
+
+        def kick(self, end: float) -> None:
+            return
+
+        def close(self, reason: str) -> None:
+            super().close(reason)
+            for s in (self._sock, self._srv):
+                if s is not None:
+                    try:
+                        s.close()
+                    except OSError:
+                        pass
+
+        def _frame(self, jpeg: bytes, want: tuple[int, int], mono: float):
+            img = Image.open(io.BytesIO(jpeg))
+            if img.size != want:
+                img = img.convert("RGB").resize(want, Image.BILINEAR)
+                out = io.BytesIO()
+                img.save(out, "JPEG", quality=85)
+                jpeg = out.getvalue()
+            gray = np.asarray(img.convert("L").reduce(4), dtype=np.int16)
+            if EDGE_COLS and gray.shape[1] > 4 * EDGE_COLS:
+                gray = gray.copy()
+                gray[:, -EDGE_COLS:] = 0
+            return Frame(png=jpeg, win=self.win, scale=want[0] / self.win["bounds"]["width"], gray=gray,
+                         mono=mono, fmt="jpeg", size=want)
+
+        def _run_h264(self) -> None:
+            import shutil
+            import subprocess
+            import tempfile
+            udid = self.win["serial"]
+            d = tempfile.mkdtemp(prefix="fdu-ios-")
+            path = os.path.join(d, "s")
+            got_first = False
+            try:
+                want = frame_size(client(udid).screen_info())
+                srv = self._srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                srv.bind(path)
+                os.chmod(path, 0o600)
+                srv.listen(1)
+                srv.settimeout(H264_START_S)
+                # LaunchServices 로 띄워야 카메라 권한이 이 도우미 앱의 것으로 쓰인다
+                subprocess.run(["open", "-n", str(SCREEN_APP), "--args", "--capture", "--udid", udid, "--socket", path,
+                                "--out", os.path.join(d, "err.json")], timeout=10, check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    s, _ = srv.accept()
+                except socket.timeout:
+                    err = ""
+                    try:
+                        err = json.loads(Path(d, "err.json").read_text()).get("error", "")
+                    except (OSError, ValueError):
+                        pass
+                    raise IosError(f"화면 도우미가 붙지 않았습니다{(': ' + err) if err else ''}") from None
+                self._sock = s
+                s.settimeout(STALL_S)  # 도우미는 1초마다 살아 있음을 보낸다
+                f = s.makefile("rb")
+                while not self._stop.is_set():
+                    why = self._idle_or_stopped()
+                    if why:
+                        self.close(why)
+                        break
+                    line = f.readline()
+                    if not line:
+                        break
+                    head = json.loads(line)
+                    n = int(head.get("len") or 0)
+                    body = f.read(n) if n else b""
+                    if n == 0:
+                        continue
+                    if len(body) != n:
+                        break
+                    got_first = True
+                    mono = time.perf_counter() - relay.ANDROID_LAG_S
+                    self._publish(self._frame(body, want, mono), None, time.perf_counter())
+                if not self._stop.is_set():
+                    self.close("케이블 화면 영상이 끝났습니다")
+            except Exception as e:  # noqa: BLE001 - 부른 쪽이 단발 캡처로, 다음 relay 는 MJPEG 로 돌아간다
+                if not self._stop.is_set():
+                    reason = (f"{STALL_S:g}초 동안 화면 영상이 오지 않았습니다" if isinstance(e, socket.timeout)
+                              else f"{type(e).__name__}: {e}"[:200])
+                    if not got_first:
+                        _H264_FAILED[udid] = (time.monotonic(), reason)
+                    self.close(reason)
+            finally:
+                self.close("멈춤")
+                shutil.rmtree(d, ignore_errors=True)
+
+    return MjpegRelay, H264Relay
