@@ -446,6 +446,7 @@ def type_text(win: dict, text: str, seen=None) -> bool | None:
     for ch in text:
         for down in (True, False):
             ev = Quartz.CGEventCreateKeyboardEvent(None, 0, down)
+            Quartz.CGEventSetFlags(ev, 0)   # 새 이벤트는 시스템에 남은 수정 키를 물려받는다. cmd 가 남으면 글자가 단축키가 된다
             Quartz.CGEventKeyboardSetUnicodeString(ev, len(ch.encode("utf-16-le")) // 2, ch)
             _post(ev)
         time.sleep(0.004)
@@ -473,6 +474,17 @@ def press_key(win: dict, key: str, modifiers: list[str] | None = None) -> None:
         ev = Quartz.CGEventCreateKeyboardEvent(None, code, down)
         Quartz.CGEventSetFlags(ev, flags)
         _post(ev)
+    if flags:
+        _release_modifiers()
+
+
+def _release_modifiers() -> None:
+    """수정 키를 실은 키 이벤트를 보내면 시스템 상태에 그 수정 키가 눌린 채 남는다(cmd+L 뒤 글자가 cmd+글자로 바뀌어 사라진다).
+    수정 키를 모두 뗀 flagsChanged 이벤트로 상태를 비운다."""
+    ev = Quartz.CGEventCreate(None)
+    Quartz.CGEventSetType(ev, Quartz.kCGEventFlagsChanged)
+    Quartz.CGEventSetFlags(ev, 0)
+    _post(ev)
 
 
 def scroll(win: dict, direction: str, amount: int = 3) -> None:

@@ -103,6 +103,18 @@ class MacDriver(unittest.TestCase):
         self.d.scroll(WIN, "up")
         self.assertEqual((clicks, self.post.call_count - clicks), (3, 7))
 
+    def test_shortcut_does_not_leave_cmd_held_for_typing(self):
+        # cmd+L 뒤 시스템 상태에 cmd 가 남으면 이어서 친 글자가 cmd+글자 단축키가 되어 사라진다(Safari 주소창)
+        Q = self.d.Quartz
+        with mock.patch.object(Q, "CGEventSetFlags", wraps=Q.CGEventSetFlags) as set_flags:
+            self.d.press_key(WIN, "l", ["cmd"])
+            after_shortcut = self.post.call_args_list[-1].args[0]
+            self.assertEqual(Q.CGEventGetType(after_shortcut), Q.kCGEventFlagsChanged)
+            self.assertEqual(Q.CGEventGetFlags(after_shortcut) & Q.kCGEventFlagMaskCommand, 0)
+            set_flags.reset_mock()
+            self.d.type_text(WIN, "오늘")
+        self.assertEqual([c.args[1] for c in set_flags.call_args_list], [0] * 4)
+
     def test_covered_point_and_unknown_key_send_nothing(self):
         self.pid_at.return_value = 99
         with self.assertRaises(self.d.DriverError):
