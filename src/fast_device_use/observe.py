@@ -203,6 +203,8 @@ class Observer:
             if f is not None:
                 # mode 는 멈춤 판정 방식(옛 값 그대로), source·fps·last_frame_ms·breaks 는 받는 방식과 상태다.
                 info = {"used": True, "mode": r.mode, "state": state, **r.stats()}
+                if state == "changed_event":
+                    info["event"] = r.settle_info.get("event", "")
                 if settle_s is not None and r.complete and state in ("changed", "changed_moving") and r.settle_info:
                     info["quiet_s"] = r.settle_info.get("quiet_s")
                     if "moving_bbox_grid" in r.settle_info:
@@ -255,6 +257,9 @@ class Observer:
                 if g:
                     res["moving_bbox"] = [v * 4 for v in g]  # 축소 흑백 한 칸 = 이미지 4픽셀
                 res["note"] = "화면 일부(moving_bbox)가 계속 움직입니다(로딩 표시·커서 등). 나머지는 멈춘 화면입니다."
+            elif info["state"] == "changed_event":
+                res["note"] = (f"화면은 거의 그대로이고, 앱이 조작을 받았다는 신호({info.get('event', '')})를 받았습니다."
+                               f" 신호 뒤 {relay.event_quiet(info.get('event', '')):g}초 동안 화면이 더 바뀌지 않아 기다림을 끝냈습니다.")
             elif info["state"] == "changed_unsettled":
                 res["note"] = f"화면이 {settle_s:g}초 넘게 계속 바뀌고 있어 그 시점의 화면을 보냅니다."
         if d["changed"] or full:
