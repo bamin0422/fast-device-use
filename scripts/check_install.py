@@ -87,6 +87,9 @@ def main() -> None:
     dex = list(Path(exe).resolve().parent.rglob("fdu_paste.dex"))  # Android 비 ASCII 입력 도우미
     assert dex and dex[0].read_bytes()[:4] == b"dex\n", "fdu_paste.dex 가 설치본에 없습니다"
     print("android paste helper", dex[0].stat().st_size)
+    agent = list(Path(exe).resolve().parent.rglob("fdu-agent.dex"))  # Android 기기 에이전트
+    assert agent and agent[0].read_bytes()[:4] == b"dex\n", "fdu-agent.dex 가 설치본에 없습니다"
+    print("android agent", agent[0].stat().st_size)
 
     server = subprocess.Popen([exe, "serve"], stdout=subprocess.PIPE, text=True, encoding="utf-8")
     try:
