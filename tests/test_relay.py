@@ -178,6 +178,91 @@ class StaleAndUnchanged(Base):
         tree.assert_called_once()
 
 
+class BigScreen:
+    """1200x900 창(축소 흑백 300x225칸). 화면 전체 문턱(0.1% = 68칸)보다 작은 변화를 그린다.
+
+    square: 조작 뒤에 나타나는 16x16 검은 칸(축소 흑백 16칸, 글자 하나 크기)
+    caret: 0.1초마다 깜빡이는 1x16 세로선(4칸 안팎) · clock: 0.3초마다 바뀌는 16x16 칸(시계 숫자)
+    """
+
+    def __init__(self, caret=False, clock=False):
+        self.square = False
+        self.caret, self.clock = caret, clock
+
+    def shot(self, pid, window_id, out, max_dim=None):
+        img = Image.new("RGB", (1200, 900), "white")
+        t = time.perf_counter()
+        if self.square:
+            img.paste((0, 0, 0), (400, 400, 416, 416))
+        if self.caret and int(t / 0.1) % 2:
+            img.paste((0, 0, 0), (200, 200, 201, 216))
+        if self.clock and int(t / 0.3) % 2:
+            img.paste((0, 0, 0), (800, 100, 816, 116))
+        time.sleep(0.01)
+        img.save(out, "PNG")
+        return {"window_title": "doc"}
+
+
+class SmallChange(Base):
+    """한 줄 입력처럼 좁은 변화도 조작 뒤 변화로 잡되, 커서 깜빡임과 시계는 잡지 않는다."""
+
+    def use(self, screen):
+        driver.window_screenshot.side_effect = screen.shot
+        r, _ = relay.use(WIN)
+        r.current(float("-inf"))
+        return r
+
+    def test_one_character_after_the_action_counts_as_changed(self):
+        screen = BigScreen()
+        r = self.use(screen)
+        time.sleep(0.2)
+        start = relay.begin_action(WIN)
+        screen.square = True
+        end = relay.note_action(WIN)
+        f, state = r.settled(start, end, 2.0)
+        self.assertEqual(state, "changed")
+
+    def test_blinking_caret_is_not_a_change(self):
+        r = self.use(BigScreen(caret=True))
+        time.sleep(0.3)
+        start = relay.begin_action(WIN)
+        end = relay.note_action(WIN)
+        _, state = r.settled(start, end, 0.6)
+        self.assertEqual(state, "unchanged")
+
+    def test_clock_that_ticked_before_the_action_is_not_a_change(self):
+        r = self.use(BigScreen(clock=True))
+        time.sleep(1.0)  # 조작 전에 시계가 바뀌는 것을 본다
+        start = relay.begin_action(WIN)
+        end = relay.note_action(WIN)
+        _, state = r.settled(start, end, 1.0)
+        self.assertEqual(state, "unchanged")
+
+    def test_character_next_to_a_ticking_clock_still_counts(self):
+        screen = BigScreen(clock=True)
+        r = self.use(screen)
+        time.sleep(1.0)
+        start = relay.begin_action(WIN)
+        screen.square = True
+        end = relay.note_action(WIN)
+        _, state = r.settled(start, end, 2.0)
+        self.assertEqual(state, "changed")
+
+    def test_act_returns_an_image_of_the_small_change(self):
+        screen = BigScreen()
+        driver.window_screenshot.side_effect = screen.shot
+        server.observe(window_id=7)
+        time.sleep(0.2)
+        threading.Timer(0.1, lambda: setattr(screen, "square", True)).start()
+        out = server.act([{"wait": 0}], window_id=7, observe=True, settle_timeout=2)
+        head = json.loads(out[1])
+        self.assertTrue(head["changed_after_action"])
+        self.assertTrue(head["changed"])
+        self.assertEqual(len(out), 3)  # 결과 JSON, 관찰 JSON, 바뀐 곳 이미지
+        x0, y0, x1, y1 = head["changed_bbox"]
+        self.assertTrue(x0 <= 400 and y0 <= 400 and x1 >= 416 and y1 >= 416 and x1 - x0 <= 64, head["changed_bbox"])
+
+
 class Fallback(Base):
     def test_broken_relay_falls_back_to_single_capture_and_says_so(self):
         r, _ = relay.use(WIN)
@@ -325,7 +410,8 @@ class AndroidStream(Base):
     def setUp(self):
         super().setUp()
         self.screen.color[-1] = "white"
-        tmp = tempfile.TemporaryDirectory()
+        # 멈추는 중인 가짜 adb 가 마지막 기록을 남길 수 있어, 남은 파일 때문에 시험이 실패하지 않게 한다
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
         self.log = self.dir / "adb.log"

@@ -62,7 +62,7 @@ def status() -> str:
 @mcp.tool()
 def list_targets(app: str | None = None) -> str:
     """지금 화면에 보이는 창 목록(앞에서부터)."""
-    wins = [w for w in driver.list_windows(app=app) if w["layer"] == 0 and w["bounds"]["width"] > 300]
+    wins = [w for w in driver.list_windows(app=app) if driver.is_app_window(w)]
     wins.sort(key=lambda w: w["z_index"])
     return json.dumps([{k: w.get(k) for k in ("app_name", "title", "pid", "window_id", "bounds")} for w in wins],
                       ensure_ascii=False)

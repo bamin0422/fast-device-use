@@ -33,7 +33,7 @@ In the table, Verified means it has been run on real hardware. CI means it passe
 | macOS, Intel | 15.0 or later | — | 15 (release build) | Real Intel Macs |
 | Windows | 10 or 11, x64 | — | Windows Server 2025, x64 | Windows 10 and 11 desktops. There is no Arm64 build, and x64 emulation on Arm64 has not been checked |
 | Linux | x86_64, glibc 2.35 or later, X11 session | — | Ubuntu 22.04 (glibc 2.35) under Xvfb | Real desktops. Wayland is not supported. There is no arm64 build |
-| Android device | 5.0 (API 21) or later | 15 (USB, adb) | — | 14 and earlier. Splicing the continuous screen every 180 seconds (the `screenrecord` limit on 13 and earlier) was tested only with a fake helper |
+| Android device | 5.0 (API 21) or later | 15 (USB, adb; Korean and emoji typing checked in the Settings search box) | — | 14 and earlier. Splicing the continuous screen every 180 seconds (the `screenrecord` limit on 13 and earlier) was tested only with a fake helper |
 | iPhone | Through iPhone Mirroring on a Mac, so Apple's requirements apply (macOS 15 or later, iOS 18 or later, Apple silicon or a Mac with the T2 chip, not offered in every region) | — | — | All |
 | iPhone, USB cable (WebDriverAgent) | macOS with Xcode, your own Apple account (building registers the iPhone as a development device) | iPhone XS Max, iOS 18.7.13 (tap, Korean and English typing, scroll, back, opening apps from the home screen, Safari) | — | Other iPhone models and iOS versions |
 | Python (source install) | 3.12 or later | 3.13 (unit tests on macOS) | 3.12 | 3.14 |
@@ -151,7 +151,7 @@ sh scripts/build.sh
 | macOS, Intel | 15.0 이상 | — | 15 (릴리스 빌드) | 실제 Intel Mac |
 | Windows | 10, 11 (x64) | — | Windows Server 2025, x64 | Windows 10·11 데스크톱. Arm64용 빌드는 없고, Arm64의 x64 에뮬레이션도 확인하지 않았습니다 |
 | Linux | x86_64, glibc 2.35 이상, X11 세션 | — | Ubuntu 22.04(glibc 2.35), Xvfb | 실제 데스크톱. Wayland는 지원하지 않습니다. arm64용 빌드는 없습니다 |
-| Android 기기 | 5.0(API 21) 이상 | 15 (USB, adb) | — | 14 이하. 연속 화면을 180초마다 이어 붙이는 동작(13 이하의 `screenrecord` 최대 길이)은 가짜 도우미로만 시험했습니다 |
+| Android 기기 | 5.0(API 21) 이상 | 15 (USB, adb, 한글·이모지 입력은 설정 검색창에서 확인) | — | 14 이하. 연속 화면을 180초마다 이어 붙이는 동작(13 이하의 `screenrecord` 최대 길이)은 가짜 도우미로만 시험했습니다 |
 | iPhone | Mac의 iPhone 미러링을 거치므로 Apple의 조건을 따릅니다(macOS 15 이상, iOS 18 이상, Apple Silicon 또는 T2 칩 Mac, 일부 지역 미제공) | — | — | 전체 |
 | iPhone, 케이블 연결 (WebDriverAgent) | Xcode가 있는 macOS, 본인 Apple 계정(빌드할 때 iPhone이 개발 기기로 등록됨) | iPhone XS Max, iOS 18.7.13 (누르기, 한글·영문 입력, 스크롤, 뒤로, 홈에서 앱 열기, Safari) | — | 다른 iPhone 기종과 iOS 버전 |
 | Python (소스 설치) | 3.12 이상 | 3.13 (macOS 단위 시험) | 3.12 | 3.14 |
@@ -269,7 +269,7 @@ sh scripts/build.sh
 | macOS（Intel） | 15.0 以降 | — | 15（リリースビルド） | 実機の Intel Mac |
 | Windows | 10、11（x64） | — | Windows Server 2025、x64 | Windows 10・11 のデスクトップ。Arm64 版のビルドはなく、Arm64 上の x64 エミュレーションも未確認です |
 | Linux | x86_64、glibc 2.35 以降、X11 セッション | — | Ubuntu 22.04（glibc 2.35）、Xvfb | 実機のデスクトップ。Wayland には対応していません。arm64 版のビルドはありません |
-| Android 端末 | 5.0（API 21）以降 | 15（USB、adb） | — | 14 以前。連続画面を 180 秒ごとにつなぐ動作（13 以前の `screenrecord` の上限）は偽のヘルパーでのみ試験しました |
+| Android 端末 | 5.0（API 21）以降 | 15（USB、adb。韓国語と絵文字の入力は設定の検索欄で確認） | — | 14 以前。連続画面を 180 秒ごとにつなぐ動作（13 以前の `screenrecord` の上限）は偽のヘルパーでのみ試験しました |
 | iPhone | Mac の iPhone ミラーリングを使うため Apple の条件に従います（macOS 15 以降、iOS 18 以降、Apple シリコンまたは T2 チップ搭載 Mac、一部地域では提供なし） | — | — | すべて |
 | iPhone、ケーブル接続（WebDriverAgent） | Xcode のある macOS、自分の Apple アカウント（ビルド時に iPhone が開発用デバイスとして登録される） | iPhone XS Max、iOS 18.7.13（タップ、韓国語・英語の入力、スクロール、戻る、ホームからのアプリ起動、Safari） | — | ほかの iPhone 機種と iOS バージョン |
 | Python（ソースからのインストール） | 3.12 以降 | 3.13（macOS の単体テスト） | 3.12 | 3.14 |
@@ -387,7 +387,7 @@ sh scripts/build.sh
 | macOS（Intel） | 15.0 及以上 | — | 15（发布构建） | 真机 Intel Mac |
 | Windows | 10、11（x64） | — | Windows Server 2025，x64 | Windows 10、11 桌面版。没有 Arm64 构建，也未验证 Arm64 上的 x64 模拟 |
 | Linux | x86_64，glibc 2.35 及以上，X11 会话 | — | Ubuntu 22.04（glibc 2.35），Xvfb | 真实桌面。不支持 Wayland。没有 arm64 构建 |
-| Android 设备 | 5.0（API 21）及以上 | 15（USB，adb） | — | 14 及以下。每 180 秒接续连续画面（13 及以下 `screenrecord` 的上限）只用假辅助程序测试过 |
+| Android 设备 | 5.0（API 21）及以上 | 15（USB，adb；韩文和表情符号输入已在设置搜索框中验证） | — | 14 及以下。每 180 秒接续连续画面（13 及以下 `screenrecord` 的上限）只用假辅助程序测试过 |
 | iPhone | 通过 Mac 的 iPhone 镜像操作，因此须满足 Apple 的条件（macOS 15 及以上、iOS 18 及以上、Apple 芯片或配备 T2 芯片的 Mac，部分地区不提供） | — | — | 全部 |
 | iPhone，数据线连接（WebDriverAgent） | 装有 Xcode 的 macOS，你自己的 Apple 账户（构建时 iPhone 会登记为开发设备） | iPhone XS Max，iOS 18.7.13（点击、韩文和英文输入、滚动、返回、从主屏幕打开应用、Safari） | — | 其他 iPhone 机型和 iOS 版本 |
 | Python（源码安装） | 3.12 及以上 | 3.13（macOS 单元测试） | 3.12 | 3.14 |

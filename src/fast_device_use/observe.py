@@ -2,7 +2,8 @@
 
 속도 장치
 - 해상도 낮추기: 창 캡처를 긴 변 MAX_DIM 픽셀로 받는다.
-- 차분 임계치: 1/4 축소 흑백에서 바뀐 픽셀 비율이 CHANGE_MIN 미만이면 '변화 없음'만 돌려준다(이미지 없음).
+- 차분 임계치: 1/4 축소 흑백에서 바뀐 픽셀 비율이 CHANGE_MIN 미만이고 작은 구역 변화(engine.small_change)도 없으면
+  '변화 없음'만 돌려준다(이미지 없음). 한 줄 입력처럼 좁은 변화는 작은 구역 변화로 잡는다.
 - 바뀐 영역만 잘라 보내기: 변화 상자(bbox)에 여백을 붙여 잘라 낸 PNG 를 넘긴다.
 - relay: 대상마다 계속 도는 relay(relay.py)의 최신 프레임을 쓴다. 조작 결과는 조작 뒤 프레임만 쓴다.
 - 겹쳐 돌리기: relay 를 쓸 수 없을 때만, 조작 직후 다음 프레임 캡처를 백그라운드로 미리 시작한다(prefetch).
@@ -23,7 +24,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from fast_device_use import driver
+from fast_device_use import driver, engine
 
 MAX_DIM = int(os.environ.get("FAST_DEVICE_USE_MAX_DIM", "1280"))
 CHANGE_MIN = float(os.environ.get("FAST_DEVICE_USE_CHANGE_MIN", "0.004"))  # 0.4%
@@ -101,15 +102,24 @@ def capture(win: dict, max_dim: int = MAX_DIM) -> Frame:
                  size=(img.width, img.height))
 
 
-def diff(prev: Frame | None, cur: Frame) -> dict:
-    """{changed, fraction, bbox(이미지 픽셀) | None}"""
+def diff(prev: Frame | None, cur: Frame, busy: np.ndarray | None = None) -> dict:
+    """{changed, fraction, bbox(이미지 픽셀) | None}
+
+    바뀐 비율이 CHANGE_MIN 미만이어도 작은 구역 변화가 있으면 바뀐 것이며, bbox 는 그 타일들만 감싼다.
+    busy 는 조작과 무관하게 바뀌던 타일(relay.busy_tiles)로, 작은 구역 변화에서 뺀다.
+    """
     if prev is None or prev.gray.shape != cur.gray.shape or prev.win["window_id"] != cur.win["window_id"]:
         h, w = cur.gray.shape
         return {"changed": True, "fraction": 1.0, "bbox": [0, 0, w * 4, h * 4], "reason": "first_or_resized"}
     mask = np.abs(cur.gray - prev.gray) > PIX_DELTA
     frac = float(mask.mean())
     if frac < CHANGE_MIN:
-        return {"changed": False, "fraction": round(frac, 5), "bbox": None}
+        hot = engine.tile_sums(mask) >= engine.TILE_CELLS
+        if busy is not None and busy.shape == hot.shape:
+            hot &= ~busy
+        if not hot.any():
+            return {"changed": False, "fraction": round(frac, 5), "bbox": None}
+        mask = mask & engine.tile_cells(hot, mask.shape)
     ys, xs = np.nonzero(mask)
     x0, x1, y0, y1 = xs.min() * 4, (xs.max() + 1) * 4, ys.min() * 4, (ys.max() + 1) * 4
     return {"changed": True, "fraction": round(frac, 5), "bbox": [int(x0), int(y0), int(x1), int(y1)]}
@@ -227,7 +237,8 @@ class Observer:
         t0 = time.perf_counter()
         self.stats["observe_calls"] += 1
         cur, info = self._frame(win, settle_s, max_age_s, fallback_sleep)
-        d = diff(self.reported, cur)
+        from fast_device_use import relay
+        d = diff(self.reported, cur, relay.busy_tiles(cur.win))
         res = {"window": {k: cur.win.get(k) for k in ("pid", "window_id", "app_name", "title", "bounds")},
                "image_scale": round(cur.scale, 4),
                "coords": "x,y 는 전체 창 이미지 픽셀(왼쪽 위 원점). act 에 그대로 넘기면 된다.",

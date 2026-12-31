@@ -63,6 +63,7 @@ def list_windows(app: str | None = None, pid: int | None = None, on_screen_only:
         b = w.get("kCGWindowBounds")
         out.append({"window_id": int(w.get("kCGWindowNumber")), "pid": wpid, "app_name": owner,
                     "title": str(w.get("kCGWindowName") or ""), "layer": int(w.get("kCGWindowLayer")),
+                    "alpha": float(w.get("kCGWindowAlpha", 1.0)),
                     "z_index": len(out),
                     "bounds": {"x": float(b["X"]), "y": float(b["Y"]),
                                "width": float(b["Width"]), "height": float(b["Height"])}})
@@ -343,6 +344,23 @@ def _is_pass_through(w: dict) -> bool:
     if w["layer"] > 0 and _bundle_id(w["pid"]) in _PASS_THROUGH_BUNDLES:
         return True
     return not w.get("title") and not _is_regular_app(w["pid"])
+
+
+# 조작 대상이 될 창의 최소 크기(포인트). 기본 계산기 창(폭 230)은 들고, 툴팁·작은 떠 있는 표시는 뺀다.
+APP_WIN_MIN_W, APP_WIN_MIN_H = 100, 60
+
+
+def is_app_window(w: dict) -> bool:
+    """사람이 조작하는 앱 창인가. 보통 층(layer 0)이고, 보이며(투명 아님), 너무 작지 않고,
+    제목이 있거나 Dock 에 뜨는 일반 앱의 창이어야 한다. 기기(Android·iPhone)는 늘 대상이다."""
+    if w.get("serial"):
+        return True
+    b = w["bounds"]
+    if w.get("layer", 0) != 0 or w.get("alpha", 1.0) <= 0.01:
+        return False
+    if b["width"] < APP_WIN_MIN_W or b["height"] < APP_WIN_MIN_H or _is_pass_through(w):
+        return False
+    return bool(w.get("title")) or _is_regular_app(w["pid"])
 
 
 def frontmost_pid() -> int | None:
