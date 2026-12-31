@@ -240,61 +240,29 @@ class Speed(Base):
             ios.elements(UDID)
             self.assertEqual(len([c for c in self.wda.calls if c[1].startswith("/source")]), n + 1)
 
-    def test_minor_change_is_reused_only_when_tolerant_and_away_from_every_element(self):
-        import numpy as np
-        els = [{"frame": {"x": 0, "y": 100, "w": 200, "h": 40}}]
-        before = np.zeros((200, 100), dtype=np.uint8)
-        clock = before.copy()
-        clock[2:6, 5:15] = 255       # 상태 막대의 작은 변화(포인트 8~24, 20~60): 요소와 떨어져 있다
-        on_el = before.copy()
-        on_el[26:30, 5:15] = 255     # 요소(y 100~140) 위의 작은 변화
-        wide = before.copy()
-        wide[60:200, :] = 255        # 넓은 변화
-        self.assertTrue(ios.minor_change(els, before, clock, 1.0)[0])
-        self.assertEqual(ios.minor_change(els, before, on_el, 1.0)[:3:2], (False, True))
-        self.assertFalse(ios.minor_change(els, before, wide, 1.0)[0])
-        self.assertFalse(ios.minor_change(els, None, clock, 1.0)[0])  # 비교할 수 없으면 쓰지 않는다
-
-    def test_prefetch_log_and_tolerant_reuse_never_survive_an_action(self):
-        import numpy as np
+    def test_prefetch_log_and_a_changed_screen_or_action_drops_it(self):
         state = {"seq": 3, "end": 0.0}
-        before = np.zeros((200, 100), dtype=np.uint8)
-        g = {"gray": before}
         nsrc = lambda: len([c for c in self.wda.calls if c[1].startswith("/source")])
-        for tolerant in (False, True):
-            ios.reset_cache()
-            ios.CACHE_LOG.clear()
-            state.update(seq=3, end=0.0)
-            g["gray"] = before
-            with mock.patch.object(ios, "_relay_state", lambda u: (state["seq"], state["end"])), \
-                    mock.patch.object(ios, "_relay_gray", lambda u: (g["gray"], 1.0)), \
-                    mock.patch.object(ios, "PREFETCH_TOLERANT", tolerant), \
-                    mock.patch.object(ios.Wda, "app_info", lambda self: "com.apple.Preferences"):
-                ios.elements(UDID)
-                self.assertEqual(ios.CACHE_LOG[UDID][-1]["r"], "none:not_called")
-                ios.prefetch_elements(UDID)
-                ios._PREFETCHING[UDID].join(5)
-                els = ios._EL_CACHE[UDID]["els"]
-                # 어느 요소와도 겹치지 않는 맨 아래 한 칸만 바뀐다
-                bottom = max(e["frame"]["y"] + e["frame"]["h"] for e in els)
-                cur = before.copy()
-                row = min(199, int(bottom / 4) + 5)
-                cur[row, 0] = 255
-                g["gray"], state["seq"] = cur, 4
-                n = nsrc()
-                ios.elements(UDID)
-                self.assertGreater(row * 4, bottom + ios.MINOR_PAD)
-                want = "hit_tolerant" if tolerant else "seq"
-                self.assertEqual(ios.CACHE_LOG[UDID][-1]["r"], want)
-                self.assertEqual(nsrc(), n + (0 if want == "hit_tolerant" else 1))
-                # 조작 뒤에는 바뀐 곳이 작아도 반드시 새로 읽는다
-                ios.prefetch_elements(UDID)
-                ios._PREFETCHING[UDID].join(5)
-                state["end"] = time.perf_counter() + 1
-                n = nsrc()
-                ios.elements(UDID)
-                self.assertEqual(ios.CACHE_LOG[UDID][-1]["r"], "action")
-                self.assertEqual(nsrc(), n + 1)
+        ios.reset_cache()
+        ios.CACHE_LOG.clear()
+        with mock.patch.object(ios, "_relay_state", lambda u: (state["seq"], state["end"])), \
+                mock.patch.object(ios.Wda, "app_info", lambda self: "com.apple.Preferences"):
+            ios.elements(UDID)
+            self.assertEqual(ios.CACHE_LOG[UDID][-1]["r"], "none:not_called")
+            ios.prefetch_elements(UDID)
+            ios._PREFETCHING[UDID].join(5)
+            state["seq"] = 4  # 미리 읽은 뒤 화면이 조금이라도 바뀌면 새로 읽는다
+            n = nsrc()
+            ios.elements(UDID)
+            self.assertEqual(ios.CACHE_LOG[UDID][-1]["r"], "seq")
+            self.assertEqual(nsrc(), n + 1)
+            ios.prefetch_elements(UDID)
+            ios._PREFETCHING[UDID].join(5)
+            state["end"] = time.perf_counter() + 1  # 조작 뒤에는 언제나 새로 읽는다
+            n = nsrc()
+            ios.elements(UDID)
+            self.assertEqual(ios.CACHE_LOG[UDID][-1]["r"], "action")
+            self.assertEqual(nsrc(), n + 1)
 
     def test_first_action_keeps_the_prefetch_but_a_wda_touch_drops_it(self):
         from fast_device_use import relay as rl

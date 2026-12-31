@@ -484,14 +484,10 @@ def parse_source(tree: dict) -> list[dict]:
 # 그 뒤 relay 가 바뀐 프레임을 하나도 받지 않았고 조작도 없었을 때만 다시 쓴다. 바뀌었으면 새로 읽는다.
 # 홈 화면과 iOS 27 이상 실기에서는 미리 읽지 않는다(홈 화면에서 /source 를 부르면 WDA 가 끝나는 문제, WDA #1266).
 PREFETCH = os.environ.get("FAST_DEVICE_USE_IOS_PREFETCH", "1") != "0"
-# 켜면 미리 읽은 뒤 바뀐 프레임이 왔어도, 바뀐 곳이 좁고(MINOR_AREA 이하) 미리 읽은 어느 요소와도 겹치지 않으면(시계, 작은
-# 깜박임) 그대로 쓴다. 조작 뒤라면 언제나 새로 읽는다. 기본은 끔(실기 켬/끔 측정 전).
+# 첫 조작 묶음에서는 relay 가 끝난 시각을 시작 시각으로 적는다. 켜면 그 경우 WDA 에 실제로 조작을 보낸 시각을 쓴다.
 TOUCH_CLOCK = os.environ.get("FAST_DEVICE_USE_IOS_TOUCH_CLOCK", "1") != "0"
-PREFETCH_TOLERANT = os.environ.get("FAST_DEVICE_USE_IOS_PREFETCH_TOLERANT", "0") != "0"
-MINOR_AREA = 0.02   # 바뀐 곳을 감싼 상자가 화면에서 차지하는 비율의 상한
-MINOR_PAD = 8.0     # 요소와 겹치는지 볼 때 바뀐 상자에 더하는 여백(포인트)
 HOME_BUNDLES = {"com.apple.springboard"}
-_EL_CACHE: dict[str, dict] = {}     # udid → {"els", "seq", "at", "gray", "scale"}
+_EL_CACHE: dict[str, dict] = {}     # udid → {"els", "seq", "at"}
 _LAST_ROOT: dict[str, str] = {}     # udid → 마지막으로 읽은 트리의 앱 이름(홈 화면 판정)
 _PREFETCHING: dict[str, threading.Thread] = {}
 _PF_STATUS: dict[str, str] = {}     # udid → 마지막 미리 읽기의 결과(담음, 건너뜀 이유)
@@ -525,31 +521,6 @@ def _relay_state(udid: str) -> tuple[int, float] | None:
     return r.seq, max(end, _TOUCHED.get(udid, float("-inf")))
 
 
-def _relay_gray(udid: str):
-    """relay 의 최신 프레임 (1/4 흑백, 이미지 픽셀/포인트). 없으면 (None, 0)."""
-    from fast_device_use import relay
-    r = relay.get({"serial": udid, "platform": "ios"})
-    f = getattr(r, "latest", None) if r is not None else None
-    return (f.gray, f.scale) if f is not None and getattr(f, "gray", None) is not None else (None, 0.0)
-
-
-def minor_change(els: list[dict], before, after, scale: float) -> tuple[bool, float, bool]:
-    """(그대로 써도 되는지, 바뀐 상자의 화면 비율, 요소와 겹치는지). 판단할 수 없으면 쓰지 않는다."""
-    import numpy as np
-    from fast_device_use import engine
-    if before is None or after is None or before.shape != after.shape or scale <= 0:
-        return False, 1.0, True
-    ys, xs = np.nonzero(np.abs(after.astype(np.int16) - before.astype(np.int16)) > engine.PIX_DELTA)
-    if len(ys) == 0:
-        return True, 0.0, False
-    y0, y1, x0, x1 = int(ys.min()), int(ys.max()) + 1, int(xs.min()), int(xs.max()) + 1
-    area = (y1 - y0) * (x1 - x0) / before.size
-    k = 4.0 / scale  # 1/4 흑백 한 칸 → 포인트
-    bx0, by0, bx1, by1 = x0 * k - MINOR_PAD, y0 * k - MINOR_PAD, x1 * k + MINOR_PAD, y1 * k + MINOR_PAD
-    hit = any(e["frame"]["x"] < bx1 and bx0 < e["frame"]["x"] + e["frame"]["w"]
-              and e["frame"]["y"] < by1 and by0 < e["frame"]["y"] + e["frame"]["h"] for e in els)
-    return area <= MINOR_AREA and not hit, round(area, 4), hit
-
 
 def elements(udid: str) -> list[dict]:
     """화면 요소. iOS 27 실기의 홈 화면처럼 WDA 가 트리를 읽다 멈추면 빈 목록(부른 쪽이 OCR 로 찾는다).
@@ -574,13 +545,8 @@ def elements(udid: str) -> list[dict]:
     elif st[0] == hit["seq"]:
         why = "hit"
     else:
-        why = "seq"
-        g, sc = _relay_gray(udid)
-        ok, area, overlap = minor_change(hit["els"], hit.get("gray"), g, sc)
-        info.update(area=area, overlap=overlap)
-        if ok and PREFETCH_TOLERANT:
-            why = "hit_tolerant"
-    if why in ("hit", "hit_tolerant"):
+        why = "seq"      # 미리 읽은 뒤 화면이 바뀌었다
+    if why == "hit":
         _log(udid, r=why, **info)
         return copy.deepcopy(hit["els"])
     _EL_CACHE.pop(udid, None)
@@ -618,7 +584,6 @@ def prefetch_elements(udid: str) -> None:
         _PF_STATUS[udid] = "busy"
         return
     seq0, at = st[0], time.perf_counter()
-    gray0, scale0 = _relay_gray(udid)
     _EL_CACHE.pop(udid, None)
     _PF_STATUS[udid] = "reading"
 
@@ -636,11 +601,10 @@ def prefetch_elements(udid: str) -> None:
         now = _relay_state(udid)
         if not now or now[1] >= at:
             _PF_STATUS[udid] = "action_while_reading"
-        elif now[0] != seq0 and not PREFETCH_TOLERANT:
+        elif now[0] != seq0:
             _PF_STATUS[udid] = "changed_while_reading"
         else:
-            # 너그러운 모드는 읽는 중 바뀌었어도 담는다. 쓸 때 읽기 전 화면(gray0)과 비교해 겹치면 버린다.
-            _EL_CACHE[udid] = {"els": els, "seq": seq0, "at": at, "gray": gray0, "scale": scale0}
+            _EL_CACHE[udid] = {"els": els, "seq": seq0, "at": at}
             _PF_STATUS[udid] = "stored"
     th = threading.Thread(target=run, name=f"ios-prefetch-{short(udid)}", daemon=True)
     _PREFETCHING[udid] = th
