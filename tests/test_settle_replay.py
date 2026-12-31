@@ -38,6 +38,11 @@ PASSED = {
 }
 
 
+# 「연결」 누름(multi 4회차, 맞게 판정): 578ms 누름 물결, 708ms 부터 전체 화면 전환
+CONNECT = [578, 708, 733, 748, 761, 778, 793, 813, 830, 847, 862, 879, 897, 912, 932, 949, 965, 985, 997, 1015, 1028,
+           1049, 1065, 1078, 1098, 1116, 1143]
+
+
 def frame(label: str, mono: float) -> Frame:
     return Frame(png=label.encode(), win=AWIN, scale=1.0, gray=np.zeros((1, 1)), mono=mono, fmt="png")
 
@@ -77,6 +82,10 @@ class Replay(unittest.TestCase):
                 with r._cond:
                     if kind == "down":
                         r.live_since = r.live_at = float("inf")
+                    elif kind == "bar":  # 상태 표시줄만 바뀐 프레임: 바뀜으로는 세지만 움직임에는 넣지 않는다(_publish)
+                        r.changed_at = now
+                        r.latest, r.latest_at = frame(f"bar{ms}", now - r.lag), now
+                        r.seq += 1
                     else:
                         if kind == "up":
                             r.live_since, r.live_at = now - r.lag, now
@@ -112,6 +121,17 @@ class Replay(unittest.TestCase):
         label, state, at = self.settle_after_end(timeout=1.2)
         self.assertEqual(state, "changed_unsettled")
         self.assertLessEqual(at, END_MS + 1200 + TOL_MS)
+
+    def test_change_without_motion_does_not_end_the_wait(self):
+        """조작 뒤 움직임 없이 바뀜만 적힌 프레임(상태 표시줄 등)으로 끝내지 않는다. 뒤이은 전환이 멈출 때까지 기다린다.
+
+        고치기 전에는 그 프레임을 0.64초 무렵 changed 로 돌려주었다(실기 multi 1회차, 1.5초 뒤 화면과 44% 다름).
+        """
+        self.feed([(20, "bar")] + [(t, "motion") for t in CONNECT])
+        want_at, want_label, want_state = expected(CONNECT, relay.SETTLE_MAX_S * 1000)
+        label, state, at = self.settle_after_end()
+        self.assertEqual((label, state), (want_label, want_state))
+        self.assertLessEqual(abs(at - want_at), TOL_MS, f"{at}ms, 기대 {want_at}ms")
 
     def _replay_passed(self, name):
         ms = PASSED[name]

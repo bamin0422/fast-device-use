@@ -568,6 +568,10 @@ class Relay:
                 f = self.latest
                 after_end = f is not None and (f.mono >= end or self._stream_quiet_since(end, now))
                 changed = self.changed_at >= start
+                if changed and self.complete and not any(m.at >= start for m in self.motions):
+                    # Android 연속 화면: 조작 뒤 화면 움직임(상태 표시줄 제외)이 하나도 없으면 바뀐 것이 아니다
+                    # (실기: 「연결」 누름 뒤 움직임 없이 바뀜으로 판정해 전환 전 화면을 0.64초에 돌려줌)
+                    changed = False
                 wake = 0.05  # 새 프레임이 오면 그 전에 깨어난다(notify)
                 ev_done = float("inf")  # 플랫폼 신호를 받았으면, 화면 변화 없이 끝낼 수 있는 시각
                 if ACTION_EVENTS and start > float("-inf") and start <= self.event_at <= end + EVENT_WINDOW_S:
