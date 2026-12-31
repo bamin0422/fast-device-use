@@ -6,7 +6,7 @@
 //   {"k":"move","x":..,"y":..,"ms":220}  {"k":"click","x":..,"y":..}
 //   {"k":"focus","x0":..,"y0":..,"x1":..,"y1":..}  {"k":"unfocus"}  {"k":"step","text":".."}  {"k":"quit"}
 //   {"k":"frame","wid":..,"x0":..,"y0":..,"x1":..,"y1":..}  조작 중인 창 둘레에 파랑·보라 빛을 돌린다(overlay.py 배너와 같은 색).
-//       wid 가 있으면 0.1초마다 그 창 위치를 다시 읽어 따라간다. 창이 사라지면 숨긴다.
+//       wid 가 있으면 1/30초마다 그 창 위치를 다시 읽어 따라간다. 창이 사라지면 숨기고, 그 앱이 맨 앞이 아니면 잠시 숨긴다.
 //   {"k":"unframe","after":1.0}  after 초 뒤 테두리 빛을 숨긴다(그 사이 frame 이 오면 취소).
 // 마지막 명령 뒤 4초가 지나면 커서·테두리·말풍선을 숨긴다. 창 빛은 unframe 또는 frame 뒤 30초에 숨긴다. stdin 이 닫히면 끝난다.
 // 창은 마우스를 통과시키고, observe 는 대상 창 하나만 찍으므로(CGWindowListCreateImage IncludingWindow,
@@ -23,8 +23,12 @@ let BLUE = NSColor(srgbRed: 0x3b / 255.0, green: 0x82 / 255.0, blue: 0xf6 / 255.
 let GLOW_BLUE = NSColor(srgbRed: 0.30, green: 0.55, blue: 1.0, alpha: 1).cgColor
 let GLOW_VIOLET = NSColor(srgbRed: 0.66, green: 0.40, blue: 1.0, alpha: 1).cgColor
 let GLOW_CLEAR = NSColor(srgbRed: 0.4, green: 0.5, blue: 1.0, alpha: 0).cgColor
-let GLOW_PAD: CGFloat = 6     // 창 바깥으로 띄우는 거리
 let GLOW_WIDTH: CGFloat = 3
+// 빛 띠의 안쪽 가장자리가 창 경계에 바로 닿게 한다(예전 6pt 띄움은 창과 따로 노는 것처럼 보였다).
+let GLOW_PAD: CGFloat = GLOW_WIDTH / 2 + 0.5
+// 창 모서리 반경. macOS 26(Tahoe)부터 창 모서리가 크게 둥글어졌다. 빛 띠는 창 바깥으로 PAD 만큼 나가므로 그만큼 더한다.
+let WINDOW_RADIUS: CGFloat = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? 26 : 10
+let CURSOR_BOX: CGFloat = 32  // 커서를 그리는 정사각 캔버스(pt). 끝(클릭 지점)은 (CURSOR_TIP, CURSOR_TIP)
 
 /// 창 둘레를 도는 그라데이션 빛. 바탕은 옅은 고정 띠, 위에 원뿔 그라데이션이 4초에 한 바퀴 돈다.
 final class Glow {
@@ -60,6 +64,11 @@ final class Glow {
         layer.addSublayer(spinBox)
     }
 
+    /// 고해상도 화면에서 선이 흐려지지 않게 모든 하위 레이어를 화면 배율로 그린다.
+    func setScale(_ k: CGFloat) {
+        [layer, base, spinBox, grad, mask].forEach { $0.contentsScale = k }
+    }
+
     func place(_ r: CGRect) {
         let o = r.insetBy(dx: -GLOW_PAD, dy: -GLOW_PAD)
         guard o != rect else { return }
@@ -67,8 +76,9 @@ final class Glow {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         layer.frame = o
         spinBox.frame = layer.bounds
+        let rad = WINDOW_RADIUS + GLOW_PAD - GLOW_WIDTH / 2
         let path = CGPath(roundedRect: layer.bounds.insetBy(dx: GLOW_WIDTH / 2, dy: GLOW_WIDTH / 2),
-                          cornerWidth: 14, cornerHeight: 14, transform: nil)
+                          cornerWidth: rad, cornerHeight: rad, transform: nil)
         base.path = path; mask.path = path
         let side = hypot(o.width, o.height)
         grad.frame = CGRect(x: (o.width - side) / 2, y: (o.height - side) / 2, width: side, height: side)
@@ -83,18 +93,27 @@ final class Glow {
 }
 
 /// 창 번호로 지금 위치(전역 CG 좌표)를 읽는다. 창이 없으면 nil.
-func windowBounds(_ wid: CGWindowID) -> CGRect? {
+func windowBounds(_ wid: CGWindowID) -> CGRect? { windowInfo(wid)?.rect }
+
+/// 창 위치와 주인 pid. 창이 없거나 화면에 없으면 nil.
+func windowInfo(_ wid: CGWindowID) -> (rect: CGRect, pid: pid_t)? {
     guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], wid) as? [[String: Any]],
           let info = list.first, let b = info[kCGWindowBounds as String] as? NSDictionary,
           let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { return nil }
     if let onscreen = info[kCGWindowIsOnscreen as String] as? Bool, !onscreen { return nil }
-    return r
+    let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? 0
+    return (r, pid)
 }
 
-// 끝(0,0)이 클릭 지점인 화살표. 꼭짓점마다 반경을 주어 둥글린다(전체 약 19x28pt).
+let CURSOR_TIP: CGFloat = 4  // 캔버스 안에서 끝이 놓이는 자리(외곽선·그림자가 잘리지 않게 띄운다)
+
+// 끝이 클릭 지점인 화살표(약 16x25pt, macOS 기본 화살표 비율). 꼭짓점 반경은 변 길이의 절반을 넘지 않게
+// 작게 둔다. 예전 값(3~3.5pt)은 짧은 꼬리 변보다 커서 모양이 뭉개지고 끝이 뭉툭하게 찌그러져 보였다.
 func roundedArrow() -> CGPath {
+    let t = CURSOR_TIP
     let pts: [(CGFloat, CGFloat, CGFloat)] = [
-        (1, 1, 3.5), (1, 24, 3), (7, 19, 2), (11.2, 27.5, 3), (15.6, 25.4, 3), (11.6, 17.2, 2), (19, 17, 3.5)]
+        (t, t, 1.2), (t, t + 22, 1.2), (t + 5.2, t + 17.2, 0.8), (t + 9, t + 25.4, 1.2),
+        (t + 12.6, t + 23.8, 1.2), (t + 8.9, t + 15.8, 0.8), (t + 15.8, t + 15.8, 1.2)]
     let p = CGMutablePath()
     let n = pts.count
     let mid = { (a: (CGFloat, CGFloat, CGFloat), b: (CGFloat, CGFloat, CGFloat)) in
@@ -147,15 +166,24 @@ final class Pane {
 
         // AI 커서: 모서리를 모두 둥글린 통통한 화살표, 보라→파랑 대각선 그라데이션, 흰색 2px 외곽선
         let path = roundedArrow()
+        let k = screen.backingScaleFactor
+        root.contentsScale = k
+        // 정사각 캔버스에 그리고, 끝이 position 에 오도록 anchorPoint 를 끝 자리로 둔다.
+        cursor.bounds = CGRect(x: 0, y: 0, width: CURSOR_BOX, height: CURSOR_BOX)
+        cursor.anchorPoint = CGPoint(x: CURSOR_TIP / CURSOR_BOX, y: CURSOR_TIP / CURSOR_BOX)
+        cursor.contentsScale = k
         let fill = CAGradientLayer()
         fill.colors = [VIOLET, BLUE]
         fill.startPoint = CGPoint(x: 0, y: 0)
         fill.endPoint = CGPoint(x: 1, y: 1)
-        fill.frame = CGRect(x: 0, y: 0, width: 22, height: 30)
+        fill.frame = cursor.bounds
+        fill.contentsScale = k
         let fillMask = CAShapeLayer()
         fillMask.path = path
+        fillMask.contentsScale = k
         fill.mask = fillMask
         let outline = CAShapeLayer()
+        outline.contentsScale = k
         outline.path = path
         outline.fillColor = nil
         outline.strokeColor = NSColor.white.cgColor
@@ -168,9 +196,11 @@ final class Pane {
         cursor.shadowOpacity = 0.22; cursor.shadowRadius = 3; cursor.shadowOffset = CGSize(width: 0, height: 1)
         cursor.position = pos
         cursor.opacity = 0
+        glow.setScale(k)
         root.addSublayer(glow.layer)
         root.addSublayer(cursor)
 
+        focus.contentsScale = k
         focus.fillColor = nil
         focus.strokeColor = MINT
         focus.lineWidth = 3
@@ -228,6 +258,7 @@ final class Pane {
         r.strokeColor = VIOLET
         r.lineWidth = 2.5
         r.position = q
+        r.contentsScale = root.contentsScale
         root.insertSublayer(r, below: cursor)
         let scale = CABasicAnimation(keyPath: "transform.scale")
         scale.fromValue = 0.25; scale.toValue = 1.6
@@ -299,11 +330,17 @@ final class FX {
         frameRect = nil; framePane = nil; frameWid = 0; unframeAt = nil
     }
 
-    /// 0.1초마다: 창을 따라가고, 예약된 숨김을 처리한다.
+    /// 1/30초마다: 창을 따라가고, 예약된 숨김을 처리한다.
+    /// 대상 창의 앱이 맨 앞이 아니면 다른 창이 그 위를 덮고 있을 수 있다. 빛은 화면 맨 위 층에 그려지므로
+    /// 덮은 창 위로 테두리가 떠 보이지 않게 그동안은 숨겼다가 다시 앞에 오면 보인다.
     func followFrame() {
         if let t = unframeAt, Date() >= t { clearFrame(); return }
         guard frameRect != nil, frameWid != 0 else { return }
-        if let r = windowBounds(frameWid) { if r != frameRect { placeFrame(r) } } else { clearFrame() }
+        guard let w = windowInfo(frameWid) else { clearFrame(); return }
+        if w.rect != frameRect { placeFrame(w.rect) }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let visible = front == nil || front == w.pid
+        if let p = framePane, (p.glow.layer.opacity > 0) != visible { p.glow.show(visible) }
     }
 
     func rebuild() {
@@ -382,7 +419,7 @@ app.setActivationPolicy(.accessory)
 let fx = FX()
 NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in fx.rebuild() }
 Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in fx.idleCheck() }
-Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in fx.followFrame() }
+Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { _ in fx.followFrame() }
 DispatchQueue.global().async {
     while let line = readLine() {
         guard let data = line.data(using: .utf8),
