@@ -792,9 +792,9 @@ def stream_fps(udid: str, secs: float = 1.5) -> tuple[float, int]:
 # (FAST_DEVICE_USE_IOS_SCREEN=h264 로 켠다). 켜지 못하면 H264_RETRY_S 동안 MJPEG 로 받는다.
 SCREEN = os.environ.get("FAST_DEVICE_USE_IOS_SCREEN", "mjpeg")
 SCREEN_APP = Path(__file__).resolve().parents[2] / "native" / "bin" / "FastDeviceUseiPhoneScreen.app"
-# 1 이면 도우미가 relay 크기(frame_size)로 바로 Lanczos 축소하고 색 변환을 하지 않는다. 0 이면 0.3.0 방식
+# 기본 1(2026-12-31 실기 켬/끔: 멈춘 화면 판정 0/21 → 21/21, 시간 같음). 1 이면 도우미가 relay 크기(frame_size)로 바로 Lanczos 축소하고 색 변환을 하지 않는다. 0 이면 0.3.0 방식
 # (도우미가 1280 기준으로 줄여 sRGB 로 내보내고, 크기가 1화소 다르면 여기서 다시 줄여 JPEG 으로 다시 만든다).
-H264_EXACT = os.environ.get("FAST_DEVICE_USE_IOS_H264_EXACT", "0") != "0"
+H264_EXACT = os.environ.get("FAST_DEVICE_USE_IOS_H264_EXACT", "1") != "0"
 H264_START_S = 15.0     # 도우미가 붙고 첫 장을 보내기까지의 상한
 H264_RETRY_S = 60.0
 _H264_FAILED: dict[str, tuple[float, str]] = {}
