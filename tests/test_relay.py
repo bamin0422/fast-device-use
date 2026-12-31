@@ -325,7 +325,8 @@ class AndroidStream(Base):
     def setUp(self):
         super().setUp()
         self.screen.color[-1] = "white"
-        tmp = tempfile.TemporaryDirectory()
+        # 멈추는 중인 가짜 adb 가 마지막 기록을 남길 수 있어, 남은 파일 때문에 시험이 실패하지 않게 한다
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
         self.log = self.dir / "adb.log"
