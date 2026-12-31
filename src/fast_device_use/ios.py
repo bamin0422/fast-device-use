@@ -24,6 +24,7 @@ import socket
 import struct
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 HOME = Path(os.environ.get("FAST_DEVICE_USE_IOS_HOME") or Path.home() / ".fast-device-use" / "ios")
@@ -311,6 +312,7 @@ def reset_cache() -> None:
         _IDS.clear()
         _EL_CACHE.clear()
         _LAST_ROOT.clear()
+        _PF_STATUS.clear()
         clients = list(_CLIENTS.values())
         _CLIENTS.clear()
     for c in clients:
@@ -466,10 +468,21 @@ def parse_source(tree: dict) -> list[dict]:
 # 그 뒤 relay 가 바뀐 프레임을 하나도 받지 않았고 조작도 없었을 때만 다시 쓴다. 바뀌었으면 새로 읽는다.
 # 홈 화면과 iOS 27 이상 실기에서는 미리 읽지 않는다(홈 화면에서 /source 를 부르면 WDA 가 끝나는 문제, WDA #1266).
 PREFETCH = os.environ.get("FAST_DEVICE_USE_IOS_PREFETCH", "1") != "0"
+# 켜면 미리 읽은 뒤 바뀐 프레임이 왔어도, 바뀐 곳이 좁고(MINOR_AREA 이하) 미리 읽은 어느 요소와도 겹치지 않으면(시계, 작은
+# 깜박임) 그대로 쓴다. 조작 뒤라면 언제나 새로 읽는다. 기본은 끔(실기 켬/끔 측정 전).
+PREFETCH_TOLERANT = os.environ.get("FAST_DEVICE_USE_IOS_PREFETCH_TOLERANT", "0") != "0"
+MINOR_AREA = 0.02   # 바뀐 곳을 감싼 상자가 화면에서 차지하는 비율의 상한
+MINOR_PAD = 8.0     # 요소와 겹치는지 볼 때 바뀐 상자에 더하는 여백(포인트)
 HOME_BUNDLES = {"com.apple.springboard"}
-_EL_CACHE: dict[str, dict] = {}     # udid → {"els", "seq", "at"}
+_EL_CACHE: dict[str, dict] = {}     # udid → {"els", "seq", "at", "gray", "scale"}
 _LAST_ROOT: dict[str, str] = {}     # udid → 마지막으로 읽은 트리의 앱 이름(홈 화면 판정)
 _PREFETCHING: dict[str, threading.Thread] = {}
+_PF_STATUS: dict[str, str] = {}     # udid → 마지막 미리 읽기의 결과(담음, 건너뜀 이유)
+CACHE_LOG: dict[str, deque] = {}    # udid → elements() 마다 적중·폐기 이유(측정용, 화면 내용 없음)
+
+
+def _log(udid: str, **kw) -> None:
+    CACHE_LOG.setdefault(udid, deque(maxlen=64)).append(kw)
 
 
 def _read_elements(udid: str, c: Wda | None = None) -> list[dict]:
@@ -488,23 +501,72 @@ def _relay_state(udid: str) -> tuple[int, float] | None:
     return r.seq, relay.action_times(win)[1]
 
 
+def _relay_gray(udid: str):
+    """relay 의 최신 프레임 (1/4 흑백, 이미지 픽셀/포인트). 없으면 (None, 0)."""
+    from fast_device_use import relay
+    r = relay.get({"serial": udid, "platform": "ios"})
+    f = getattr(r, "latest", None) if r is not None else None
+    return (f.gray, f.scale) if f is not None and getattr(f, "gray", None) is not None else (None, 0.0)
+
+
+def minor_change(els: list[dict], before, after, scale: float) -> tuple[bool, float, bool]:
+    """(그대로 써도 되는지, 바뀐 상자의 화면 비율, 요소와 겹치는지). 판단할 수 없으면 쓰지 않는다."""
+    import numpy as np
+    from fast_device_use import engine
+    if before is None or after is None or before.shape != after.shape or scale <= 0:
+        return False, 1.0, True
+    ys, xs = np.nonzero(np.abs(after.astype(np.int16) - before.astype(np.int16)) > engine.PIX_DELTA)
+    if len(ys) == 0:
+        return True, 0.0, False
+    y0, y1, x0, x1 = int(ys.min()), int(ys.max()) + 1, int(xs.min()), int(xs.max()) + 1
+    area = (y1 - y0) * (x1 - x0) / before.size
+    k = 4.0 / scale  # 1/4 흑백 한 칸 → 포인트
+    bx0, by0, bx1, by1 = x0 * k - MINOR_PAD, y0 * k - MINOR_PAD, x1 * k + MINOR_PAD, y1 * k + MINOR_PAD
+    hit = any(e["frame"]["x"] < bx1 and bx0 < e["frame"]["x"] + e["frame"]["w"]
+              and e["frame"]["y"] < by1 and by0 < e["frame"]["y"] + e["frame"]["h"] for e in els)
+    return area <= MINOR_AREA and not hit, round(area, 4), hit
+
+
 def elements(udid: str) -> list[dict]:
     """화면 요소. iOS 27 실기의 홈 화면처럼 WDA 가 트리를 읽다 멈추면 빈 목록(부른 쪽이 OCR 로 찾는다).
 
     미리 읽어 둔 요소가 있고 그 뒤 화면이 바뀌지 않았으면 그것을 준다(prefetch_elements).
     """
+    t0 = time.perf_counter()
     th = _PREFETCHING.get(udid)
+    waited = 0.0
     if th is not None and th.is_alive():
         th.join(timeout=20)  # 이미 읽는 중이면 같은 것을 또 읽지 않는다
+        waited = time.perf_counter() - t0
     hit = _EL_CACHE.get(udid)
     st = _relay_state(udid)
-    if hit and st and st[0] == hit["seq"] and st[1] < hit["at"]:
+    info: dict = {"wait_s": round(waited, 3)}
+    if st is None:
+        why = "no_relay"
+    elif not hit:
+        why = "none:" + _PF_STATUS.get(udid, "not_called")
+    elif st[1] >= hit["at"]:
+        why = "action"   # 조작 뒤에는 언제나 새로 읽는다
+    elif st[0] == hit["seq"]:
+        why = "hit"
+    else:
+        why = "seq"
+        g, sc = _relay_gray(udid)
+        ok, area, overlap = minor_change(hit["els"], hit.get("gray"), g, sc)
+        info.update(area=area, overlap=overlap)
+        if ok and PREFETCH_TOLERANT:
+            why = "hit_tolerant"
+    if why in ("hit", "hit_tolerant"):
+        _log(udid, r=why, **info)
         return copy.deepcopy(hit["els"])
     _EL_CACHE.pop(udid, None)
+    t1 = time.perf_counter()
     try:
         return _read_elements(udid)
     except IosError:
         return []
+    finally:
+        _log(udid, r=why, read_s=round(time.perf_counter() - t1, 3), **info)
 
 
 def prefetch_ok(udid: str) -> bool:
@@ -521,25 +583,41 @@ def prefetch_ok(udid: str) -> bool:
 def prefetch_elements(udid: str) -> None:
     """화면이 멈춘 뒤 불린다. 요소를 따로 읽어 두고, 읽는 동안 화면이 바뀌지 않았을 때만 담아 둔다."""
     st = _relay_state(udid)
-    if st is None or not prefetch_ok(udid):
+    if st is None:
+        _PF_STATUS[udid] = "no_relay"
+        return
+    if not prefetch_ok(udid):
+        _PF_STATUS[udid] = "not_ok"
         return
     old = _PREFETCHING.get(udid)
     if old is not None and old.is_alive():
+        _PF_STATUS[udid] = "busy"
         return
     seq0, at = st[0], time.perf_counter()
+    gray0, scale0 = _relay_gray(udid)
+    _EL_CACHE.pop(udid, None)
+    _PF_STATUS[udid] = "reading"
 
     def run():
         try:
             info = client(udid).app_info()
             if info in HOME_BUNDLES:
                 _LAST_ROOT[udid] = "SpringBoard"
+                _PF_STATUS[udid] = "home"
                 return
             els = _read_elements(udid)
         except IosError:
+            _PF_STATUS[udid] = "error"
             return
         now = _relay_state(udid)
-        if now and now[0] == seq0 and now[1] < at:
-            _EL_CACHE[udid] = {"els": els, "seq": seq0, "at": at}
+        if not now or now[1] >= at:
+            _PF_STATUS[udid] = "action_while_reading"
+        elif now[0] != seq0 and not PREFETCH_TOLERANT:
+            _PF_STATUS[udid] = "changed_while_reading"
+        else:
+            # 너그러운 모드는 읽는 중 바뀌었어도 담는다. 쓸 때 읽기 전 화면(gray0)과 비교해 겹치면 버린다.
+            _EL_CACHE[udid] = {"els": els, "seq": seq0, "at": at, "gray": gray0, "scale": scale0}
+            _PF_STATUS[udid] = "stored"
     th = threading.Thread(target=run, name=f"ios-prefetch-{short(udid)}", daemon=True)
     _PREFETCHING[udid] = th
     th.start()
