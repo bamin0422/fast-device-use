@@ -141,3 +141,37 @@ def stop() -> None:
     if _proc and _proc.poll() is None:
         send(k="quit")
     _proc = None
+
+
+# ---- relay 상태(조작 화면 표시) -----------------------------------------------------------
+# relay 는 MCP 서버 프로세스 안에서 돌고 조작 화면(web.py)은 다른 프로세스라, 상태를 작은 파일로 넘긴다.
+RELAY_STALE_S = 90.0  # 이보다 오래 고쳐 쓰지 않은 상태는 꺼진 것으로 본다(relay 는 쓰지 않으면 60초 뒤 멈춘다)
+
+
+def _relay_file(target: str):
+    safe = "".join(c if c.isalnum() else "_" for c in target)[:40]
+    tag = hashlib.sha1(target.encode()).hexdigest()[:8]
+    return safety.STATE / f"relay-{safe}-{tag}.json"
+
+
+def relay_mark(target: str, info: dict) -> None:
+    """target 은 조작 화면의 기기 id(ios:…, android:…, window:…). 실패해도 조작에는 영향이 없다."""
+    f = _relay_file(target)
+    try:
+        fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=f.name, suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump({**info, "at": time.time()}, out, ensure_ascii=False)
+        os.replace(tmp, f)
+    except OSError:
+        pass
+
+
+def relay_state(target: str) -> dict:
+    """relay_mark 가 남긴 것. age 는 마지막으로 고쳐 쓴 뒤 지난 초. 없거나 오래되었으면 {"used": None}."""
+    m = _read(_relay_file(target))
+    if not m:
+        return {"used": None}
+    age = max(0.0, time.time() - float(m.get("at") or 0))
+    if age > RELAY_STALE_S:
+        return {"used": None, "age": round(age, 1)}
+    return {**m, "age": round(age, 1)}
