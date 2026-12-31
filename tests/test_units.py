@@ -133,6 +133,52 @@ class Actions(Patched):
     def run_steps(self, *steps, **target):
         return actions.run_actions(target or None, list(steps), prefetch=False)
 
+    def titles(self, *seq):
+        """창 제목 조회가 차례로 돌려줄 값. 다 쓰면 마지막 값을 계속 돌려준다."""
+        it = iter(seq)
+        last = [seq[-1]]
+
+        def nxt(_wid):
+            last[0] = next(it, last[0])
+            return last[0]
+        self.patch(driver, "window_title", side_effect=nxt)
+
+    def test_title_change_after_click_in_same_call_blocks_typing(self):
+        # 조작 전 "doc", 두 클릭 직후 "doc", 입력 직전 "other": 클릭 뒤 바뀐 창에 글자를 넣지 않는다
+        self.titles("doc", "doc", "doc", "other")
+        res = self.run_steps({"click": {"x": 4, "y": 6}}, {"click": {"x": 5, "y": 6}}, {"type": "hi"})
+        self.assertFalse(res["ok"], res)
+        self.assertIn("창 제목이 바뀌었습니다", res["error"])
+        self.type.assert_not_called()
+
+    def test_title_change_caused_by_the_click_itself_is_accepted(self):
+        # 클릭이 제목을 바꾸고(doc → new) 입력 직전까지 그대로면 입력한다
+        self.titles("doc", "new")
+        res = self.run_steps({"click": {"x": 4, "y": 6}}, {"type": "hi"})
+        self.assertTrue(res["ok"], res)
+        self.type.assert_called_once()
+
+    def test_title_change_before_typing_in_next_call_blocks_typing(self):
+        self.titles("doc")
+        self.assertTrue(self.run_steps({"click": {"x": 4, "y": 6}})["ok"])  # 뒤에 입력이 없는 클릭만 한 호출
+        self.titles("doc", "other")  # 다음 호출: 조작 전 "doc", 입력 직전 "other"
+        res = self.run_steps({"type": "hi"})
+        self.assertFalse(res["ok"], res)
+        self.assertIn("창 제목이 바뀌었습니다", res["error"])
+        self.titles("doc", "other")
+        res = self.run_steps({"key": "return"})
+        self.assertFalse(res["ok"], res)  # return 키도 같은 확인을 거친다
+        self.press.assert_not_called()
+        self.type.assert_not_called()
+
+    def test_expect_title_still_checked_in_next_call(self):
+        self.titles("doc")
+        self.assertTrue(self.run_steps({"click": {"x": 4, "y": 6}})["ok"])
+        res = self.run_steps({"type": {"text": "hi", "expect_title": "메모"}})
+        self.assertFalse(res["ok"], res)
+        self.assertIn("예상과 다릅니다", res["error"])
+        self.type.assert_not_called()
+
     def test_click_by_xy_text_and_element(self):
         self.patch(ocr, "read_text", return_value=[{"text": "확인", "box": [0, 0, 20, 10]}])
         el = {"role": "AXButton", "label": "저장", "frame": {"x": 1, "y": 2, "w": 10, "h": 10}}
