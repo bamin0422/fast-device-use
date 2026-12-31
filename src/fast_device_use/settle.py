@@ -67,6 +67,14 @@ def motion(prev: np.ndarray | None, cur: np.ndarray, at: float) -> Motion | None
     return Motion(at, major, round(area, 5), (x0, y0, x1, y1))
 
 
+STATUS_BAR_FRAC = float(os.environ.get("FAST_DEVICE_USE_STATUS_BAR_FRAC", "0.04"))  # 화면 위쪽 상태 표시줄 높이 비율
+
+
+def status_bar_only(m: Motion, shape: tuple[int, int]) -> bool:
+    """바뀐 곳이 전부 상태 표시줄(화면 위쪽 STATUS_BAR_FRAC) 안인가. 시계·통신 표시는 앱 화면의 변화가 아니다."""
+    return m.bbox[3] <= shape[0] * STATUS_BAR_FRAC
+
+
 def quiet_for(majors: list[float], policy: str | None = None) -> float:
     """이번 전환에서 기다릴 Q."""
     if (policy or POLICY) != "adaptive" or len(majors) < 2:
@@ -75,15 +83,19 @@ def quiet_for(majors: list[float], policy: str | None = None) -> float:
     return min(QUIET_S, max(QUIET_MIN_S, GAP_K * gap))
 
 
-def decide(events: list[Motion], latest_at: float, now: float, policy: str | None = None) -> tuple[str | None, dict]:
+def decide(events: list[Motion], latest_at: float, now: float, policy: str | None = None,
+           floor: float = float("-inf")) -> tuple[str | None, dict]:
     """조작으로 화면이 바뀐 뒤 불린다. events 는 조작 시작 뒤의 움직임. ('changed' | 'changed_moving' | None, 정보)
 
     None 이면 아직 기다리며, info["wait_s"] 는 새 프레임이 없을 때 다시 볼 때까지의 시간이다
     (부른 쪽이 그때 정확히 깨어나야 Q를 넘겨 기다리지 않는다).
+    floor 는 조용한 시간을 셀 수 있는 가장 이른 시각이다(연속 화면이 다시 이어진 시각: 끊긴 동안은 세지 않는다).
     """
     policy = policy or POLICY
+    if floor > now:
+        return None, {"quiet_s": QUIET_S, "gap": "stream_restart", "wait_s": 0.05}
     if policy != "adaptive" or not events:
-        left = latest_at + QUIET_S - now
+        left = max(latest_at, floor) + QUIET_S - now
         return ("changed" if left <= 0 else None), {"quiet_s": QUIET_S, "wait_s": max(0.0, left)}
     majors = [e.at for e in events if e.major]
     q = quiet_for(majors, policy)
@@ -93,12 +105,12 @@ def decide(events: list[Motion], latest_at: float, now: float, policy: str | Non
     info = {"quiet_s": round(q, 3)}
     if SAFE and minor_after:
         info["safe"] = "minor_motion"
-    left = events[-1].at + q - now
+    left = max(events[-1].at, floor) + q - now
     if left <= 0:
         return "changed", info
     if majors and not (SAFE and minor_after):
         tail = [e for e in events if e.at > majors[-1]]
-        hold_left = majors[-1] + max(q, MINOR_HOLD_S) - now
+        hold_left = max(majors[-1], floor) + max(q, MINOR_HOLD_S) - now
         if tail and hold_left <= 0:
             info["moving_bbox_grid"] = (min(e.bbox[0] for e in tail), min(e.bbox[1] for e in tail),
                                         max(e.bbox[2] for e in tail), max(e.bbox[3] for e in tail))

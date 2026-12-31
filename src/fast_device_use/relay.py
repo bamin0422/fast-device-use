@@ -137,9 +137,16 @@ class Relay:
         self.complete = mode == "android_stream"
         self.lag = ANDROID_LAG_S if mode == "android_stream" else STREAM_LAG_S
         self.live_since = float("inf")   # 스트림: 지금 흐름의 첫 프레임이 온 시각. 다시 띄우는 동안 inf
+        # Android 연속 화면: 지금 흐름의 첫 프레임이 도착한 단조 시각. 끊긴 동안 프레임이 없는 것은 화면이 멈춰서가
+        # 아니므로, 다시 이어진 뒤에도 이 시각부터 조용한 시간을 센다(실기: 전환 도중 끊겨 움직이는 화면을 돌려줌).
+        self.live_at = float("inf")
         self.note: str | None = None     # 결과에 덧붙일 안내(예: 연속 화면을 못 써 폴링함)
         self.latest: Frame | None = None    # 가장 최근 프레임. 폴링은 바뀌지 않았어도 캡처마다 바꾼다(작은 변화도 담기게)
         self.latest_at = float("-inf")   # 최신 프레임이 들어온 단조 시각
+        # Android 연속 화면: 상태 표시줄 밖에서 화소가 실제로 바뀐 마지막 프레임의 도착 시각. 멈춤 판정은 여기서 센다.
+        # 화면이 멈춘 뒤에도 인코더가 변화 없는 프레임이나 상태 표시줄(시계·통신 표시)만 바뀐 프레임을 보내면,
+        # latest_at 으로 세는 조용한 시간이 끝나지 않아 2초 상한까지 기다렸다(실기 SM-S901N, 40단계 중 28단계).
+        self.content_at = float("-inf")
         self.changed_at = float("-inf")  # 화면이 바뀐 것을 본 프레임의 캡처 시각
         self.checked = float("-inf")     # 폴링: 마지막으로 끝난 캡처의 시작 시각
         self.seq = 0                     # 바뀐 프레임 수
@@ -286,8 +293,11 @@ class Relay:
             if self.complete:
                 m = settle.motion(self._last_gray, frame.gray, checked_at)
                 self._last_gray = frame.gray
-                if m is not None and self.latest is not None:
+                if m is not None and self.latest is not None and not settle.status_bar_only(m, frame.gray.shape):
                     self.motions.append(m)
+                    self.content_at = time.perf_counter()
+                elif self.latest is None:
+                    self.content_at = time.perf_counter()
             small = self._small(frame.gray, checked_at, act)  # 스트림도 바쁜 타일은 적어 둔다(observe.diff 가 뺀다)
             if changed is None:
                 changed = engine.changed(self._prev_gray, frame.gray) or small
@@ -295,6 +305,7 @@ class Relay:
                     self._prev_gray = frame.gray
             if self.live_since == float("inf"):
                 self.live_since = frame.mono
+                self.live_at = checked_at  # 움직임 시각(Motion.at)과 같은 기준
             first = self.latest is None
             self.latest, self.latest_at = frame, time.perf_counter()
             if first:
@@ -409,7 +420,7 @@ class Relay:
         ew, eh = (w + 15) // 16 * 16, (h + 15) // 16 * 16  # 인코더가 받는 크기. 디코더가 w×h 로 맞춘다
         cmd = (f"echo $$; exec screenrecord --output-format=h264 --size={ew}x{eh} "
                f"--time-limit={ANDROID_TIME_LIMIT} -")
-        self.live_since = float("inf")
+        self.live_since = self.live_at = float("inf")
         self._stream_started = time.perf_counter()
         adb_path = android.ADB
         adb = subprocess.Popen([adb_path, "-s", serial, "exec-out", cmd], stdin=subprocess.DEVNULL,
@@ -451,7 +462,7 @@ class Relay:
             msg = err.text()
             return got, (f"디코더 종료(코드 {dec.poll()}" + (f": {msg}" if msg else "") + f"), adb 코드 {adb.poll()}")[:200]
         finally:
-            self.live_since = float("inf")
+            self.live_since = self.live_at = float("inf")
             # 시간 제한으로 스스로 끝남(우리가 끝낸 것은 음수 코드): 같은 PID 를 다른 프로세스가 받았을 수 있어 신호를 보내지 않는다
             ended_by_itself = adb.poll() is not None and adb.returncode >= 0
             for p in self._procs:
@@ -557,6 +568,10 @@ class Relay:
                 f = self.latest
                 after_end = f is not None and (f.mono >= end or self._stream_quiet_since(end, now))
                 changed = self.changed_at >= start
+                if changed and self.complete and not any(m.at >= start for m in self.motions):
+                    # Android 연속 화면: 조작 뒤 화면 움직임(상태 표시줄 제외)이 하나도 없으면 바뀐 것이 아니다
+                    # (실기: 「연결」 누름 뒤 움직임 없이 바뀜으로 판정해 전환 전 화면을 0.64초에 돌려줌)
+                    changed = False
                 wake = 0.05  # 새 프레임이 오면 그 전에 깨어난다(notify)
                 ev_done = float("inf")  # 플랫폼 신호를 받았으면, 화면 변화 없이 끝낼 수 있는 시각
                 if ACTION_EVENTS and start > float("-inf") and start <= self.event_at <= end + EVENT_WINDOW_S:
@@ -566,9 +581,12 @@ class Relay:
                 if changed and after_end:
                     if self.mode == "poll":
                         stable = self.checked > self.changed_at
+                    elif self.complete and self.live_since == float("inf"):
+                        # 흐름이 끊겨 다시 띄우는 중: 프레임이 없는 것은 멈춤이 아니다. 새 흐름의 프레임을 기다린다
+                        stable, self.settle_info = None, {"gap": "stream_restart"}
                     elif self.complete:
                         stable, self.settle_info = settle.decide([m for m in self.motions if m.at >= start],
-                                                                 self.latest_at, now)
+                                                                 self.content_at, now, floor=self.live_at)
                         wake = min(wake, self.settle_info.get("wait_s", wake))
                     else:
                         stable = now - self.latest_at >= QUIET_S

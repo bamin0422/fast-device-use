@@ -198,6 +198,10 @@ class Observer:
         if r is not None:
             if settle_s is not None:  # 조작 결과: 조작 뒤 화면만, 바뀌면 멈출 때까지
                 f, state = r.settled(start, end, settle_s)
+                hint = {}
+                if win.get("serial") and win.get("platform") != "ios":  # 누른 뒤 늦게 시작하는 전환(android_settle)
+                    from fast_device_use import android_settle
+                    f, state, hint = android_settle.follow(win["serial"], r, f, state)
             else:
                 f, state = r.current(end)
             if f is not None:
@@ -205,6 +209,12 @@ class Observer:
                 info = {"used": True, "mode": r.mode, "state": state, **r.stats()}
                 if state == "changed_event":
                     info["event"] = r.settle_info.get("event", "")
+                if settle_s is not None and hint:
+                    info.update(hint)
+                if settle_s is not None and os.environ.get("FAST_DEVICE_USE_SETTLE_TRACE"):
+                    # 진단용: 조작 뒤 움직임의 시각(ms)·넓은 변화 여부·면적·영역 좌표만 남긴다(픽셀은 남기지 않는다)
+                    info["motions"] = [(round((m.at - start) * 1000), int(m.major), m.area, m.bbox)
+                                       for m in list(r.motions) if m.at >= start][:80]
                 if settle_s is not None and r.complete and state in ("changed", "changed_moving") and r.settle_info:
                     info["quiet_s"] = r.settle_info.get("quiet_s")
                     if "moving_bbox_grid" in r.settle_info:
