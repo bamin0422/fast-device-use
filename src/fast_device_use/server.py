@@ -92,7 +92,7 @@ def act(steps: list[dict], app: str | None = None, pid: int | None = None, windo
     이때 조작이 끝난 뒤의 프레임만 쓰고, 화면이 바뀌면 멈출 때까지, 바뀌지 않으면 settle_timeout 초(기본 2)까지 기다린다.
     바뀌지 않았으면 changed_after_action=false 로 알린다. 접근성 트리 요약은 붙이지 않는다."""
     target = _target(app, pid, window_id, title_contains)
-    result = actions.run_actions(target, steps, prefetch=not observe)
+    result = actions.run_actions(target, steps, prefetch=not observe, observe=bool(observe))
     out = json.dumps(result, ensure_ascii=False)
     if not observe or not result["window"].get("window_id"):
         return out

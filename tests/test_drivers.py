@@ -164,6 +164,9 @@ class MacWindowsAndAccessibility(unittest.TestCase):
         with mock.patch.object(self.d.AS, "AXUIElementCreateApplication", return_value="app"), \
                 mock.patch.object(self.d.AS, "AXUIElementSetAttributeValue"), \
                 mock.patch.object(self.d, "_attr", side_effect=lambda el, n: tree[el].get(n)), \
+                mock.patch.object(self.d, "_attrs", side_effect=lambda el, ns: {n: tree[el].get(n) for n in ns}), \
+                mock.patch.object(self.d, "_frame_of", return_value=frame), \
+                mock.patch.object(self.d, "_window_bounds", return_value=None), \
                 mock.patch.object(self.d, "_frame", return_value=frame):
             _, els, _ = self.d.window_elements(3, 7, query="저장")
             text = self.d.window_state(3, 7)["tree_markdown"]

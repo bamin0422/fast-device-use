@@ -238,7 +238,11 @@ def text_visible(win: dict, text: str) -> str | None:
 
 def _ax_visible(win: dict, text: str) -> str | None:
     try:
-        _, els, _ = driver.window_elements(win["pid"], win["window_id"], query=text, max_elements=200)
+        # 있는지만 보므로 첫 요소에서 멈춘다(둘러보는 상한은 전과 같은 1,600개). 큰 웹 문서에서 매번 끝까지 돌지 않는다.
+        if getattr(driver, "AX_BATCH", False):
+            _, els, _ = driver.window_elements(win["pid"], win["window_id"], query=text, max_elements=1, max_seen=1600)
+        else:
+            _, els, _ = driver.window_elements(win["pid"], win["window_id"], query=text, max_elements=200)
         n = text.replace(" ", "").lower()
         if any(n in _label(e).replace(" ", "").lower() for e in els
                if e.get("role") not in ("AXMenuItem", "AXMenuBarItem")):
@@ -248,6 +252,14 @@ def _ax_visible(win: dict, text: str) -> str | None:
     return None
 
 
+# OCR 을 화면이 바뀐 뒤에만 다시 돌린다(FAST_DEVICE_USE_WAIT_OCR_GATE=0 이면 예전처럼 0.25초마다).
+# 창 전체 정밀 인식은 가상 머신(vCPU 2개)에서 한 번에 1초 넘게 CPU 를 쓰므로, 바뀌지 않은 화면을 거듭 읽으면 그동안
+# 대상 앱(페이지 그리기)과 접근성 트리 확인이 함께 느려진다. 첫 OCR 은 접근성 트리가 먼저 찾을 틈을 조금 둔 뒤 시작한다.
+WAIT_OCR_GATE = os.environ.get("FAST_DEVICE_USE_WAIT_OCR_GATE", "1") != "0"
+WAIT_OCR_FIRST_S = 0.3   # 첫 OCR 전에 접근성 트리만 보는 시간
+WAIT_OCR_MAX_GAP_S = 1.5  # 스트림이 작은 변화를 보내지 않는 경우를 위해, 바뀐 프레임이 없어도 이만큼 지나면 다시 읽는다
+
+
 class _OcrWatch:
     """Mac wait_for 동안 화면 글자 읽기(OCR)를 따로 돌린다.
 
@@ -255,21 +267,39 @@ class _OcrWatch:
     접근성 트리를 다시 보지 못해, 페이지가 이미 떴어도 OCR 이 끝날 때까지 기다린다(Safari 검색 결과 대기 10초 안팎).
     """
 
-    def __init__(self, win: dict, text: str):
+    def __init__(self, win: dict, text: str, r=None):
         self.found: str | None = None
+        self.passes = 0
+        self._relay = r
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, args=(win, text), name="fdu-wait-ocr", daemon=True)
         self._thread.start()
 
+    def _gate(self, seq: int) -> int:
+        """다음 OCR 까지 기다린다. 바뀐 프레임이 오거나 WAIT_OCR_MAX_GAP_S 가 지나면 돌아온다."""
+        r = self._relay
+        if not (WAIT_OCR_GATE and r is not None and r.alive):
+            self._stop.wait(0.25)
+            return seq
+        end = time.monotonic() + WAIT_OCR_MAX_GAP_S
+        while not self._stop.is_set() and r.seq == seq and time.monotonic() < end:
+            r.wait_change(seq, min(0.2, max(0.0, end - time.monotonic())))
+        return r.seq
+
     def _run(self, win: dict, text: str) -> None:
+        r = self._relay
+        seq = r.seq if r is not None else -1
+        if WAIT_OCR_GATE and self._stop.wait(WAIT_OCR_FIRST_S):
+            return
         while not self._stop.is_set():
             try:
+                self.passes += 1
                 if find_text_on_screen(win, text):
                     self.found = "ocr"
                     return
             except Exception:  # 캡처 실패(창이 닫힘 등)는 다음 차례에 다시 본다
                 pass
-            self._stop.wait(0.25)
+            seq = self._gate(seq)
 
     def stop(self) -> None:
         self._stop.set()
@@ -445,7 +475,7 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
         r, _ = relay.use(win) if deadline else (None, None)
         seq = r.seq if r else -1
         # Mac 창은 접근성 트리를 이 줄에서 계속 보고, 느린 OCR 은 따로 돌린다. iOS·Android 는 전과 같다.
-        watch = _OcrWatch(win, spec["text"]) if deadline and not win.get("serial") and not android_ocr(win) else None
+        watch = _OcrWatch(win, spec["text"], r) if deadline and not win.get("serial") and not android_ocr(win) else None
         try:
             while time.monotonic() < deadline:
                 safety.checkpoint()
@@ -465,6 +495,8 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
         if not found:
             raise ActionError(f"'{spec['text']}' 이 {spec.get('timeout', 8)}초 안에 나타나지 않았습니다.")
         info["via"] = found
+        if watch:
+            info["ocr_passes"] = watch.passes
     else:
         raise ActionError(f"모르는 동작입니다: {kind}")
     info["ms"] = round((time.perf_counter() - t0) * 1000)
@@ -495,8 +527,27 @@ def _fx_end(win: dict, ok: bool) -> None:
         fx.unframe(after=FX_LINGER_S if ok else 0.0)  # 멈춤·실패는 바로 끈다
 
 
-def run_actions(target: dict | None, steps: list[dict], *, prefetch: bool = True) -> dict:
-    """여러 동작을 한 번에 실행한다. 첫 실패에서 멈추고 결과를 돌려준다."""
+# 조작 전 기준 프레임을 기다리지 않는 조건(FAST_DEVICE_USE_LAZY_BASELINE=0 이면 예전처럼 늘 기다린다).
+# 새 창의 화면 스트림은 첫 프레임까지 가상 머신에서 약 1초가 걸린다. 결과 화면을 함께 보지 않는 조작(observe=false)은
+# 기준이 필요 없고, 같은 창을 이미 보고한 적이 있으면 relay 의 no_baseline 경로가 그 보고 화면과 비교해 답한다.
+LAZY_BASELINE = os.environ.get("FAST_DEVICE_USE_LAZY_BASELINE", "1") != "0"
+
+
+def _needs_baseline(win: dict, observe: bool | None) -> bool:
+    if not LAZY_BASELINE or observe is None:
+        return True
+    if not observe:
+        return False
+    rep = OBSERVER.reported
+    return not (rep is not None and rep.win.get("window_id") == win.get("window_id"))
+
+
+def run_actions(target: dict | None, steps: list[dict], *, prefetch: bool = True,
+                observe: bool | None = None) -> dict:
+    """여러 동작을 한 번에 실행한다. 첫 실패에서 멈추고 결과를 돌려준다.
+
+    observe 는 MCP act 가 결과 화면을 함께 볼지 알려 준다. None(시나리오 등)이면 늘 조작 전 기준 프레임을 기다린다.
+    """
     safety.overlay_start()
     done, t0, win = [], time.perf_counter(), {}
     ok = False  # 아래에서 못 잡는 예외로 빠져나가도 효과는 끈다
@@ -505,7 +556,7 @@ def run_actions(target: dict | None, steps: list[dict], *, prefetch: bool = True
             win = resolve_window(target)
             _fx_alive(win, force=True)  # 조작 중인 창 둘레 빛(Android 는 viewer 표시). 끝나면 _fx_end 가 끈다
             r, _ = relay.use(win)  # 조작 전 화면을 기준으로 받아 두어야 조작 뒤 바뀐 것을 알 수 있다
-            if r is not None and r.latest is None:
+            if r is not None and r.latest is None and _needs_baseline(win, observe):
                 r.current(float("-inf"), timeout=BASELINE_S)
             relay.begin_action(win)
             baseline = current_title(win)
