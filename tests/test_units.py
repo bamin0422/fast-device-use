@@ -56,6 +56,30 @@ class Patched(unittest.TestCase):
         observe.OBSERVER.reported = observe.OBSERVER.latest = None
 
 
+class SmallWindows(Patched):
+    """폭 300pt 이하라도 일반 앱 창은 대상이 된다(기본 계산기 창은 폭 230pt). 보조 창은 계속 뺀다."""
+    CALC = {**WIN, "window_id": 9, "pid": 4, "app_name": "Calculator", "title": "계산기", "z_index": 0,
+            "bounds": {"x": 10, "y": 10, "width": 230, "height": 408}}
+    HELPERS = [
+        {**WIN, "window_id": 21, "app_name": "Helper", "title": "", "pid": 999999, "z_index": 1,
+         "bounds": {"x": 0, "y": 0, "width": 240, "height": 300}},                              # 제목 없는 백그라운드 앱 창
+        {**WIN, "window_id": 22, "title": "tip", "z_index": 2, "bounds": {"x": 0, "y": 0, "width": 60, "height": 20}},  # 아주 작은 창
+        {**WIN, "window_id": 23, "title": "glass", "alpha": 0.0, "z_index": 3,
+         "bounds": {"x": 0, "y": 0, "width": 400, "height": 400}},                              # 투명 창
+        {**WIN, "window_id": 24, "title": "palette", "layer": 3, "z_index": 4},                 # 떠 있는 도구 창
+    ]
+
+    def test_small_app_window_is_listed_and_resolved(self):
+        self.list_windows.return_value = [self.CALC]
+        self.assertEqual([w["window_id"] for w in json.loads(server.list_targets())], [9])
+        self.assertEqual(actions.resolve_window({"app": "Calculator"})["window_id"], 9)
+
+    def test_helper_windows_stay_out(self):
+        self.list_windows.return_value = [*self.HELPERS, WIN]
+        self.assertEqual([w["window_id"] for w in json.loads(server.list_targets())], [7])
+        self.assertEqual(actions.resolve_window(None)["window_id"], 7)
+
+
 class EngineApi(Patched):
     def test_devices_name_kind_and_size(self):
         self.list_windows.return_value = [WIN, PHONE, {**WIN, "window_id": 8, "layer": 3}]
