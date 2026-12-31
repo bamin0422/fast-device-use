@@ -411,6 +411,9 @@ def click_screen_point(win: dict, sx: float, sy: float, *, count: int = 1, glide
     if top != win["pid"]:
         raise DriverError(f"누를 자리({round(sx)},{round(sy)})를 다른 앱 창이 가리고 있어 누르지 않았습니다.")
     start = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
+    # 가까운 자리로 옮길 때는 짧게 미끄러진다(1000px 이상이면 glide_ms 전부, 최소 16ms). 마지막 이동 뒤 한 칸 쉬는 것은 그대로다
+    dist = ((sx - start.x) ** 2 + (sy - start.y) ** 2) ** 0.5
+    glide_ms = max(min(glide_ms, 16), round(glide_ms * min(1.0, dist / 1000)))
     steps = max(1, glide_ms // 8)
     for i in range(1, steps + 1):
         t = i / steps

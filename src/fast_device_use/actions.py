@@ -601,6 +601,11 @@ def _needs_baseline(win: dict, observe: bool | None) -> bool:
     return not (rep is not None and rep.win.get("window_id") == win.get("window_id"))
 
 
+def _typing_follows(steps: list[dict], i: int) -> bool:
+    """i 번째 단계 뒤에 입력 전 창 제목을 확인하는 단계(type·key)가 있는가."""
+    return any(next(iter(s), None) in ("type", "key") for s in steps[i + 1:] if isinstance(s, dict))
+
+
 def run_actions(target: dict | None, steps: list[dict], *, prefetch: bool = True,
                 observe: bool | None = None) -> dict:
     """여러 동작을 한 번에 실행한다. 첫 실패에서 멈추고 결과를 돌려준다.
@@ -625,8 +630,10 @@ def run_actions(target: dict | None, steps: list[dict], *, prefetch: bool = True
                 finally:
                     relay.note_action(win)  # 다음 단계의 글자 찾기·기다림은 이 단계 뒤의 화면만 본다
                 done.append(info)
-                if info["kind"] == "click" and not win.get("serial"):  # 클릭은 창 내용을 바꿀 수 있으므로 다음 입력의 기준 제목을 갱신
-                    time.sleep(0.05)  # Android 는 제목이 일련번호라 바뀌지 않으므로 기다리지 않는다
+                # 클릭은 창 내용을 바꿀 수 있으므로 다음 입력의 기준 제목을 갱신한다. 기준 제목은 입력·키 단계만 쓰므로
+                # 뒤에 그런 단계가 없으면 기다리지도 읽지도 않는다. Android 는 제목이 일련번호라 바뀌지 않는다
+                if info["kind"] == "click" and not win.get("serial") and _typing_follows(steps, i):
+                    time.sleep(0.05)
                     baseline = current_title(win) or baseline
             ok, err = True, None
         except (ActionError, driver.DriverError, safety.Stopped, RuntimeError) as e:

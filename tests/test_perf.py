@@ -138,3 +138,14 @@ class RelaySettle(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TypingFollows(__import__("unittest").TestCase):
+    def test_title_refresh_only_before_typing(self):
+        from fast_device_use import actions
+        steps = [{"click": {"x": 1, "y": 1}}, {"click": {"x": 2, "y": 2}}, {"type": {"text": "a"}}, {"click": {"x": 3, "y": 3}}]
+        self.assertTrue(actions._typing_follows(steps, 0))
+        self.assertTrue(actions._typing_follows(steps, 1))
+        self.assertFalse(actions._typing_follows(steps, 3))
+        self.assertTrue(actions._typing_follows([{"click": {}}, {"key": "return"}], 0))
+        self.assertFalse(actions._typing_follows([{"click": {}}, {"wait": 1}], 0))
