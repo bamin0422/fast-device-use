@@ -374,7 +374,8 @@ class Speed(Base):
         win = ios.list_devices(fresh=True)[0]
         self.assertEqual(ios.make_relay(win).source, "ios_mjpeg")  # 기본값
         ios.write_registry({UDID: {"kind": "usb", "port": self.wda.port, "mjpeg": self.wda.mjpeg_port}})
-        with mock.patch.object(ios, "SCREEN", "h264"):
+        # 도우미 앱(native/bin)은 빌드 산출물이라 저장소에 없다. 있는 것으로 두고 고르는 규칙만 본다.
+        with mock.patch.object(ios, "SCREEN", "h264"), mock.patch.object(ios, "SCREEN_APP", Path(self.tmp.name)):
             self.assertEqual(ios.make_relay(win).source, "ios_h264")
             ios._H264_FAILED[UDID] = (time.monotonic(), "시험")
             self.addCleanup(ios._H264_FAILED.clear)
@@ -402,6 +403,7 @@ class Speed(Base):
             threading.Thread(target=go, daemon=True).start()
         return argv, run
 
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "도우미와 잇는 Unix 소켓이 없는 OS(Windows)")
     def test_h264_exact_asks_helper_for_the_relay_size(self):
         win = ios.list_devices(fresh=True)[0]
         ios.write_registry({UDID: {"kind": "usb", "port": self.wda.port, "mjpeg": self.wda.mjpeg_port}})
