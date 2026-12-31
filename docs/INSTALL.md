@@ -18,7 +18,7 @@ In the table, Verified means it has been run on real hardware. CI means it passe
 | Special keys | Verified | Unverified | CI (Enter) |
 | Scroll | Unverified | Verified | Unverified |
 | MCP server | Verified | Verified | CI (loads only) |
-| Find targets by accessibility or OCR | Verified | Verified (UI Automation, names only) | — |
+| Find targets by accessibility or OCR | Verified | Verified (UI Automation, names only) | Unverified (AT-SPI, names only) |
 | Indicator and Esc stop, voice | Unverified | — | — |
 | YAML scenarios | Verified | — | — |
 | Android over adb | Verified (Android 15, USB) | Unverified | Unverified |
@@ -136,7 +136,7 @@ sh scripts/build.sh
 | 특수 키 | 확인됨 | 미확인 | CI (Enter) |
 | 스크롤 | 미확인 | 확인됨 | 미확인 |
 | MCP 서버 | 확인됨 | 확인됨 | CI (불러오기만) |
-| 접근성·OCR로 대상 찾기 | 확인됨 | 확인됨 (UI Automation, 이름만) | — |
+| 접근성·OCR로 대상 찾기 | 확인됨 | 확인됨 (UI Automation, 이름만) | 미확인 (AT-SPI, 이름만) |
 | 조작 표시창·Esc 중지·음성 | 미확인 | — | — |
 | YAML 시나리오 | 확인됨 | — | — |
 | Android (adb) | 확인됨 (Android 15, USB) | 미확인 | 미확인 |
@@ -254,7 +254,7 @@ sh scripts/build.sh
 | 特殊キー | 確認済み | 未確認 | CI (Enter) |
 | スクロール | 未確認 | 確認済み | 未確認 |
 | MCP サーバー | 確認済み | 確認済み | CI (読み込みのみ) |
-| アクセシビリティ・OCR で対象検索 | 確認済み | 確認済み (UI Automation、名前のみ) | — |
+| アクセシビリティ・OCR で対象検索 | 確認済み | 確認済み (UI Automation、名前のみ) | 未確認 (AT-SPI、名前のみ) |
 | 操作表示・Esc 停止・音声 | 未確認 | — | — |
 | YAML シナリオ | 確認済み | — | — |
 | Android (adb) | 確認済み (Android 15, USB) | 未確認 | 未確認 |
@@ -372,7 +372,7 @@ sh scripts/build.sh
 | 特殊按键 | 已验证 | 未验证 | CI (Enter) |
 | 滚动 | 未验证 | 已验证 | 未验证 |
 | MCP 服务器 | 已验证 | 已验证 | CI (仅加载) |
-| 用无障碍或 OCR 查找目标 | 已验证 | 已验证 (UI Automation，仅名称) | — |
+| 用无障碍或 OCR 查找目标 | 已验证 | 已验证 (UI Automation，仅名称) | 未验证 (AT-SPI，仅名称) |
 | 操作指示、Esc 停止、语音 | 未验证 | — | — |
 | YAML 场景 | 已验证 | — | — |
 | Android (adb) | 已验证 (Android 15, USB) | 未验证 | 未验证 |
