@@ -396,8 +396,7 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
         elif fx.enabled():
             fx.step(_step_text(info, spec))
             fx.move(*pt, ms=FX_GLIDE_MS)
-            time.sleep(FX_GLIDE_MS / 1000)  # 커서가 닿은 다음에 누른다(눈에 보이는 순서)
-            fx.click(*pt)
+            fx.click(*pt)  # 기다리지 않는다. 도우미가 커서가 닿을 때 고리를 그린다
         if agent_hit is None:
             driver.click_screen_point(win, *pt, count=spec.get("count", 1))
     elif kind == "type":

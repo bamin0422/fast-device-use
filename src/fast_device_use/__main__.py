@@ -6,6 +6,7 @@
   fast-device-use voice <listen|status|say>    음성(macOS)
   fast-device-use update [--check]             새 버전 받기 · 확인만
   fast-device-use ios <devices|setup|teams|build|start|stop|check>   케이블 iPhone·시뮬레이터(WDA) 준비
+  fast-device-use fx [--probe]                 (내부용) Windows·Linux 조작 효과 도우미
 """
 from __future__ import annotations
 
@@ -25,6 +26,10 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args[:1] == ["--version"]:
         print(__version__)
+        return
+    if args[:1] == ["fx"]:  # 조작 효과 도우미: 업데이트 장치(버전 폴더 lease·교체)를 거치지 않는다
+        sys.argv = ["fast-device-use fx", *args[1:]]
+        importlib.import_module("fast_device_use.fx_host").main()
         return
     from fast_device_use import update
     update.startup(args)  # 설치한 실행 파일이면 이 버전 폴더를 쓰고 있다고 표시한다

@@ -8,6 +8,11 @@
 //   {"k":"frame","wid":..,"x0":..,"y0":..,"x1":..,"y1":..}  조작 중인 창 둘레에 파랑·보라 빛을 돌린다(overlay.py 배너와 같은 색).
 //       wid 가 있으면 1/30초마다 그 창 위치를 다시 읽어 따라간다. 창이 사라지면 숨기고, 그 앱이 맨 앞이 아니면 잠시 숨긴다.
 //   {"k":"unframe","after":1.0}  after 초 뒤 테두리 빛을 숨긴다(그 사이 frame 이 오면 취소).
+//   click 이 커서가 미끄러지는 중에 오면 커서가 닿을 때 고리를 그린다(부르는 쪽은 기다리지 않는다).
+// 반짝임: 창 빛 머리에 흰 줄기가 흐르고 그 근처에 작은 별빛이 생겼다 사라진다. 누름 고리는 흰 심을 넣은 보라 고리가
+// 퍼지며 고리를 따라 밝은 빛이 돌고 별빛 여섯 개가 밖으로 퍼진다. 시스템 설정의 '동작 줄이기'가 켜져 있으면
+// 빛이 돌지 않고 별빛이 없으며 고리는 크기를 바꾸지 않고 옅어지기만 한다. Windows·Linux 의 fx_paint.py 와 같은 색·시간이다.
+// scu_fx --render-preview <폴더>: 창을 띄우지 않고 창 빛과 고리를 PNG 로 그려 확인한다(개발용).
 // 마지막 명령 뒤 4초가 지나면 커서·테두리·말풍선을 숨긴다. 창 빛은 unframe 또는 frame 뒤 30초에 숨긴다. stdin 이 닫히면 끝난다.
 // 창은 마우스를 통과시키고, observe 는 대상 창 하나만 찍으므로(CGWindowListCreateImage IncludingWindow,
 // SCContentFilter desktopIndependentWindow) 이 창들은 AI 가 받는 화면에 들어가지 않는다.
@@ -29,15 +34,88 @@ let GLOW_PAD: CGFloat = GLOW_WIDTH / 2 + 0.5
 // 창 모서리 반경. macOS 26(Tahoe)부터 창 모서리가 크게 둥글어졌다. 빛 띠는 창 바깥으로 PAD 만큼 나가므로 그만큼 더한다.
 let WINDOW_RADIUS: CGFloat = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? 26 : 10
 let CURSOR_BOX: CGFloat = 32  // 커서를 그리는 정사각 캔버스(pt). 끝(클릭 지점)은 (CURSOR_TIP, CURSOR_TIP)
+let STREAK = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.95).cgColor
+let SHINE = NSColor(srgbRed: 0.62, green: 0.86, blue: 1.0, alpha: 1).cgColor  // 고리를 도는 빛(흰 바탕에서도 보이게)
+let STAR_EDGE = NSColor(srgbRed: 0.35 * 0.30 + 0.65 * 0x8b / 255.0, green: 0.35 * 0.55 + 0.65 * 0x5c / 255.0,
+                        blue: 0.35 * 1.0 + 0.65 * 0xf6 / 255.0, alpha: 1).cgColor
+let STREAK_AT = 0.235         // 원뿔 그라데이션 위의 흰 줄기 자리(fx_paint.STREAK_AT)
+// 원뿔 그라데이션의 시작 각도와 도는 방향(grad 로컬 좌표, 라디안). --render-preview 로 그려서 확인한 값이다.
+let STREAK_BASE = Double.pi / 2
+let STREAK_TURN = -1.0
+let SPIN_S = 4.0              // 창 빛이 한 바퀴 도는 시간
+let SPARKLE_LIFE = 0.7
+let SPARKLE_EVERY = 0.32
+let RIPPLE_S = 0.6
+let RIPPLE_R: CGFloat = 22
+
+/// 시스템 설정 > 손쉬운 사용 > 디스플레이 > 동작 줄이기
+func reduceMotion() -> Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+/// 네 갈래 별빛 모양. 끝이 (0,±s), (±s,0) 이고 변은 가운데로 오목하다.
+func starPath(_ s: CGFloat) -> CGPath {
+    let p = CGMutablePath()
+    let w = s * 0.12
+    p.move(to: CGPoint(x: 0, y: -s))
+    p.addQuadCurve(to: CGPoint(x: s, y: 0), control: CGPoint(x: w, y: -w))
+    p.addQuadCurve(to: CGPoint(x: 0, y: s), control: CGPoint(x: w, y: w))
+    p.addQuadCurve(to: CGPoint(x: -s, y: 0), control: CGPoint(x: -w, y: w))
+    p.addQuadCurve(to: CGPoint(x: 0, y: -s), control: CGPoint(x: -w, y: -w))
+    p.closeSubpath()
+    return p
+}
+
+/// 별빛 하나: 보라 바깥선 위에 흰 심(밝은 바탕과 짙은 바탕 모두에서 보이게). position 이 가운데다.
+func makeStar(_ s: CGFloat, scale k: CGFloat) -> CALayer {
+    let box = CALayer()
+    box.bounds = CGRect(x: -s * 1.3, y: -s * 1.3, width: s * 2.6, height: s * 2.6)
+    let outer = CAShapeLayer()
+    outer.path = starPath(s * 1.08)
+    outer.fillColor = STAR_EDGE
+    outer.shadowColor = GLOW_VIOLET; outer.shadowOpacity = 0.8; outer.shadowRadius = 2; outer.shadowOffset = .zero
+    let inner = CAShapeLayer()
+    inner.path = starPath(s * 0.78)
+    inner.fillColor = NSColor.white.cgColor
+    [box, outer, inner].forEach { $0.contentsScale = k }
+    box.addSublayer(outer); box.addSublayer(inner)
+    box.opacity = 0
+    return box
+}
+
+/// 별빛을 0.7초 동안 키웠다 줄이며 나타났다 사라지게 하고 끝나면 지운다.
+func twinkle(_ star: CALayer, life: Double, delay: Double = 0, from: CGPoint? = nil, to: CGPoint? = nil) {
+    let begin = CACurrentMediaTime() + delay
+    let fade = CAKeyframeAnimation(keyPath: "opacity")
+    fade.values = [0, 1, 0]; fade.keyTimes = [0, 0.45, 1]
+    let grow = CAKeyframeAnimation(keyPath: "transform.scale")
+    grow.values = [0.45, 1, 0.45]; grow.keyTimes = [0, 0.5, 1]
+    var anims: [CAAnimation] = [fade, grow]
+    if let a = from, let b = to {
+        let fly = CABasicAnimation(keyPath: "position")
+        fly.fromValue = NSValue(point: a); fly.toValue = NSValue(point: b)
+        fly.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        anims.append(fly)
+        star.position = b
+    }
+    let g = CAAnimationGroup()
+    g.animations = anims; g.duration = life; g.beginTime = begin
+    g.isRemovedOnCompletion = false; g.fillMode = .both
+    star.add(g, forKey: "twinkle")
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay + life + 0.05) { star.removeFromSuperlayer() }
+}
 
 /// 창 둘레를 도는 그라데이션 빛. 바탕은 옅은 고정 띠, 위에 원뿔 그라데이션이 4초에 한 바퀴 돈다.
+/// 빛 머리에는 흰 줄기가 흐르고, 그 근처에 별빛이 생겼다 사라진다(tick).
 final class Glow {
     let layer = CALayer()
     let base = CAShapeLayer()
     let spinBox = CALayer()
     let grad = CAGradientLayer()
     let mask = CAShapeLayer()
+    let sparkles = CALayer()
     var rect = CGRect.zero
+    var spinning = false
+    var nextSparkle = 0.0
+    var k: CGFloat = 2
 
     init() {
         layer.opacity = 0
@@ -48,12 +126,9 @@ final class Glow {
         grad.type = .conic
         grad.startPoint = CGPoint(x: 0.5, y: 0.5)
         grad.endPoint = CGPoint(x: 0.5, y: 0)
-        grad.colors = [GLOW_CLEAR, GLOW_BLUE, GLOW_VIOLET, GLOW_CLEAR, GLOW_CLEAR]
-        grad.locations = [0.0, 0.12, 0.26, 0.40, 1.0]
-        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
-        spin.fromValue = 0; spin.toValue = -2 * Double.pi
-        spin.duration = 4; spin.repeatCount = .infinity
-        grad.add(spin, forKey: "spin")
+        grad.colors = [GLOW_CLEAR, GLOW_BLUE, GLOW_VIOLET, STREAK, GLOW_VIOLET, GLOW_CLEAR, GLOW_CLEAR]
+        grad.locations = [0.0, 0.12, 0.215, NSNumber(value: STREAK_AT), 0.255, 0.40, 1.0]
+        setMotion(!reduceMotion())
         spinBox.addSublayer(grad)
         mask.fillColor = nil
         mask.strokeColor = NSColor.black.cgColor
@@ -62,11 +137,62 @@ final class Glow {
         spinBox.shadowColor = GLOW_VIOLET
         spinBox.shadowOpacity = 0.9; spinBox.shadowRadius = 6; spinBox.shadowOffset = .zero
         layer.addSublayer(spinBox)
+        layer.addSublayer(sparkles)
+    }
+
+    /// 빛을 돌리거나(기본) 멈춘다(동작 줄이기). 멈추면 띠 전체를 고르게 밝힌다.
+    func setMotion(_ on: Bool) {
+        if on == spinning && (!on || grad.animation(forKey: "spin") != nil) { return }
+        spinning = on
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if on {
+            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+            spin.fromValue = 0; spin.toValue = -2 * Double.pi
+            spin.duration = SPIN_S; spin.repeatCount = .infinity
+            grad.add(spin, forKey: "spin")
+            grad.isHidden = false
+            base.strokeColor = GLOW_BLUE.copy(alpha: 0.35)
+        } else {
+            grad.removeAnimation(forKey: "spin")
+            grad.isHidden = true
+            base.strokeColor = GLOW_BLUE.copy(alpha: 0.8)
+            sparkles.sublayers?.forEach { $0.removeFromSuperlayer() }
+        }
+        CATransaction.commit()
+    }
+
+    /// 그라데이션 위 STREAK_AT + du 자리가 지금 띠 위 어디에 있는가(layer 좌표, du > 0 은 흰 줄기 뒤의 보라 꼬리 쪽).
+    /// 원뿔 그라데이션은 STREAK_BASE 각도에서 시작해 STREAK_TURN 방향으로 칠해지고, 뒤집힌 좌표에서는
+    /// transform.rotation.z 와 반대로 돈다(--render-preview 로 0°, 90°, 200° 에서 흰 줄기 자리와 맞춰 봄).
+    func headPoint(du: Double = 0) -> CGPoint {
+        let rot = ((grad.presentation() ?? grad).value(forKeyPath: "transform.rotation.z") as? NSNumber)?.doubleValue ?? 0
+        let a = STREAK_BASE + STREAK_TURN * 2 * Double.pi * (STREAK_AT + du) - rot
+        let b = layer.bounds
+        let dx = cos(a), dy = sin(a)
+        let hx = Double(rect.width - GLOW_WIDTH) / 2, hy = Double(rect.height - GLOW_WIDTH) / 2  // 띠 가운데 선
+        let t = min(hx / max(abs(dx), 1e-6), hy / max(abs(dy), 1e-6))
+        return CGPoint(x: Double(b.midX) + dx * t, y: Double(b.midY) + dy * t)
+    }
+
+    /// 1/30초마다: 빛 머리 근처에 별빛을 하나씩 띄운다.
+    func tick() {
+        guard spinning, layer.opacity > 0 else { return }
+        let now = CACurrentMediaTime()
+        guard now >= nextSparkle else { return }
+        nextSparkle = now + SPARKLE_EVERY * Double.random(in: 0.7...1.3)
+        var p = headPoint(du: Double.random(in: 0...0.12))  // 흰 줄기와 그 뒤 꼬리 쪽
+        let j = GLOW_WIDTH + 3
+        p.x += CGFloat.random(in: -j...j); p.y += CGFloat.random(in: -j...j)
+        let star = makeStar(CGFloat.random(in: 7...10) * 0.6, scale: k)  // 끝이 또렷한 모양이라 fx_paint 의 0.6 배
+        star.position = p
+        sparkles.addSublayer(star)
+        twinkle(star, life: SPARKLE_LIFE)
     }
 
     /// 고해상도 화면에서 선이 흐려지지 않게 모든 하위 레이어를 화면 배율로 그린다.
     func setScale(_ k: CGFloat) {
-        [layer, base, spinBox, grad, mask].forEach { $0.contentsScale = k }
+        self.k = k
+        [layer, base, spinBox, grad, mask, sparkles].forEach { $0.contentsScale = k }
     }
 
     func place(_ r: CGRect) {
@@ -76,6 +202,7 @@ final class Glow {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         layer.frame = o
         spinBox.frame = layer.bounds
+        sparkles.frame = layer.bounds
         let rad = WINDOW_RADIUS + GLOW_PAD - GLOW_WIDTH / 2
         let path = CGPath(roundedRect: layer.bounds.insetBy(dx: GLOW_WIDTH / 2, dy: GLOW_WIDTH / 2),
                           cornerWidth: rad, cornerHeight: rad, transform: nil)
@@ -86,6 +213,7 @@ final class Glow {
     }
 
     func show(_ on: Bool) {
+        if on { setMotion(!reduceMotion()) }
         CATransaction.begin(); CATransaction.setAnimationDuration(on ? 0.2 : 0.35)
         layer.opacity = on ? 1 : 0
         CATransaction.commit()
@@ -127,6 +255,64 @@ func roundedArrow() -> CGPath {
     return p
 }
 
+/// 누름 고리: 흰 심을 넣은 보라 고리가 퍼지며 옅어지고, 고리를 따라 밝은 빛이 반 바퀴 돌고, 별빛 여섯 개가 밖으로 퍼진다.
+/// 선 굵기는 커지지 않게 경로(path)를 키운다. 동작 줄이기면 제 크기에서 옅어지기만 한다.
+func addRipple(to parent: CALayer, at q: CGPoint, below: CALayer?) {
+    let k = parent.contentsScale
+    let calm = reduceMotion()
+    let box = CALayer()
+    box.position = q
+    box.contentsScale = k
+    if let b = below { parent.insertSublayer(box, below: b) } else { parent.addSublayer(box) }
+    func circle(_ r: CGFloat) -> CGPath { CGPath(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r), transform: nil) }
+    let r0 = calm ? RIPPLE_R : RIPPLE_R * 0.25, r1 = calm ? RIPPLE_R : RIPPLE_R * 1.6
+    let dur = calm ? 0.4 : RIPPLE_S
+    let disc = CAShapeLayer(); disc.fillColor = BLUE.copy(alpha: 0.16); disc.strokeColor = nil
+    let edge = CAShapeLayer(); edge.fillColor = nil; edge.strokeColor = VIOLET; edge.lineWidth = 4.4
+    let core = CAShapeLayer(); core.fillColor = nil; core.strokeColor = NSColor.white.withAlphaComponent(0.95).cgColor
+    core.lineWidth = 1.6
+    var rings = [disc, edge, core]
+    if !calm {
+        let shine = CAShapeLayer(); shine.fillColor = nil; shine.strokeColor = SHINE; shine.lineWidth = 4.4
+        shine.strokeStart = 0; shine.strokeEnd = 0.14; shine.lineCap = .round; shine.opacity = 0.8
+        let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+        turn.fromValue = 0; turn.toValue = -Double.pi; turn.duration = dur
+        shine.add(turn, forKey: "turn")
+        rings.append(shine)
+    }
+    for l in rings {
+        l.contentsScale = k
+        l.path = circle(r1)
+        box.addSublayer(l)
+        if !calm {
+            let grow = CABasicAnimation(keyPath: "path")
+            grow.fromValue = circle(r0); grow.toValue = circle(r1)
+            grow.duration = dur; grow.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            l.add(grow, forKey: "grow")
+        }
+    }
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = 1; fade.toValue = 0; fade.duration = dur
+    fade.timingFunction = CAMediaTimingFunction(name: calm ? .linear : .easeOut)
+    fade.isRemovedOnCompletion = false; fade.fillMode = .forwards
+    box.add(fade, forKey: "fade")
+    if !calm {
+        let reach = RIPPLE_R * 1.6 + 20
+        let base = Double.random(in: 0..<1)
+        for i in 0..<6 {
+            let a = (base + Double(i) / 6 + Double.random(in: -0.04...0.04)) * 2 * Double.pi
+            let delay = Double.random(in: 0...0.12)
+            let star = makeStar(CGFloat.random(in: 7.5...10.5) * 0.6, scale: k)
+            let d0 = RIPPLE_R * 0.5, d1 = reach - 18
+            star.position = CGPoint(x: q.x + CGFloat(sin(a)) * d0, y: q.y - CGFloat(cos(a)) * d0)
+            parent.insertSublayer(star, above: box)
+            twinkle(star, life: RIPPLE_S + 0.2 - delay, delay: delay, from: star.position,
+                    to: CGPoint(x: q.x + CGFloat(sin(a)) * d1, y: q.y - CGFloat(cos(a)) * d1))
+        }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + dur + 0.05) { box.removeFromSuperlayer() }
+}
+
 final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
@@ -142,6 +328,7 @@ final class Pane {
     let bubbleText = CATextLayer()
     let glow = Glow()
     var pos = CGPoint(x: -100, y: -100)
+    var glideEnd = Date.distantPast  // 커서가 목적지에 닿는 시각
 
     init(screen: NSScreen, mainHeight: CGFloat) {
         let f = screen.frame
@@ -241,6 +428,7 @@ final class Pane {
             cursor.position = q; pos = q; placeBubble()
             CATransaction.commit()
         }
+        glideEnd = Date().addingTimeInterval(ms / 1000)
         CATransaction.begin()
         CATransaction.setAnimationDuration(ms / 1000)
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
@@ -251,28 +439,7 @@ final class Pane {
         CATransaction.commit()
     }
 
-    func ripple(at q: CGPoint) {
-        let r = CAShapeLayer()
-        r.path = CGPath(ellipseIn: CGRect(x: -22, y: -22, width: 44, height: 44), transform: nil)
-        r.fillColor = BLUE.copy(alpha: 0.16)
-        r.strokeColor = VIOLET
-        r.lineWidth = 2.5
-        r.position = q
-        r.contentsScale = root.contentsScale
-        root.insertSublayer(r, below: cursor)
-        let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = 0.25; scale.toValue = 1.6
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 1; fade.toValue = 0
-        let g = CAAnimationGroup()
-        g.animations = [scale, fade]
-        g.duration = 0.6
-        g.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        g.isRemovedOnCompletion = false
-        g.fillMode = .forwards
-        r.add(g, forKey: "ripple")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { r.removeFromSuperlayer() }
-    }
+    func ripple(at q: CGPoint) { addRipple(to: root, at: q, below: cursor) }
 
     func setFocus(_ rect: CGRect?) {
         CATransaction.begin()
@@ -341,6 +508,7 @@ final class FX {
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let visible = front == nil || front == w.pid
         if let p = framePane, (p.glow.layer.opacity > 0) != visible { p.glow.show(visible) }
+        framePane?.glow.tick()
     }
 
     func rebuild() {
@@ -371,7 +539,12 @@ final class FX {
             let q = p.local(g)
             if (m["k"] as? String) == "click" {
                 if switched || p.cursor.opacity == 0 { p.move(to: q, ms: 0, appear: true) }
-                p.ripple(at: q)
+                let wait = p.glideEnd.timeIntervalSinceNow  // 커서가 아직 가는 중이면 닿을 때 그린다
+                if wait > 0.005 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + wait) { p.ripple(at: q) }
+                } else {
+                    p.ripple(at: q)
+                }
             } else {
                 p.move(to: q, ms: (m["ms"] as? Double) ?? 220, appear: switched || p.cursor.opacity == 0)
             }
@@ -412,6 +585,70 @@ final class FX {
         // 끄라는 말 없이 30초가 지나면(부른 쪽이 죽는 등) 스스로 끈다.
         if frameRect != nil && Date().timeIntervalSince(frameAt) > 30 { clearFrame() }
     }
+}
+
+/// 창을 띄우지 않고 창 빛과 고리를 PNG 로 그린다(개발용). 회전 각도마다 흰 줄기 자리와 headPoint 를 함께 적는다.
+func renderPreview(_ dir: String) {
+    let k: CGFloat = 2
+    let size = CGSize(width: 520, height: 360)
+    func save(_ root: CALayer, _ name: String) -> [UInt8] {
+        let w = Int(size.width * k), h = Int(size.height * k)
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        px.withUnsafeMutableBytes { buf in
+            let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.setFillColor(CGColor(srgbRed: 0.12, green: 0.13, blue: 0.18, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.scaleBy(x: k, y: k)
+            root.render(in: ctx)
+            let img = ctx.makeImage()!
+            let rep = NSBitmapImageRep(cgImage: img)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+        }
+        return px
+    }
+    for (i, deg) in [0.0, 90.0, 200.0].enumerated() {
+        let root = CALayer()
+        root.frame = CGRect(origin: .zero, size: size)
+        root.isGeometryFlipped = true  // 효과 창의 뒤집힌 뷰와 같은 좌표(왼쪽 위 원점)
+        let g = Glow()
+        g.setScale(k)
+        g.setMotion(false); g.spinning = true; g.grad.isHidden = false
+        g.base.strokeColor = GLOW_BLUE.copy(alpha: 0.35)
+        g.place(CGRect(x: 60, y: 50, width: 400, height: 260))
+        g.layer.opacity = 1
+        g.grad.setValue(-deg * Double.pi / 180, forKeyPath: "transform.rotation.z")
+        root.addSublayer(g.layer)
+        let head = root.convert(g.headPoint(), from: g.layer)
+        let px = save(root, "glow-\(i)")
+        // 흰 줄기: 가장 밝은(세 채널 합이 가장 큰) 화소. 비트맵은 아래쪽이 첫 줄이 아니라 위쪽이 첫 줄이다.
+        let w = Int(size.width * k), h = Int(size.height * k)
+        var best = (0, 0, 0)
+        for y in 0..<h { for x in 0..<w {
+            let o = (y * w + x) * 4
+            let v = Int(px[o]) + Int(px[o + 1]) + Int(px[o + 2])
+            if v > best.0 { best = (v, x, y) }
+        } }
+        // render(in:) 의 문맥은 아래 왼쪽 원점이므로 root(뒤집힌) 좌표 y 는 위에서부터 센 비트맵 줄과 같다
+        print(String(format: "rot=%.0f streak=(%.1f, %.1f) head=(%.1f, %.1f)", deg,
+                     Double(best.1) / Double(k), Double(best.2) / Double(k), head.x, head.y))
+    }
+    let root = CALayer()
+    root.frame = CGRect(origin: .zero, size: size)
+    root.isGeometryFlipped = true
+    root.contentsScale = k
+    addRipple(to: root, at: CGPoint(x: 260, y: 180), below: nil)
+    root.sublayers?.forEach { l in  // 애니메이션이 없는 render(in:) 에서 별빛이 보이게
+        l.opacity = 1
+        l.sublayers?.forEach { $0.opacity = 1 }
+    }
+    _ = save(root, "ripple")
+}
+
+if let i = CommandLine.arguments.firstIndex(of: "--render-preview"), i + 1 < CommandLine.arguments.count {
+    renderPreview(CommandLine.arguments[i + 1])
+    exit(0)
 }
 
 let app = NSApplication.shared
