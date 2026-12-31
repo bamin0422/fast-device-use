@@ -65,6 +65,7 @@ flowchart LR
 | 이미지 없이 대상 찾기 | 이름은 macOS 접근성 트리(`AXUIElement`)나 Android 기기 에이전트에서, 글자는 Vision OCR로 찾습니다. 영문·숫자 대상은 빠른 OCR을 먼저 쓰고, 전에 찾은 대상은 지난 자리부터 다시 읽습니다 | 버튼을 찾으려고 스크린샷을 보내는 일 | `src/fast_device_use/driver_mac.py`, `android.py`, `ocr.py`, `actions.py` |
 | 정확한 시각에 멈춤 다시 보기 (0.3.0) | 0.05초마다 깨어나 보지 않고, 대기가 끝나는 시각에 바로 다시 판정합니다 | 단계당 11~27ms(합성 장면) | `relay.py` |
 | Android 기기 에이전트 | 기기에 `app_process`로 띄운 작은 에이전트가 UiAutomation 연결을 유지합니다. 접근성 트리를 읽고(약 10ms), 찾기와 누르기를 한 번에 하며, `ACTION_SET_TEXT`로 입력한 뒤 입력란이 정확히 같은지 확인합니다 | `uiautomator dump`(한 번 약 2.3초)와 입력마다 adb 프로세스를 여는 시간 | `android.py`, `android_agent.py`, `native/android-agent` |
+| 에이전트 수명과 대체 경로 | 30초 동안 쓰지 않으면 에이전트를 끄고(`FAST_DEVICE_USE_ANDROID_AGENT_IDLE_S`, 0이면 유지) 다음 요청에서 다시 띄웁니다. 에이전트는 연결이 끊기고 2초 뒤, 또는 명령 없이 120초가 지나면 스스로 끝나며 이때 기기에 올린 파일도 지웁니다. 띄우지 못하거나 도중에 끊기면 30초 동안 `uiautomator dump`와 `input` 방식으로 돌아갑니다. 읽기는 바로 다시 하고, 누르기·입력은 이미 들어갔을 수 있어 다시 보내지 않고 오류로 알립니다 | 다른 UI 자동화 도구가 막히는 시간, 에이전트 장애로 작업이 멈추는 일 | `android.py`, `android_agent.py`, `android_dump.py` |
 | Android 글자 찾기를 OCR로 먼저 (0.3.0, 기본 끔, `FAST_DEVICE_USE_ANDROID_TEXT=ocr`로 켬) | 최신 프레임을 Vision으로 읽고 단어 상자를 씁니다. 같은 프레임은 다시 읽지 않고, 바뀐 띠만 읽습니다. 확실하지 않으면 접근성 트리로 넘깁니다 | 글자 찾기 한 번 2.30초(실기) → 약 0.08초(합성 화면, 찾은 경우) | `src/fast_device_use/screen_text.py`, `actions.py` |
 
 잰 값은 아래와 같습니다. 모델 응답 시간은 넣지 않았으며 자세한 조건은 연결한 문서에 있습니다.

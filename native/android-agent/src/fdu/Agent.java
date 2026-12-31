@@ -16,6 +16,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -28,6 +29,9 @@ import java.util.List;
  *
  * UiAutomation 연결을 한 번만 맺어 두고, 로컬 소켓(localabstract:fdu-agent)으로 한 줄짜리 JSON 명령을 받는다.
  * `uiautomator dump` 가 매번 하는 일(새 프로세스, 접근성 연결, waitForIdle(1000ms), XML 직렬화)을 건너뛴다.
+ *
+ * 수명: 한 번 연결을 받은 뒤 마지막 연결이 끊기고 2초 동안 새 연결이 없거나, 명령 없이 idle ms(두 번째 인자, 기본 120000)가 지나면
+ * 스스로 끝나고 /data/local/tmp 의 dex·로그를 지운다. 호스트가 죽거나 USB 가 빠져도 UiAutomation 연결이 남지 않는다.
  */
 public final class Agent {
     static UiAutomation ua;
@@ -35,6 +39,16 @@ public final class Agent {
     static volatile long lastEvent = SystemClock.uptimeMillis();
     static volatile long eventSeq = 0;
     static volatile long lastAction = 0;  // 마지막 입력 시각. 조용함은 입력 뒤부터 센다
+    static volatile int running = 0;  // 처리 중인 명령 수(긴 find·click 도중에 감시 스레드가 끝내지 않도록)
+    static volatile long actionStart = 0; // 마지막 입력을 넣기 시작한 시각(events 의 기준)
+    static volatile long lastCmd = SystemClock.uptimeMillis();
+    static int active = 0;                // 열린 연결 수(EVT 로 잠근다)
+    static boolean served = false;        // 한 번이라도 연결을 받았는가(띄운 직후 호스트가 붙기 전에 끝나지 않도록)
+    static final int RING = 64;
+    static final long[] EV_AT = new long[RING];
+    static final int[] EV_TYPE = new int[RING];
+    static int evN = 0;
+    static final String DEX = "/data/local/tmp/fdu-agent.dex", LOG = "/data/local/tmp/fdu-agent.log";
 
     public static void main(String[] args) throws Exception {
         Class<?> c = Class.forName("com.android.uiautomator.core.UiAutomationShellWrapper");
@@ -59,11 +73,28 @@ public final class Agent {
                 synchronized (EVT) {
                     lastEvent = SystemClock.uptimeMillis();
                     eventSeq++;
+                    EV_AT[evN % RING] = lastEvent;
+                    EV_TYPE[evN % RING] = e.getEventType();
+                    evN++;
                     EVT.notifyAll();
                 }
             }
         });
         String name = args.length > 0 ? args[0] : "fdu-agent";
+        final long idleMs = args.length > 1 ? Long.parseLong(args[1]) : 120000L;
+        Thread dog = new Thread(new Runnable() {
+            public void run() {
+                while (true) {
+                    SystemClock.sleep(1000);
+                    long quiet = SystemClock.uptimeMillis() - lastCmd;
+                    boolean gone;
+                    synchronized (EVT) { gone = served && active == 0; }
+                    if (running == 0 && (quiet > idleMs || (gone && quiet > 2000))) quit();
+                }
+            }
+        });
+        dog.setDaemon(true);
+        dog.start();
         LocalServerSocket ss = new LocalServerSocket(name);
         System.out.println("fdu-agent ready " + name);
         System.out.flush();
@@ -83,28 +114,43 @@ public final class Agent {
         }
     }
 
+    static void quit() {
+        new File(DEX).delete();
+        new File(LOG).delete();
+        System.exit(0);
+    }
+
     static void serve(LocalSocket s) {
+        synchronized (EVT) { active++; served = true; }
+        lastCmd = SystemClock.uptimeMillis();
         try {
             BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), "UTF-8"));
             OutputStream out = s.getOutputStream();
             String line;
             while ((line = in.readLine()) != null) {
+                lastCmd = SystemClock.uptimeMillis();
                 JSONObject res;
                 long t0 = SystemClock.uptimeMillis();
+                synchronized (EVT) { running++; }
                 try {
                     res = handle(new JSONObject(line));
                 } catch (Throwable e) {
                     res = new JSONObject();
                     res.put("ok", false);
                     res.put("error", e.toString());
+                } finally {
+                    synchronized (EVT) { running--; }
                 }
                 res.put("agent_ms", SystemClock.uptimeMillis() - t0);
                 out.write((res.toString() + "\n").getBytes("UTF-8"));
                 out.flush();
+                lastCmd = SystemClock.uptimeMillis();
             }
         } catch (Throwable ignored) {
         } finally {
             try { s.close(); } catch (Throwable ignored) { }
+            synchronized (EVT) { active--; }
+            lastCmd = SystemClock.uptimeMillis();
         }
     }
 
@@ -149,10 +195,21 @@ public final class Agent {
                 waitEvent(50);
             }
             if (n == null || !n.isEditable()) { r.put("ok", false); r.put("error", "no focused field"); return r; }
+            actionStart = SystemClock.uptimeMillis();  // 앞 단계의 클릭 이벤트를 이번 입력의 것으로 보지 않도록
             Bundle a = new Bundle();
             a.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, q.getString("text"));
             r.put("ok", n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, a));
             lastAction = SystemClock.uptimeMillis();
+        } else if (op.equals("events")) {  // 마지막 입력 뒤에 온 접근성 이벤트(종류, 입력 시작 뒤 ms)
+            JSONArray ev = new JSONArray();
+            long base = actionStart;
+            synchronized (EVT) {
+                for (int i = Math.max(0, evN - RING); i < evN; i++) {
+                    if (EV_AT[i % RING] >= base) ev.put(new JSONArray().put(EV_TYPE[i % RING]).put(EV_AT[i % RING] - base));
+                }
+            }
+            r.put("events", ev);
+            r.put("since_ms", SystemClock.uptimeMillis() - base);
         } else if (op.equals("idle")) {  // 접근성 이벤트가 quiet ms 동안 없을 때까지(상한 timeout)
             r.put("idle", waitQuiet(q.optLong("quiet", 150), q.optLong("timeout", 3000)));
         } else {
@@ -282,12 +339,14 @@ public final class Agent {
 
     static void tap(float x, float y) {
         long down = SystemClock.uptimeMillis();
+        actionStart = down;
         motion(down, MotionEvent.ACTION_DOWN, x, y);
         motion(down, MotionEvent.ACTION_UP, x, y);
     }
 
     static void swipe(float x0, float y0, float x1, float y1, int ms) {
         long down = SystemClock.uptimeMillis();
+        actionStart = down;
         motion(down, MotionEvent.ACTION_DOWN, x0, y0);
         int steps = Math.max(2, ms / 16);
         for (int i = 1; i <= steps; i++) {
@@ -300,6 +359,7 @@ public final class Agent {
 
     static void key(int code) {
         long t = SystemClock.uptimeMillis();
+        actionStart = t;
         ua.injectInputEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0), true);
         ua.injectInputEvent(new KeyEvent(t, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0), true);
         lastAction = SystemClock.uptimeMillis();
