@@ -257,9 +257,21 @@ def parse_ui(xml: str) -> list[dict]:
     return out
 
 
-def elements(serial: str) -> list[dict]:
+def _dump_xml(serial: str) -> str:
+    """`uiautomator dump` 에서 XML 부분만 잘라 낸다. XML 이 없으면(화면 전환 중 `null root node` 등) AdbError."""
     raw = _adb(serial, "exec-out", "uiautomator", "dump", "/dev/tty")
-    return parse_ui(raw[raw.index("<?xml"):raw.rindex("</hierarchy>") + len("</hierarchy>")])
+    start, end = raw.find("<?xml"), raw.rfind("</hierarchy>")
+    if start < 0 or end < start:
+        raise AdbError(f"화면 구조를 읽지 못했습니다: {raw.strip()[:200] or '빈 응답'}")
+    return raw[start:end + len("</hierarchy>")]
+
+
+def elements(serial: str) -> list[dict]:
+    xml = _dump_xml(serial)
+    try:
+        return parse_ui(xml)
+    except ET.ParseError as e:
+        raise AdbError(f"화면 구조를 해석하지 못했습니다: {e}") from e
 
 
 def tap(serial: str, x: float, y: float) -> None:
@@ -280,9 +292,8 @@ def input_text_args(text: str) -> str:
 def focused_text(serial: str) -> str | None:
     """커서가 있는 입력란의 글자. 읽을 수 없으면(입력란 아님·비밀번호란·덤프 실패) None."""
     try:
-        raw = _adb(serial, "exec-out", "uiautomator", "dump", "/dev/tty")
-        root = ET.fromstring(raw[raw.index("<?xml"):raw.rindex("</hierarchy>") + len("</hierarchy>")])
-    except (AdbError, ValueError, ET.ParseError):
+        root = ET.fromstring(_dump_xml(serial))
+    except (AdbError, ET.ParseError):
         return None
     for n in root.iter("node"):
         if n.get("focused") == "true" and n.get("password") != "true" and n.get("class", "").endswith(("EditText", "TextView")):

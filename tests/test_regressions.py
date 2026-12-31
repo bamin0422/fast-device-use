@@ -105,6 +105,28 @@ class AdbHang(unittest.TestCase):
         self.assertIn(b"if (error)", web.PAGE.read_bytes())  # 화면은 이 값을 보고 "연결 끊김"으로 바꾼다
 
 
+class DumpWithoutXml(unittest.TestCase):
+    """uiautomator dump 에 XML 이 없으면 ValueError 가 아니라 AdbError 여야 한다(비교 측정 중 부하가 높을 때 발생)."""
+
+    def elements_with(self, raw):
+        with mock.patch.object(android, "_adb", lambda serial, *a, **kw: raw):
+            return android.elements("emu-1")
+
+    def test_missing_xml_is_adb_error(self):
+        for raw in ("ERROR: null root node returned by UiTestAutomationBridge.", "", "<?xml version=\"1.0\"?><hierarchy>"):
+            with self.subTest(raw=raw), self.assertRaises(android.AdbError):
+                self.elements_with(raw)
+
+    def test_broken_xml_is_adb_error(self):
+        with self.assertRaises(android.AdbError):
+            self.elements_with('<?xml version="1.0"?><hierarchy><node </hierarchy>')
+
+    def test_xml_after_noise_still_parses(self):
+        raw = ('UI hierchary dumped to: /dev/tty\n<?xml version="1.0"?><hierarchy>'
+               '<node class="android.widget.TextView" text="Battery" bounds="[0,0][10,10]"/></hierarchy>')
+        self.assertEqual([e["label"] for e in self.elements_with(raw)], ["Battery"])
+
+
 class TypedTextCheck(unittest.TestCase):
     """3. 한글 자판이 영문을 바꿔 넣으면 실패여야 한다."""
 
