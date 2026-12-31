@@ -47,6 +47,23 @@ def _num(v, default: float = 0.0) -> float:
     return f if math.isfinite(f) else default
 
 
+MAX_COORD = 32768  # 화면 좌표의 절댓값 상한. 틀린 좌표로 큰 그림을 만들어 메모리를 다 쓰지 않게 자른다
+MAX_SIDE = 16384  # 창 한 변의 상한(가장 큰 가상 화면보다 넉넉하다)
+
+
+def _clip_rect(x: float, y: float, w: float, h: float) -> tuple[int, int, int, int]:
+    """창 사각형을 좌표 상한 안으로 자르고 한 변을 MAX_SIDE 이하로 줄인다."""
+    x0, y0 = max(-MAX_COORD, min(MAX_COORD, x)), max(-MAX_COORD, min(MAX_COORD, y))
+    x1, y1 = max(-MAX_COORD, min(MAX_COORD, x + w)), max(-MAX_COORD, min(MAX_COORD, y + h))
+    return int(x0), int(y0), int(min(x1 - x0, MAX_SIDE)), int(min(y1 - y0, MAX_SIDE))
+
+
+def _wid(v) -> int:
+    """창 번호. 32비트 범위 밖이면 0(번호 없이 좌표만 쓴다)."""
+    w = int(_num(v))
+    return w if 0 < w < 2**32 else 0
+
+
 class Unsupported(RuntimeError):
     """이 화면에서는 효과를 그릴 수 없다."""
 
@@ -120,11 +137,12 @@ class Host:
             at = self.glide[5] if self.glide and self.glide[5] > now else now
             self.pending.append((at, x, y))
         elif k == "frame":
-            self.wid = int(_num(m.get("wid")))
+            self.wid = _wid(m.get("wid"))
             rect = self.b.window_rect(self.wid) if self.wid else None
             if rect is None:
                 x0, y0 = num("x0"), num("y0")
-                rect = (int(x0), int(y0), int(num("x1") - x0), int(num("y1") - y0))
+                rect = (x0, y0, num("x1") - x0, num("y1") - y0)
+            rect = _clip_rect(*rect)
             if rect[2] > 1 and rect[3] > 1:
                 self._place(rect)
                 self.glow_on = True
@@ -222,6 +240,7 @@ class Host:
             if rect is None:
                 self._clear_glow()  # 창이 닫혔거나 최소화됐다
             else:
+                rect = _clip_rect(*rect)
                 if rect != self.rect:
                     self._place(rect)
                 self.glow_seen = self.b.is_front(self.wid)

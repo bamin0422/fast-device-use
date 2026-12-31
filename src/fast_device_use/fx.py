@@ -51,7 +51,8 @@ def _command() -> list[str] | None:
                 return None
         if getattr(sys, "frozen", False):  # 단독 실행 파일: 같은 실행 파일의 fx 명령
             return [sys.executable, "fx"]
-        return [sys.executable, "-m", "fast_device_use", "fx"]
+        # -P: 현재 폴더를 import 경로에 넣지 않는다(그 폴더의 같은 이름 패키지가 대신 실행되지 않게)
+        return [sys.executable, "-P", "-m", "fast_device_use", "fx"]
     return None
 
 

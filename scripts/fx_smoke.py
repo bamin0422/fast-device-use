@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-HELPER = [sys.executable, "-m", "fast_device_use", "fx"]
+HELPER = [sys.executable, "-P", "-m", "fast_device_use", "fx"]  # 제품과 같은 실행 명령(fx._command)
 
 
 def diff(a, b) -> float:
