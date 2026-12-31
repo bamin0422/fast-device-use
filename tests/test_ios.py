@@ -468,6 +468,55 @@ class BackTap(Base):
         self.assertEqual(self.wda.posted("/elements"), [])
 
 
+class TypeFast(Base):
+    """FAST_DEVICE_USE_IOS_TYPE_FAST: 입력 앞뒤 확인을 WDA 3+3번에서 1+1번으로."""
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (("TYPE_FAST", True), ("RICH", True)):
+            p = mock.patch.object(ios, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def checks(self):
+        return [p for m, p, b in self.wda.calls if "/element" in p]
+
+    def test_two_calls_around_typing(self):
+        ios.list_devices(fresh=True)
+        ios.client(UDID).ensure_session()
+        self.wda.calls.clear()
+        self.assertIs(ios.type_text(UDID, "hello"), True)
+        self.assertEqual(self.wda.field["value"], "hello")
+        self.assertEqual([p.split("/", 3)[-1] for p in self.checks()], ["element/active", "element/E1/attribute/value"])
+
+    def test_old_path_takes_six(self):
+        with mock.patch.object(ios, "TYPE_FAST", False), mock.patch.object(ios, "RICH", False):
+            self.assertIs(ios.type_text(UDID, "hello"), True)
+        self.assertEqual(len(self.checks()), 6)
+
+    def test_password_field_is_refused_without_reading_its_value(self):
+        self.wda.field = {"type": ios.SECURE, "value": "x"}
+        with self.assertRaises(ios.IosError):
+            ios.type_text(UDID, "hello")
+        self.assertEqual(self.wda.posted("/wda/keys"), [])
+        self.assertIsNone(ios.focused(UDID)["value"])
+
+    def test_compact_reply_reads_attributes(self):
+        with mock.patch.object(ios, "RICH", False):
+            self.assertIs(ios.type_text(UDID, "hello"), True)
+        self.assertEqual(len(self.checks()), 4)  # active, type, value, 입력 뒤 value
+
+    def test_mismatch_still_raises(self):
+        with mock.patch.object(ios.time, "sleep"), \
+                mock.patch.object(ios, "_value_of", return_value={"type": "t", "value": "HELL"}):
+            with self.assertRaises(ios.IosError):
+                ios.type_text(UDID, "hello")
+
+    def test_lost_field_is_unconfirmed(self):
+        with mock.patch.object(ios, "_value_of", side_effect=ios.IosError("WDA 오류: stale element reference")):
+            self.assertIs(ios.type_text(UDID, "hello"), False)
+
+
 class Input(Base):
     def test_type_is_verified(self):
         self.assertIs(ios.type_text(UDID, "hello"), True)

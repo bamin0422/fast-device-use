@@ -687,20 +687,38 @@ def swipe(udid: str, x0: float, y0: float, x1: float, y1: float, ms: int = 200, 
 
 def focused(udid: str) -> dict | None:
     """커서가 있는 입력란 {type, value}. 비밀번호 칸이면 value 는 None. 입력란이 없거나 읽지 못하면 None."""
+    return _focused(udid)[1]
+
+
+def _focused(udid: str) -> tuple[str | None, dict | None]:
+    """(요소 ID, focused() 와 같은 값). TYPE_FAST 이고 응답에 속성이 실려 있으면 /element/active 한 번으로 끝낸다."""
     c = client(udid)
     try:
         el = c.call("GET", "/element/active", session=True, timeout=10) or {}
         eid = el.get("ELEMENT") or el.get("element-6066-11e4-a52e-4f735466cecf")
         if not eid:
-            return None
+            return None, None
+        if TYPE_FAST and el.get("type"):
+            kind = str(el["type"])
+            if kind == SECURE:
+                return eid, {"type": kind, "value": None}  # 실린 값은 쓰지 않는다
+            if "attribute/value" in el:
+                value = el["attribute/value"]
+                return eid, {"type": kind, "value": "" if value is None else str(value)}
         kind = str(c.call("GET", f"/element/{eid}/attribute/type", session=True, timeout=10) or "")
         if kind == SECURE:
-            return {"type": kind, "value": None}
+            return eid, {"type": kind, "value": None}
         value = c.call("GET", f"/element/{eid}/attribute/value", session=True, timeout=10)
     except IosError as e:
         if "no such element" in str(e):  # 커서가 있는 입력란이 없다
-            return None
+            return None, None
         raise
+    return eid, {"type": kind, "value": "" if value is None else str(value)}
+
+
+def _value_of(udid: str, eid: str, kind: str) -> dict | None:
+    """입력한 뒤의 값. 입력 전에 찾은 그 입력란의 값만 한 번 읽는다(포커스를 다시 찾지 않는다)."""
+    value = client(udid).call("GET", f"/element/{eid}/attribute/value", session=True, timeout=10)
     return {"type": kind, "value": "" if value is None else str(value)}
 
 
@@ -714,7 +732,7 @@ def type_text(udid: str, text: str, seen=None) -> bool:
     비밀번호 칸(SecureTextField)에는 입력하지 않는다. 로그인은 사람이 직접 한다. seen 은 Android 용이라 쓰지 않는다.
     """
     try:
-        before = focused(udid)
+        eid, before = _focused(udid) if TYPE_FAST else (None, focused(udid))
     except IosError as e:  # 비밀번호 칸인지 확인하지 못했으면 입력하지 않는다
         raise IosError(f"입력란을 확인하지 못해 입력하지 않았습니다: {str(e)[:120]}") from e
     if before and before["type"] == SECURE:
@@ -725,8 +743,8 @@ def type_text(udid: str, text: str, seen=None) -> bool:
     want = text.casefold()
     for _ in range(3):
         try:
-            after = focused(udid)
-        except IosError:
+            after = _value_of(udid, eid, before["type"]) if eid else focused(udid)
+        except IosError:  # 입력란이 사라졌거나 읽지 못했다: 확인하지 못한 것으로 둔다
             return False
         if after is None or after["value"] is None:
             return False
