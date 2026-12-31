@@ -1,6 +1,10 @@
 """데스크톱(Mac) 성능 개선 시험: 접근성 속성 한꺼번에 읽기, 조작 전 기준 프레임 생략. 화면 없이 돈다."""
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from fast_device_use import actions
@@ -94,6 +98,21 @@ class LazyBaseline(unittest.TestCase):
             relay_obj.current.assert_not_called()
             actions.run_actions(None, [{"wait": 0}], prefetch=False)
             relay_obj.current.assert_called_once()
+
+
+@unittest.skipUnless(MAC and shutil.which("swiftc"), "macOS·swiftc 필요")
+class StreamLocalRule(unittest.TestCase):
+    """스트림 도우미의 작은 구역 변화 판정(글자 하나는 보내고, 캐럿 깜박임·흩어진 잡음은 보내지 않음)."""
+
+    def test_selftest(self):
+        src = Path(__file__).resolve().parents[1] / "native" / "fast_device_use_stream.swift"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "stream"
+            subprocess.run(["swiftc", "-O", "-swift-version", "5", str(src), "-o", str(out)], check=True,
+                           capture_output=True, timeout=300)
+            r = subprocess.run([str(out), "--selftest"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("selftest ok", r.stdout)
 
 
 if __name__ == "__main__":
