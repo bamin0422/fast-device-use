@@ -20,6 +20,7 @@ import io
 import json
 import os
 import plistlib
+import re
 import socket
 import struct
 import threading
@@ -184,6 +185,11 @@ def _peer_closed(sock: socket.socket) -> bool:
         return True
 
 
+# 화면을 바꿀 수 있는 WDA 요청(요소 찾기 말고 모든 POST)을 보낸 마지막 시각. 미리 읽은 요소는 이 시각 뒤에 버린다.
+_TOUCHED: dict[str, float] = {}
+_READ_ONLY_POST = re.compile(r"/elements?$")
+
+
 class Wda:
     """WDA 하나와의 연결. 연결을 열어 두고 다시 쓴다(요청마다 usbmuxd 연결을 새로 맺지 않도록)."""
 
@@ -235,6 +241,16 @@ class Wda:
         raise AssertionError("unreachable")
 
     def call(self, method: str, path: str, body=None, *, session: bool = False, timeout: float = CALL_TIMEOUT_S):
+        touch = method == "POST" and not _READ_ONLY_POST.search(path)
+        if touch:
+            _TOUCHED[self.target.get("udid", "")] = time.perf_counter()
+        try:
+            return self._call(method, path, body, session=session, timeout=timeout)
+        finally:
+            if touch:  # 보낸 시각과 끝난 시각을 모두 남긴다(미리 읽기가 그 사이에 시작했어도 버리게)
+                _TOUCHED[self.target.get("udid", "")] = time.perf_counter()
+
+    def _call(self, method: str, path: str, body=None, *, session: bool = False, timeout: float = CALL_TIMEOUT_S):
         with self.lock:
             for attempt in (0, 1):
                 full = f"/session/{self.ensure_session()}{path}" if session else path
@@ -470,6 +486,7 @@ def parse_source(tree: dict) -> list[dict]:
 PREFETCH = os.environ.get("FAST_DEVICE_USE_IOS_PREFETCH", "1") != "0"
 # 켜면 미리 읽은 뒤 바뀐 프레임이 왔어도, 바뀐 곳이 좁고(MINOR_AREA 이하) 미리 읽은 어느 요소와도 겹치지 않으면(시계, 작은
 # 깜박임) 그대로 쓴다. 조작 뒤라면 언제나 새로 읽는다. 기본은 끔(실기 켬/끔 측정 전).
+TOUCH_CLOCK = os.environ.get("FAST_DEVICE_USE_IOS_TOUCH_CLOCK", "1") != "0"
 PREFETCH_TOLERANT = os.environ.get("FAST_DEVICE_USE_IOS_PREFETCH_TOLERANT", "0") != "0"
 MINOR_AREA = 0.02   # 바뀐 곳을 감싼 상자가 화면에서 차지하는 비율의 상한
 MINOR_PAD = 8.0     # 요소와 겹치는지 볼 때 바뀐 상자에 더하는 여백(포인트)
@@ -498,7 +515,14 @@ def _relay_state(udid: str) -> tuple[int, float] | None:
     r = relay.get(win)
     if r is None:
         return None
-    return r.seq, relay.action_times(win)[1]
+    start, end = relay.action_times(win)
+    if not TOUCH_CLOCK:
+        return r.seq, end
+    # 이 프로세스의 첫 조작 묶음은 시작과 동시에 '끝' 시각도 찍힌다(relay.begin_action). 아직 끝난 단계가 없는데도 미리
+    # 읽은 요소가 버려지므로, 그때는 WDA 로 실제 보낸 조작 시각만 본다. 단계 중간의 조작은 _TOUCHED 가 잡는다.
+    if start == end:
+        end = float("-inf")
+    return r.seq, max(end, _TOUCHED.get(udid, float("-inf")))
 
 
 def _relay_gray(udid: str):

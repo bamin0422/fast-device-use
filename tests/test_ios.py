@@ -296,6 +296,32 @@ class Speed(Base):
                 self.assertEqual(ios.CACHE_LOG[UDID][-1]["r"], "action")
                 self.assertEqual(nsrc(), n + 1)
 
+    def test_first_action_keeps_the_prefetch_but_a_wda_touch_drops_it(self):
+        from fast_device_use import relay as rl
+        win = {"serial": UDID, "platform": "ios"}
+        fake = mock.Mock(seq=3)
+        self.addCleanup(rl._ACTIONS.clear)
+        with mock.patch.object(rl, "get", lambda w: fake), \
+                mock.patch.object(ios.Wda, "app_info", lambda self: "com.apple.Preferences"):
+            ios.prefetch_elements(UDID)
+            ios._PREFETCHING[UDID].join(5)
+            rl.begin_action(win)  # 이 프로세스의 첫 조작 묶음: 끝난 단계가 아직 없다
+            n = len([c for c in self.wda.calls if c[1].startswith("/source")])
+            ios.elements(UDID)
+            self.assertEqual(ios.CACHE_LOG[UDID][-1]["r"], "hit")
+            ios.prefetch_elements(UDID)
+            ios._PREFETCHING[UDID].join(5)
+            n = len([c for c in self.wda.calls if c[1].startswith("/source")])
+            ios.client(UDID).call("POST", "/wda/keys", {"value": ["a"]}, session=True)  # 단계 중간의 조작
+            ios.elements(UDID)
+            self.assertEqual(ios.CACHE_LOG[UDID][-1]["r"], "action")
+            self.assertEqual(len([c for c in self.wda.calls if c[1].startswith("/source")]), n + 1)
+            ios.prefetch_elements(UDID)
+            ios._PREFETCHING[UDID].join(5)
+            ios.client(UDID).call("POST", "/elements", {"using": "id", "value": "x"}, session=True)  # 찾기는 조작이 아니다
+            ios.elements(UDID)
+            self.assertEqual(ios.CACHE_LOG[UDID][-1]["r"], "hit")
+
     def test_no_prefetch_on_home_screen(self):
         with mock.patch.object(ios, "_relay_state", lambda u: (1, 0.0)), \
                 mock.patch.object(ios.Wda, "app_info", lambda self: "com.apple.springboard"):
