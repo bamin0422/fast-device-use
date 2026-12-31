@@ -140,6 +140,10 @@ class Relay:
         self.note: str | None = None     # 결과에 덧붙일 안내(예: 연속 화면을 못 써 폴링함)
         self.latest: Frame | None = None    # 가장 최근 프레임. 폴링은 바뀌지 않았어도 캡처마다 바꾼다(작은 변화도 담기게)
         self.latest_at = float("-inf")   # 최신 프레임이 들어온 단조 시각
+        # Android 연속 화면: 상태 표시줄 밖에서 화소가 실제로 바뀐 마지막 프레임의 도착 시각. 멈춤 판정은 여기서 센다.
+        # 화면이 멈춘 뒤에도 인코더가 변화 없는 프레임이나 상태 표시줄(시계·통신 표시)만 바뀐 프레임을 보내면,
+        # latest_at 으로 세는 조용한 시간이 끝나지 않아 2초 상한까지 기다렸다(실기 SM-S901N, 40단계 중 28단계).
+        self.content_at = float("-inf")
         self.changed_at = float("-inf")  # 화면이 바뀐 것을 본 프레임의 캡처 시각
         self.checked = float("-inf")     # 폴링: 마지막으로 끝난 캡처의 시작 시각
         self.seq = 0                     # 바뀐 프레임 수
@@ -286,8 +290,11 @@ class Relay:
             if self.complete:
                 m = settle.motion(self._last_gray, frame.gray, checked_at)
                 self._last_gray = frame.gray
-                if m is not None and self.latest is not None:
+                if m is not None and self.latest is not None and not settle.status_bar_only(m, frame.gray.shape):
                     self.motions.append(m)
+                    self.content_at = time.perf_counter()
+                elif self.latest is None:
+                    self.content_at = time.perf_counter()
             small = self._small(frame.gray, checked_at, act)  # 스트림도 바쁜 타일은 적어 둔다(observe.diff 가 뺀다)
             if changed is None:
                 changed = engine.changed(self._prev_gray, frame.gray) or small
@@ -568,7 +575,7 @@ class Relay:
                         stable = self.checked > self.changed_at
                     elif self.complete:
                         stable, self.settle_info = settle.decide([m for m in self.motions if m.at >= start],
-                                                                 self.latest_at, now)
+                                                                 self.content_at, now)
                         wake = min(wake, self.settle_info.get("wait_s", wake))
                     else:
                         stable = now - self.latest_at >= QUIET_S

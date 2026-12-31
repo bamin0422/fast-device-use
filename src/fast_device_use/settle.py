@@ -67,6 +67,14 @@ def motion(prev: np.ndarray | None, cur: np.ndarray, at: float) -> Motion | None
     return Motion(at, major, round(area, 5), (x0, y0, x1, y1))
 
 
+STATUS_BAR_FRAC = float(os.environ.get("FAST_DEVICE_USE_STATUS_BAR_FRAC", "0.04"))  # 화면 위쪽 상태 표시줄 높이 비율
+
+
+def status_bar_only(m: Motion, shape: tuple[int, int]) -> bool:
+    """바뀐 곳이 전부 상태 표시줄(화면 위쪽 STATUS_BAR_FRAC) 안인가. 시계·통신 표시는 앱 화면의 변화가 아니다."""
+    return m.bbox[3] <= shape[0] * STATUS_BAR_FRAC
+
+
 def quiet_for(majors: list[float], policy: str | None = None) -> float:
     """이번 전환에서 기다릴 Q."""
     if (policy or POLICY) != "adaptive" or len(majors) < 2:
