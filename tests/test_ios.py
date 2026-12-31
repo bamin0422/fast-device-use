@@ -62,6 +62,8 @@ class FakeWda:
         self.sessions = 0
         self.drop_session_once = False
         self.settings: dict = {}
+        self.back_buttons: list[dict] = []
+        self.back_hittable = True
         self.source = {"type": "XCUIElementTypeApplication", "label": "설정",
                        "rect": {"x": 0, "y": 0, "width": 100, "height": 200},
                        "children": [
@@ -119,6 +121,10 @@ class FakeWda:
                 rest = "/" + rest
                 if rest == "/appium/settings":
                     wda.settings.update(body["settings"])
+                elif rest == "/elements" and body["using"] == "class chain" and "NavigationBar" in body["value"]:
+                    return self._reply([wda.element_reply(n, "B1") for n in wda.back_buttons])
+                elif rest == "/element/B1/attribute/hittable":
+                    return self._reply(wda.back_hittable)
                 elif rest == "/elements" and body["using"] == "predicate string":
                     return self._reply([wda.element_reply(n) for n in wda.walk() if eval_predicate(body["value"], n)])
                 if rest == "/wda/keys":
@@ -418,6 +424,43 @@ class Find(Base):
         with mock.patch.object(ios, "FIND", "0"):
             ios.elements(UDID, query="일반")
         self.assertEqual(self.sources(), 1)
+        self.assertEqual(self.wda.posted("/elements"), [])
+
+
+class BackTap(Base):
+    """FAST_DEVICE_USE_IOS_BACK_TAP: 뒤로 단추가 확실할 때만 누르고, 아니면 가장자리 끌기."""
+    BTN = {"type": "XCUIElementTypeButton", "label": "설정", "name": "BackButton",
+           "rect": {"x": 0, "y": 20, "width": 30, "height": 20}}
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (("BACK_TAP", True), ("RICH", True)):
+            p = mock.patch.object(ios, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def back(self):
+        ios.press_key(UDID, "back")
+        return len(self.wda.posted("/actions")), len(self.wda.posted("/wda/dragfromtoforduration"))
+
+    def test_taps_the_only_back_button(self):
+        self.wda.back_buttons = [self.BTN]
+        self.assertEqual(self.back(), (1, 0))
+        move = self.wda.posted("/actions")[0]["actions"][0]["actions"][0]
+        self.assertEqual((move["x"], move["y"]), (15, 30))
+
+    def test_falls_back_to_edge_drag(self):
+        for buttons, hittable in (([], True), ([self.BTN, self.BTN], True), ([self.BTN], False),
+                                  ([{**self.BTN, "rect": {"x": 60, "y": 20, "width": 30, "height": 20}}], True),
+                                  ([{**self.BTN, "rect": {"x": 0, "y": 150, "width": 30, "height": 20}}], True)):
+            self.wda.calls.clear()
+            self.wda.back_buttons, self.wda.back_hittable = buttons, hittable
+            self.assertEqual(self.back(), (0, 1), (buttons, hittable))
+
+    def test_off_by_default(self):
+        self.wda.back_buttons = [self.BTN]
+        with mock.patch.object(ios, "BACK_TAP", False):
+            self.assertEqual(self.back(), (0, 1))
         self.assertEqual(self.wda.posted("/elements"), [])
 
 

@@ -48,7 +48,11 @@ SECURE = "XCUIElementTypeSecureTextField"
 FIND = os.environ.get("FAST_DEVICE_USE_IOS_FIND", "0").strip().lower()
 # 입력 확인을 /element/active 한 번으로 줄인다(type_text). 실기 측정 전이라 기본은 끔.
 TYPE_FAST = os.environ.get("FAST_DEVICE_USE_IOS_TYPE_FAST", "0") != "0"
-RICH = FIND not in ("", "0") or TYPE_FAST
+# 뒤로 가기를 가장자리 끌기 대신 내비게이션 바의 뒤로 단추 누르기로 한다(단추가 하나뿐이고 왼쪽 위에 있고 눌리는 상태일 때만).
+# 실기 측정 전이라 기본은 끔.
+BACK_TAP = os.environ.get("FAST_DEVICE_USE_IOS_BACK_TAP", "0") != "0"
+BACK_CHAIN = '**/XCUIElementTypeNavigationBar/XCUIElementTypeButton[`name == "BackButton"`]'
+RICH = FIND not in ("", "0") or TYPE_FAST or BACK_TAP
 RICH_ATTRS = "type,label,rect,attribute/name,attribute/value"
 
 
@@ -732,6 +736,30 @@ def type_text(udid: str, text: str, seen=None) -> bool:
     raise IosError(_TYPE_MISMATCH)
 
 
+def back_button(udid: str) -> tuple[float, float] | None:
+    """내비게이션 바 뒤로 단추의 가운데. 정확히 하나이고, 화면 왼쪽 위에 있고, 눌리는 상태(가려지지 않음)일 때만.
+
+    시트나 경고창이 단추를 덮고 있으면 hittable 이 거짓이므로 누르지 않고 가장자리 끌기로 돌아간다.
+    """
+    c = client(udid)
+    found = c.call("POST", "/elements", {"using": "class chain", "value": BACK_CHAIN}, session=True, timeout=10)
+    if not isinstance(found, list) or len(found) != 1 or not isinstance(found[0], dict):
+        return None
+    eid = found[0].get("ELEMENT") or found[0].get("element-6066-11e4-a52e-4f735466cecf")
+    if not eid:
+        return None
+    r = found[0].get("rect") or c.call("GET", f"/element/{eid}/rect", session=True, timeout=10) or {}
+    size = c.screen_info()["screenSize"]
+    w, h = r.get("width", 0), r.get("height", 0)
+    if w <= 0 or h <= 0 or r.get("x", -1) < 0 or r["x"] + w / 2 > size["width"] * 0.35 \
+            or r.get("y", -1) < 0 or r["y"] + h / 2 > size["height"] * 0.2:
+        return None
+    hit = c.call("GET", f"/element/{eid}/attribute/hittable", session=True, timeout=10)
+    if str(hit).lower() not in ("true", "1"):
+        return None
+    return r["x"] + w / 2, r["y"] + h / 2
+
+
 def press_key(udid: str, key: str) -> None:
     k = key.lower()
     c = client(udid)
@@ -740,6 +768,14 @@ def press_key(udid: str, key: str) -> None:
     elif k in KEYS:
         c.call("POST", "/wda/keys", {"value": [KEYS[k]]}, session=True)
     elif k in ("back", "escape"):
+        if BACK_TAP:
+            try:
+                pt = back_button(udid)
+            except IosError:
+                pt = None
+            if pt:
+                tap(udid, *pt)
+                return
         size = c.screen_info()["screenSize"]
         # 실기(iOS 18.7)는 W3C 포인터로 만든 밀기를 가장자리 제스처로 받지 않는다. XCTest 의 끌기는 받는다.
         y = round(size["height"] * 0.45)
