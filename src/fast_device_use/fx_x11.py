@@ -110,6 +110,14 @@ class Surface:
             self.pos = (x, y)
             self.b.d.flush()
 
+    def raise_top(self) -> None:
+        """다른 효과 창보다 위로 올린다(커서가 조명·테두리 아래에 깔리지 않게)."""
+        from Xlib import X
+
+        if self.shown and not self.closed:
+            self.win.configure(stack_mode=X.Above)
+            self.b.d.flush()
+
     def hide(self) -> None:
         if self.shown and not self.closed:
             self.win.unmap()

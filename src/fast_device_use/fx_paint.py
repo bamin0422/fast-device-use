@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 
 import numpy as np
 
@@ -50,6 +51,8 @@ _BGRA = [2, 1, 0, 3]
 
 def _hex(c: str) -> tuple[float, float, float]:
     c = c.strip().lstrip("#")
+    if not re.fullmatch(r"[0-9a-fA-F]{6}", c):
+        raise ValueError(c)
     return tuple(int(c[i:i + 2], 16) / 255 for i in (0, 2, 4))
 
 
@@ -70,7 +73,7 @@ def palette(env=os.environ) -> tuple[np.ndarray, np.ndarray]:
     if raw:
         try:
             parts = [float(v) for v in raw.replace(" ", "").split(",")]
-            if len(parts) == 3:
+            if len(parts) == 3 and all(math.isfinite(v) for v in parts):
                 sh = tuple(min(max(v, 0.0), 255.0) / 255 for v in parts)
         except ValueError:
             pass

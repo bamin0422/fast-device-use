@@ -123,6 +123,7 @@ class Surface:
         self.size = (0, 0)      # 그림 크기(창 크기)
         self.cap = (0, 0)       # 비트맵 크기. fill 은 이보다 작은 창에 같은 비트맵을 쓴다
         self.fill_px: int | None = None
+        self.filled = (0, 0)    # fill_px 로 채운 왼쪽 위 영역
         self.pos = (0, 0)
         self.shown = False
 
@@ -159,21 +160,35 @@ class Surface:
         self._push(x, y)
 
     def fill(self, x: int, y: int, w: int, h: int, pixel: int) -> None:
-        """한 색(미리 곱한 BGRA 를 32비트 하나로)으로 채운 사각형. 크기가 바뀌어도 비트맵을 다시 만들지 않는다."""
+        """한 색(미리 곱한 BGRA 를 32비트 하나로)으로 채운 사각형. 크기가 바뀌어도 비트맵을 다시 만들지 않는다.
+
+        비트맵 왼쪽 위 (w, h) 만 보내므로 그 영역만 채운다. 이미 같은 색으로 채운 영역은 다시 채우지 않는다.
+        """
         if w <= 0 or h <= 0:
             self.hide()
             return
         cw, ch = self.cap
         if self.fill_px is None or w > cw or h > ch or not self.bitmap:
-            self._ensure(max(w, cw if self.fill_px is not None else 0), max(h, ch if self.fill_px is not None else 0))
-            self.fill_px = -1
-        if pixel != self.fill_px:
+            keep = self.fill_px is not None
+            self._ensure(max(w, cw if keep else 0), max(h, ch if keep else 0))
+            self.fill_px, self.filled = -1, (0, 0)
+        fw, fh = self.filled
+        if pixel != self.fill_px or w > fw or h > fh:
             import numpy as np
             cw, ch = self.cap
-            np.ctypeslib.as_array(ctypes.cast(self.bits, ctypes.POINTER(ctypes.c_uint32)), (cw * ch,))[:] = pixel
-            self.fill_px = pixel
-        self.size = (w, h)  # 비트맵 왼쪽 위 (w, h) 만 쓴다. 행 간격이 달라도 한 색이라 같다
+            if pixel != self.fill_px:
+                fw = fh = 0
+            fw, fh = max(fw, w), max(fh, h)
+            buf = np.ctypeslib.as_array(ctypes.cast(self.bits, ctypes.POINTER(ctypes.c_uint32)), (ch, cw))
+            buf[:fh, :fw] = pixel
+            self.fill_px, self.filled = pixel, (fw, fh)
+        self.size = (w, h)
         self._push(x, y)
+
+    def raise_top(self) -> None:
+        """다른 효과 창보다 위로 올린다(커서가 조명·테두리 아래에 깔리지 않게)."""
+        if self.shown:
+            user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
     def move(self, x: int, y: int) -> None:
         if self.bitmap and (x, y) != self.pos:

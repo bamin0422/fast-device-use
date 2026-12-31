@@ -51,27 +51,44 @@ def start_window():
 
 
 def click_cost(on: bool, n: int = 200) -> dict:
-    """actions 의 클릭 경로와 같은 호출(fx.enabled → fx.move → fx.click)이 걸리는 시간(µs)."""
+    """actions 의 클릭 경로와 같은 호출(fx.enabled → fx.move → fx.click)이 걸리는 시간(µs).
+
+    켬은 도우미가 테두리·조명·커서를 모두 그리는 중에 잰다(화면 왼쪽 위 640x400 을 대상 창으로 준다).
+    """
     from fast_device_use import fx
+    saved = os.environ.get("FAST_DEVICE_USE_FX")
     os.environ["FAST_DEVICE_USE_FX"] = "1" if on else "0"
-    fx.stop()
-    fx.flush(2)
-    if on:
-        fx.move(50, 50, ms=0)
-        fx.flush(10)  # 도우미를 미리 띄운다
-        time.sleep(1.0)
-    ts = []
-    for i in range(n):
-        t = time.perf_counter()
-        if fx.enabled():
-            fx.move(200 + i % 50, 200, ms=220)
-            fx.click(200 + i % 50, 200)
-        ts.append((time.perf_counter() - t) * 1e6)
-        time.sleep(0.01)  # 도우미가 그리는 동안 이어서 부른다
-    fx.flush(5)
-    fx.stop()
+    try:
+        fx.stop()
+        fx.flush(2)
+        if on:
+            fx.frame({"window_id": 0, "bounds": {"x": 0, "y": 0, "width": 640, "height": 400}})
+            fx.move(50, 50, ms=0)
+            fx.flush(10)  # 도우미를 미리 띄운다
+            time.sleep(1.0)
+            if not fx.enabled():
+                return {"error": "도우미가 떠 있지 않습니다"}
+        ts = []
+        for i in range(n):
+            t = time.perf_counter()
+            if fx.enabled():
+                fx.move(200 + i % 50, 200, ms=220)
+                fx.click(200 + i % 50, 200)
+            ts.append((time.perf_counter() - t) * 1e6)
+            time.sleep(0.01)  # 도우미가 그리는 동안 이어서 부른다
+        alive = fx.enabled()
+        fx.flush(5)
+        fx.stop()
+    finally:
+        if saved is None:
+            os.environ.pop("FAST_DEVICE_USE_FX", None)
+        else:
+            os.environ["FAST_DEVICE_USE_FX"] = saved
     ts.sort()
-    return {"median_us": round(ts[n // 2], 1), "p95_us": round(ts[int(n * 0.95)], 1), "max_us": round(ts[-1], 1)}
+    out = {"median_us": round(ts[n // 2], 1), "p95_us": round(ts[int(n * 0.95)], 1), "max_us": round(ts[-1], 1)}
+    if on and not alive:
+        out["error"] = "재는 동안 도우미가 죽었습니다"
+    return out
 
 
 def probe() -> tuple[int, dict]:
@@ -196,7 +213,9 @@ def main() -> None:
     report["click_cost_on"] = click_cost(True)
     print("fx", json.dumps(report, ensure_ascii=False))
     fails = []
-    if report["click_cost_on"]["median_us"] > 2000:
+    if "error" in report["click_cost_on"]:
+        fails.append(f"켬 측정 실패: {report['click_cost_on']}")
+    elif report["click_cost_on"]["median_us"] > 2000:
         fails.append(f"효과가 클릭 경로를 늦춥니다: {report['click_cost_on']}")
     if not report["helper_alive"]:
         fails.append("도우미가 죽었습니다")

@@ -28,6 +28,9 @@ class Paint(unittest.TestCase):
         cols, shade = P.palette({"FAST_DEVICE_USE_FX_COLORS": "zz,1", "FAST_DEVICE_USE_FX_SHADE": "a,b"})
         self.assertEqual(len(cols), 4)
         self.assertEqual(tuple(round(v * 255) for v in shade), (6, 40, 50))
+        cols, shade = P.palette({"FAST_DEVICE_USE_FX_COLORS": "#-1-1-1,#zzzzzz", "FAST_DEVICE_USE_FX_SHADE": "nan,40,50"})
+        self.assertEqual(len(cols), 4)
+        self.assertEqual(tuple(round(v * 255) for v in shade), (6, 40, 50))
         cols, shade = P.palette({"FAST_DEVICE_USE_FX_COLORS": "#ff0000, #0000ff", "FAST_DEVICE_USE_FX_SHADE": "0,0,0"})
         self.assertEqual(cols.tolist(), [[1, 0, 0], [0, 0, 1]])
         self.assertEqual(shade.tolist(), [0, 0, 0])
@@ -144,6 +147,9 @@ class FakeSurface:
     def move(self, x, y):
         self.at = (x, y)
         self.log.append(("move", self, x, y))
+
+    def raise_top(self):
+        self.log.append(("raise", self))
 
     def hide(self):
         self.shown = False
@@ -307,6 +313,32 @@ class Host(unittest.TestCase):
         busy = [h.tick() for _ in range(10)]
         self.assertFalse(any(busy))  # 움직이는 것이 없으니 쉬게 한다
         self.assertEqual(sum(1 for e in b.log if e[0] == "update" and e[1] in h.border_surfs), 4)
+
+    def test_ring_keeps_turning_while_the_press_is_held(self):
+        self.b.rects[7] = (0, 0, 800, 600)
+        self.h.handle({"k": "frame", "wid": 7})
+        self.h.handle({"k": "click", "x": 400, "y": 300})
+        self.run_for(0.3)  # 빛이 커서에 닿고 누름 세기가 1 이 된다
+        n = len(self.b.log)
+        self.run_for(0.2)
+        self.assertTrue(any(e[0] == "update" and e[1] is self.h.spot_surf for e in self.b.log[n:]))
+
+    def test_cursor_stays_above_the_border_and_light(self):
+        self.b.rects[7] = (0, 0, 400, 300)
+        self.h.handle({"k": "frame", "wid": 7})
+        self.h.handle({"k": "click", "x": 100, "y": 100})
+        self.run_for(0.3)
+        last_draw = max(i for i, e in enumerate(self.b.log)
+                        if e[0] in ("update", "fill") and e[1] is not self.h.cursor_surf)
+        raised = [i for i, e in enumerate(self.b.log) if e[0] == "raise" and e[1] is self.h.cursor_surf]
+        self.assertTrue(raised and raised[-1] > last_draw)
+
+    def test_bad_numbers_in_a_command_do_not_stop_the_helper(self):
+        for m in ({"k": "move", "x": "a", "y": None, "ms": None}, {"k": "click", "x": float("nan"), "y": 1},
+                  {"k": "frame", "wid": "x", "x0": "1", "y0": 0, "x1": float("inf"), "y1": 5},
+                  {"k": "unframe", "after": "soon"}):
+            self.assertTrue(self.h.handle(m))
+            self.h.tick()
 
     def test_mac_only_commands_are_ignored_and_quit_stops(self):
         for m in ({"k": "focus", "x0": 0, "y0": 0, "x1": 5, "y1": 5}, {"k": "unfocus"}, {"k": "step", "text": "a"}):

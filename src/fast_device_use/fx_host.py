@@ -38,6 +38,15 @@ FOLLOW_EVERY_S = 0.1  # 창 위치를 다시 읽는 간격
 GLOW_IN_S, GLOW_OUT_S = 0.2, 0.35
 
 
+def _num(v, default: float = 0.0) -> float:
+    """명령의 숫자. 숫자가 아니거나 유한하지 않으면 default(틀린 명령 하나로 도우미가 죽지 않게)."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return default
+    return f if math.isfinite(f) else default
+
+
 class Unsupported(RuntimeError):
     """이 화면에서는 효과를 그릴 수 없다."""
 
@@ -90,7 +99,8 @@ class Host:
         self.light_tick = clock()
         self.spot_surf = None
         self.band_surfs: list = []
-        self.spot_drawn: tuple | None = None  # 마지막으로 그린 (x, y, q, alpha) - 같으면 다시 그리지 않는다
+        self.spot_drawn: tuple | None = None
+        self.drew = False             # 이번 tick 에 테두리·조명 창을 그렸는가(그렸으면 커서를 다시 맨 위로)  # 마지막으로 그린 (x, y, q, alpha) - 같으면 다시 그리지 않는다
 
     # 명령 ------------------------------------------------------------------
     def handle(self, m: dict) -> bool:
@@ -100,9 +110,9 @@ class Host:
         if self.glow_on:
             self.frame_at = now  # 조작이 이어지는 동안은 창 효과의 시한을 늘린다
         k = m.get("k")
-        num = lambda name: float(m.get(name) or 0)  # noqa: E731
+        num = lambda name: _num(m.get(name))  # noqa: E731
         if k == "move":
-            self._move(num("x"), num("y"), float(m.get("ms", 220)) / 1000, now)
+            self._move(num("x"), num("y"), _num(m.get("ms", 220), 220) / 1000, now)
         elif k == "click":
             x, y = num("x"), num("y")
             if self.pos is None:
@@ -110,7 +120,7 @@ class Host:
             at = self.glide[5] if self.glide and self.glide[5] > now else now
             self.pending.append((at, x, y))
         elif k == "frame":
-            self.wid = int(m.get("wid") or 0)
+            self.wid = int(_num(m.get("wid")))
             rect = self.b.window_rect(self.wid) if self.wid else None
             if rect is None:
                 x0, y0 = num("x0"), num("y0")
@@ -122,7 +132,7 @@ class Host:
                 self.unframe_at = None
                 self.frame_at = self.followed_at = now
         elif k == "unframe":
-            after = float(m.get("after") or 0)
+            after = _num(m.get("after"))
             if after <= 0:
                 self._clear_glow()
             else:
@@ -231,8 +241,11 @@ class Host:
         elif self.pos is not None and self.cursor_key != int(round(q * 10)):
             self._show_cursor(*self.pos, now)  # 누르는 동안 커서 크기
         self._fade(now)
+        self.drew = False
         busy |= self._draw_border(now, q)
         busy |= self._draw_spot(now, q)
+        if self.drew and self.cursor_surf is not None and self.cursor_surf.shown:
+            self.cursor_surf.raise_top()  # 테두리·조명 창이 커서를 덮지 않게
         if self.pos is not None and not self.glide and now - self.last_cmd > IDLE_HIDE_S:
             self._hide_cursor()
         return busy
@@ -270,6 +283,7 @@ class Host:
         parts = self.border.render_bgra(now - self.t0, q, self.glow_alpha)
         for s, (sx, sy, sw, sh), raw in zip(self.border_surfs, self.border.strips(), parts):
             s.update(x0 + sx, y0 + sy, sw, sh, raw)
+        self.drew = True
         self.border_static = self.reduce and q <= 0 and not fading
         return not self.border_static
 
@@ -297,7 +311,8 @@ class Host:
                 self.light = target
         lx, ly = int(round(self.light[0])), int(round(self.light[1]))
         alpha = self.glow_alpha
-        key = (lx, ly, round(q, 3), round(alpha, 3), self.rect)
+        turn = round((now - self.t0) * P.RING_TURN, 2) if q > 0.01 else 0  # 고리는 누르는 동안 돈다
+        key = (lx, ly, round(q, 3), round(alpha, 3), self.rect, turn)
         if key == self.spot_drawn:
             return moving
         self.spot_drawn = key
@@ -324,6 +339,7 @@ class Host:
                  (wx, y0, x0 - wx, y1 - y0), (x1, y0, wx + ww - x1, y1 - y0)]
         for s, (bx, by, bw, bh) in zip(self.band_surfs, bands):
             s.fill(bx, by, bw, bh, px)
+        self.drew = True
         return moving or q > 0
 
     def close(self) -> None:

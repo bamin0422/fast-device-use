@@ -71,7 +71,7 @@ let FLOW: [CGColor] = {
 
 let SHADE: CGColor = {
     let env = ProcessInfo.processInfo.environment["FAST_DEVICE_USE_FX_SHADE"] ?? ""
-    let v = env.replacingOccurrences(of: " ", with: "").split(separator: ",").compactMap { Double($0) }
+    let v = env.replacingOccurrences(of: " ", with: "").split(separator: ",").compactMap { Double($0) }.filter { $0.isFinite }
     let c = v.count == 3 ? v.map { min(max($0, 0), 255) / 255 } : [6.0 / 255, 40.0 / 255, 50.0 / 255]
     return CGColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: 1)
 }()
@@ -151,7 +151,7 @@ final class Border {
         grad.position = CGPoint(x: layer.bounds.midX, y: layer.bounds.midY)
         let box = CGRect(x: margin - BORDER_OUT, y: margin - BORDER_OUT,
                          width: r.width + 2 * BORDER_OUT, height: r.height + 2 * BORDER_OUT)
-        let rad = WINDOW_RADIUS + BORDER_OUT
+        let rad = max(0, min(WINDOW_RADIUS + BORDER_OUT, box.width / 2, box.height / 2))  // 넘으면 CGPath 가 프로세스를 끝낸다
         let p = CGPath(roundedRect: box, cornerWidth: rad, cornerHeight: rad, transform: nil)
         path = p
         for (l, s) in zip(strokes, BORDER_STROKES) { l.frame = mask.bounds; setStroke(l, p, width: s.width, blur: s.blur) }
@@ -427,8 +427,12 @@ final class Pane {
         CATransaction.commit()
         guard let r = windowRect, shown else { light = nil; return }
         let cur = (cursor.presentation() ?? cursor).position
-        let target = cursor.opacity > 0 && cur.x > -50
+        var target = cursor.opacity > 0 && cur.x > -50
             ? CGPoint(x: cur.x - r.minX, y: cur.y - r.minY) : CGPoint(x: r.width / 2, y: r.height / 2)
+        // 빛은 창에서 어두움이 끝나는 거리까지만 나간다. 더 나가면 조명 층이 창을 다 덮지 못한다
+        let ext = SPOT_OUT * SPOT_R
+        target.x = min(max(target.x, -ext), r.width + ext)
+        target.y = min(max(target.y, -ext), r.height + ext)
         if var l = light {
             let z = CGFloat(1 - exp(-dt * LIGHT_FOLLOW))
             l.x += (target.x - l.x) * z; l.y += (target.y - l.y) * z
@@ -504,7 +508,7 @@ final class FX {
         if let t = unframeAt, Date() >= t { clearFrame(); return }
         guard frameRect != nil, frameWid != 0 else { return }
         guard let w = windowInfo(frameWid) else { clearFrame(); return }
-        if w.rect != frameRect { placeFrame(w.rect) }
+        if w.rect != frameRect && w.rect.width > 1 && w.rect.height > 1 { placeFrame(w.rect) }
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         framePane?.showWindow(front == nil || front == w.pid)
     }
