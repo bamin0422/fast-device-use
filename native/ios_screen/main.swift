@@ -146,6 +146,13 @@ func capture() -> Never {
         let found = AVCaptureDevice.DiscoverySession(deviceTypes: [.external], mediaType: .muxed, position: .unspecified).devices
         // UDID 가 같은 장치만 쓴다. 이름·종류로 고르지 않는다(다른 카메라를 열지 않게).
         device = found.first { $0.uniqueID.replacingOccurrences(of: "-", with: "").lowercased() == want }
+        // 실기(iPhone XS Max, iOS 18.7)에서 uniqueID 는 UDID 와 관계없는 UUID 였고 프로세스를 띄울 때마다 바뀌었다.
+        // 부른 쪽이 케이블 iPhone 이 한 대뿐임을 확인하고 --single 을 주면, iPhone 화면 장치(modelID "iOS Device")가
+        // 정확히 하나일 때만 그것을 쓴다. Mac 내장·연속성·외장 카메라는 modelID 가 달라 고르지 않는다.
+        if device == nil && CommandLine.arguments.contains("--single") {
+            let ios = found.filter { $0.modelID == "iOS Device" }
+            if ios.count == 1 { device = ios[0] }
+        }
         if device == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.2)) }
     }
     guard let dev = device else { fail("iPhone screen device not found") }

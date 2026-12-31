@@ -891,8 +891,11 @@ def _relay_class():
                 srv.listen(1)
                 srv.settimeout(H264_START_S)
                 # LaunchServices 로 띄워야 카메라 권한이 이 도우미 앱의 것으로 쓰인다
-                subprocess.run(["open", "-n", str(SCREEN_APP), "--args", "--capture", "--udid", udid, "--socket", path,
-                                "--out", os.path.join(d, "err.json")], timeout=10, check=True,
+                # 화면 장치의 uniqueID 는 UDID 와 다를 수 있다(실기 확인). 케이블 iPhone 이 한 대뿐일 때만 --single 로
+                # 하나뿐인 iPhone 화면 장치를 쓰게 한다. 여러 대면 어느 장치가 어느 폰인지 알 수 없어 주지 않는다.
+                single = ["--single"] if len(usb_devices()) == 1 else []
+                subprocess.run(["open", "-n", str(SCREEN_APP), "--args", "--capture", "--udid", udid, *single,
+                                "--socket", path, "--out", os.path.join(d, "err.json")], timeout=10, check=True,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 try:
                     s, _ = srv.accept()
