@@ -10,6 +10,7 @@ import os
 import subprocess
 import tempfile
 import time
+from collections import deque
 from dataclasses import dataclass
 
 import ApplicationServices as AS
@@ -177,8 +178,30 @@ def _attr(el, name: str):
     return val if err == 0 else None
 
 
-def _frame(el) -> dict | None:
-    pos, size = _attr(el, "AXPosition"), _attr(el, "AXSize")
+# 요소 하나의 속성을 한 번의 프로세스 간 호출로 함께 읽는다(AXUIElementCopyMultipleAttributeValues, macOS 10.4 이후).
+# 하나씩 읽으면 요소마다 8번 왕복한다. FAST_DEVICE_USE_AX_BATCH=0 이면 예전처럼 하나씩 읽는다(전후 비교용).
+AX_BATCH = os.environ.get("FAST_DEVICE_USE_AX_BATCH", "1") != "0"
+_WALK_ATTRS = ("AXRole", "AXTitle", "AXValue", "AXDescription", "AXPlaceholderValue", "AXPosition", "AXSize", "AXChildren")
+_AX_ERROR_TYPE = getattr(AS, "kAXValueTypeAXError", getattr(AS, "kAXValueAXErrorType", 5))
+
+
+def _is_ax_error(v) -> bool:
+    try:
+        return AS.AXValueGetTypeID() == AS.CFGetTypeID(v) and AS.AXValueGetType(v) == _AX_ERROR_TYPE
+    except Exception:  # noqa: BLE001 - 문자열·배열 등 AXValue 가 아닌 값
+        return False
+
+
+def _attrs(el, names: tuple[str, ...]) -> dict:
+    """names 의 값을 한 번에 읽는다. 없는 속성은 None. 한꺼번에 읽기가 실패하면 하나씩 읽는다."""
+    if AX_BATCH:
+        err, vals = AS.AXUIElementCopyMultipleAttributeValues(el, names, 0, None)
+        if err == 0 and vals is not None and len(vals) == len(names):
+            return {n: (None if v is None or _is_ax_error(v) or v == AS.kCFNull else v) for n, v in zip(names, vals)}
+    return {n: _attr(el, n) for n in names}
+
+
+def _frame_of(pos, size) -> dict | None:
     if pos is None or size is None:
         return None
     ok1, p = AS.AXValueGetValue(pos, AS.kAXValueCGPointType, None)
@@ -186,22 +209,45 @@ def _frame(el) -> dict | None:
     return {"x": p.x, "y": p.y, "w": s.width, "h": s.height} if ok1 and ok2 else None
 
 
+def _frame(el) -> dict | None:
+    a = _attrs(el, ("AXPosition", "AXSize"))
+    return _frame_of(a["AXPosition"], a["AXSize"])
+
+
+def _window_bounds(window_id: int) -> dict | None:
+    """창 하나의 위치·크기. 전체 창 목록을 읽지 않는다(부하가 높을 때 목록 한 번이 수백 ms)."""
+    info = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionIncludingWindow, window_id)
+    if not info:
+        return None
+    b = info[0].get("kCGWindowBounds")
+    return {"x": float(b["X"]), "y": float(b["Y"]), "width": float(b["Width"]), "height": float(b["Height"])}
+
+
 def _ax_window(pid: int, window_id: int):
     """CGWindow 와 위치·크기가 같은 AX 창을 고른다. 없으면 앱 요소 전체."""
     app = AS.AXUIElementCreateApplication(pid)
     # 크롬·일렉트론은 이 속성을 켜야 웹 본문을 접근성 트리에 올린다.
     AS.AXUIElementSetAttributeValue(app, "AXManualAccessibility", True)
-    target = next((w for w in list_windows(pid=pid, on_screen_only=False, devices=False) if w["window_id"] == window_id), None)
+    if AX_BATCH:
+        b = _window_bounds(window_id)
+    else:
+        target = next((w for w in list_windows(pid=pid, on_screen_only=False, devices=False) if w["window_id"] == window_id), None)
+        b = target and target["bounds"]
     for win in _attr(app, "AXWindows") or []:
-        f, b = _frame(win), target and target["bounds"]
+        f = _frame(win)
         if f and b and abs(f["x"] - b["x"]) < 3 and abs(f["y"] - b["y"]) < 3 and abs(f["w"] - b["width"]) < 3:
             return win
     return app
 
 
 def window_elements(pid: int, window_id: int, query: str | None = None,
-                    max_elements: int = 400, max_depth: int = 30) -> tuple[str, list[dict], dict]:
-    """접근성 요소를 너비 우선으로 읽는다. query 가 있으면 그 글자를 담은 요소만 돌려준다."""
+                    max_elements: int = 400, max_depth: int = 30,
+                    max_seen: int | None = None) -> tuple[str, list[dict], dict]:
+    """접근성 요소를 너비 우선으로 읽는다. query 가 있으면 그 글자를 담은 요소만 돌려준다.
+
+    max_elements 개를 모으면 멈춘다. 둘러보는 요소 수의 상한은 max_seen(기본 max_elements*8)이다.
+    있는지만 볼 때는 max_elements=1, max_seen 을 넉넉히 주면 첫 요소에서 멈춘다.
+    """
     q = (query or "").replace(" ", "").lower()
     out: list[dict] = []
     if window_id < 0:
@@ -210,26 +256,29 @@ def window_elements(pid: int, window_id: int, query: str | None = None,
             if q in (e["label"] + e["description"]).replace(" ", "").lower():
                 out.append(e)
         return "", out[:max_elements], {}
-    queue = [(_ax_window(pid, window_id), 0)]
+    limit = max_elements * 8 if max_seen is None else max_seen
+    queue = deque([(_ax_window(pid, window_id), 0)])
     seen = 0
-    while queue and len(out) < max_elements and seen < max_elements * 8:
-        el, depth = queue.pop(0)
+    while queue and len(out) < max_elements and seen < limit:
+        el, depth = queue.popleft()
         seen += 1
-        role = str(_attr(el, "AXRole") or "")
+        a = _attrs(el, _WALK_ATTRS)
+        role = str(a["AXRole"] or "")
         if role.startswith("AXMenu"):
             continue
         item = {"role": role}
         for key, name in (("label", "AXTitle"), ("value", "AXValue"), ("description", "AXDescription"),
                           ("placeholder", "AXPlaceholderValue")):
-            v = _attr(el, name)
+            v = a[name]
             if isinstance(v, str) and v.strip():
                 item[key] = v.strip()[:200]
         hay = "".join(str(v) for k, v in item.items() if k != "role").replace(" ", "").lower()
-        frame = _frame(el)
-        if frame and (not q or q in hay):
-            out.append({**item, "frame": frame})
+        if not q or q in hay:
+            frame = _frame_of(a["AXPosition"], a["AXSize"])
+            if frame:
+                out.append({**item, "frame": frame})
         if depth < max_depth:
-            queue.extend((c, depth + 1) for c in (_attr(el, "AXChildren") or []))
+            queue.extend((c, depth + 1) for c in (a["AXChildren"] or []))
     return "", out, {}
 
 

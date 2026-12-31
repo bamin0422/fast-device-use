@@ -160,7 +160,7 @@ def act(steps: list[dict], app: str | None = None, pid: int | None = None, windo
     이때 조작이 실패했을 수 있으니 화면으로 결과를 확인한다. 접근성 트리 요약은 붙이지 않는다."""
     target = _target(app, pid, window_id, title_contains)
     narrowed, _ = _narrow(target)
-    result = actions.run_actions(narrowed, steps, prefetch=not observe)
+    result = actions.run_actions(narrowed, steps, prefetch=not observe, observe=bool(observe))
     out = json.dumps(result, ensure_ascii=False)
     if not observe or not result["window"].get("window_id"):
         return out
