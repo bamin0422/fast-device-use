@@ -75,7 +75,10 @@ class SmallWindows(Patched):
         self.assertEqual(actions.resolve_window({"app": "Calculator"})["window_id"], 9)
 
     def test_helper_windows_stay_out(self):
-        self.list_windows.return_value = [*self.HELPERS, WIN]
+        # 제목 없는 창·투명 창은 macOS 에서만 여기서 거른다. Windows·Linux 는 창 목록(_win32·_x11)이 이미 거르므로
+        # driver_pc.is_app_window 는 크기와 층만 본다.
+        helpers = self.HELPERS if sys.platform == "darwin" else [w for w in self.HELPERS if w["window_id"] not in (21, 23)]
+        self.list_windows.return_value = [*helpers, WIN]
         self.assertEqual([w["window_id"] for w in json.loads(server.list_targets())], [7])
         self.assertEqual(actions.resolve_window(None)["window_id"], 7)
 
