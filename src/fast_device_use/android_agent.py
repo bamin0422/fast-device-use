@@ -50,7 +50,30 @@ class Agent:
         self.sock: socket.socket | None = None
         self.f = None
         self.name = ""
+        self.port = 0
         self._connect()
+
+    def _forward(self) -> int:
+        """호스트 127.0.0.1 의 빈 포트를 기기 소켓에 잇는다. 앞서 이은 포트는 지운다(쌓이지 않도록)."""
+        self.unforward()
+        self.port = int(_adb(self.serial, "forward", "tcp:0", f"localabstract:{self.name}").strip())
+        return self.port
+
+    def unforward(self) -> None:
+        if self.port:
+            port, self.port = self.port, 0
+            try:
+                _adb(self.serial, "forward", "--remove", f"tcp:{port}", timeout=5)
+            except (AgentError, OSError, subprocess.SubprocessError):
+                pass
+
+    def close(self) -> None:
+        if self.sock:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+        self.unforward()
 
     def _start(self) -> None:
         if not DEX.exists():
@@ -81,16 +104,17 @@ class Agent:
 
     def _connect(self) -> None:
         if self.name:  # 이 프로세스가 띄운 에이전트에 다시 붙는다(끊겼을 때)
-            port = int(_adb(self.serial, "forward", "tcp:0", f"localabstract:{self.name}").strip())
+            port = self._forward()
             if self._try(port):
                 return
         self._start()
-        port = int(_adb(self.serial, "forward", "tcp:0", f"localabstract:{self.name}").strip())
+        port = self._forward()
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             time.sleep(0.1)
             if self._try(port):
                 return
+        self.unforward()
         raise AgentError("에이전트에 연결하지 못했습니다(/data/local/tmp/fdu-agent.log 확인)")
 
     def call(self, op: str, sock_timeout: float = 10, **kw) -> dict:
@@ -130,11 +154,8 @@ def get(serial: str) -> Agent | None:
 def drop(serial: str) -> None:
     with _LOCK:
         a = _CLIENTS.pop(serial, None)
-    if a and a.sock:
-        try:
-            a.sock.close()
-        except OSError:
-            pass
+    if a:
+        a.close()
 
 
 def to_elements(nodes: list[dict]) -> list[dict]:

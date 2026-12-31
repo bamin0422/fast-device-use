@@ -134,5 +134,23 @@ class Elements(unittest.TestCase):
                                 "frame": {"x": 100, "y": 200, "w": 200, "h": 80}}])
 
 
+class Forwarding(unittest.TestCase):
+    def test_drop_removes_the_port_forward(self):
+        a = android_agent.Agent.__new__(android_agent.Agent)
+        a.serial, a.sock, a.port, a.name = "emu-1", None, 50123, "fdu-agent-x"
+        with mock.patch.object(android_agent, "_adb") as adb:
+            android_agent._CLIENTS["emu-1"] = a
+            android_agent.drop("emu-1")
+        adb.assert_called_once_with("emu-1", "forward", "--remove", "tcp:50123", timeout=5)
+        self.assertEqual(a.port, 0)
+
+    def test_new_forward_replaces_the_old_one(self):
+        a = android_agent.Agent.__new__(android_agent.Agent)
+        a.serial, a.port, a.name = "emu-1", 50123, "fdu-agent-x"
+        with mock.patch.object(android_agent, "_adb", side_effect=["", "50999\n"]) as adb:
+            self.assertEqual(a._forward(), 50999)
+        self.assertEqual(adb.call_args_list[0].args[1:3], ("forward", "--remove"))
+
+
 if __name__ == "__main__":
     unittest.main()
