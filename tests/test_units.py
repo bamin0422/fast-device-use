@@ -222,7 +222,7 @@ class ObserveAndServer(Patched):
 
     def test_tools(self):
         self.assertIn("Editor", server.list_targets())
-        self.assertEqual(len(server.observe(include_ax=False)), 2)
+        self.assertEqual(len(server.observe(app="Editor", include_ax=False)), 2)
         self.assertTrue(json.loads(server.act([{"wait": 0}]))["ok"])
         self.assertTrue(json.loads(server.stop("시험"))["stopped"])
         self.assertFalse(json.loads(server.act([{"wait": 0}]))["ok"])
@@ -281,6 +281,53 @@ class Http(Patched):
             web.handle_input({"device": "window:7", **req})
         self.assertEqual((self.type.call_count, self.press.call_count, self.wheel.call_count, self.click.call_count),
                          (1, 1, 1, 1))
+
+
+class FewerCalls(Patched):
+    """모델 호출을 줄이는 observe·act 규칙: 대상 없는 observe 는 목록만, app 은 제목으로도 맞춤, 변화가 없으면 화면과 그 사실을 함께."""
+    CALC = {**WIN, "window_id": 11, "pid": 5, "app_name": "ApplicationFrameHost", "title": "계산기", "z_index": 1}
+
+    def test_observe_without_target_sends_only_the_list(self):
+        out = server.observe()
+        self.assertIsInstance(out, str)
+        head = json.loads(out)
+        self.assertEqual([w["window_id"] for w in head["targets"]], [7])
+        self.assertIn("화면은 보내지 않았습니다", head["note"])
+
+    def test_app_matches_a_window_title_and_sends_list_with_screen(self):
+        self.list_windows.return_value = [WIN, self.CALC]
+        out = server.observe(app="계산기")
+        self.assertEqual(len(out), 2)
+        head = json.loads(out[0])
+        self.assertEqual(head["window"]["window_id"], 11)
+        self.assertEqual({w["window_id"] for w in head["targets"]}, {7, 11})
+
+    def test_several_matching_windows_return_the_list_only(self):
+        self.list_windows.return_value = [WIN, {**WIN, "window_id": 8, "z_index": 1}]
+        head = json.loads(server.observe(app="Editor"))
+        self.assertEqual([w["window_id"] for w in head["targets"]], [7, 8])
+        self.assertIn("2개 창", head["note"])
+
+    def test_no_match_returns_an_error_with_the_list(self):
+        head = json.loads(server.observe(app="없는앱"))
+        self.assertFalse(head["ok"])
+        self.assertEqual([w["window_id"] for w in head["targets"]], [7])
+
+    def test_act_reaches_a_window_found_by_title(self):
+        self.list_windows.return_value = [WIN, self.CALC]
+        res = json.loads(server.act([{"wait": 0}], app="계산기"))
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["window"]["window_id"], 11)
+
+    def test_act_without_change_sends_the_full_screen_and_says_so(self):
+        self.patch(server, "SETTLE_S", new=0)
+        server.observe(window_id=7)
+        out = server.act([{"wait": 0}], window_id=7, observe=True)
+        self.assertEqual(len(out), 3)
+        head = json.loads(out[1])
+        self.assertFalse(head["changed_after_action"])
+        self.assertIn("변화를 확인하지 못했습니다", head["note"])
+        self.assertTrue(head["image_is_full_window"])
 
 
 class AndroidCommands(unittest.TestCase):
@@ -613,3 +660,100 @@ class ScenarioWithBrowser(Patched):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UiaFallback(unittest.TestCase):
+    """UIA 를 쓸 수 없는 곳(comtypes 없음)에서는 바로 빈 목록을 돌려주고, 조회를 다시 시도하지 않는다."""
+
+    def test_unavailable_uia_returns_empty_quickly(self):
+        if sys.platform == "win32":
+            self.skipTest("Windows 에서는 실제 UIA 를 쓴다")
+        from fast_device_use import _uia
+        t = time.perf_counter()
+        self.assertEqual(_uia.elements(1, "x"), [])
+        self.assertEqual(_uia.elements(1), [])
+        self.assertLess(time.perf_counter() - t, 3)
+        self.assertTrue(_uia._failed)
+
+
+class FakeUia(unittest.TestCase):
+    """_uia 를 가짜 UIA 객체로 시험한다(comtypes·Windows 없이). 형식·거르기·시간 상한·막힘 처리를 본다."""
+
+    @staticmethod
+    def el(name, ctype=50000, rect=(10, 20, 110, 60), value=None, autoid="", enabled=True):
+        r = types.SimpleNamespace(left=rect[0], top=rect[1], right=rect[2], bottom=rect[3])
+        e = types.SimpleNamespace(CachedName=name, CachedControlType=ctype, CachedBoundingRectangle=r,
+                                  CachedAutomationId=autoid, CachedIsEnabled=enabled)
+        e.GetCachedPropertyValue = lambda pid: value
+        return e
+
+    def fake_uia(self, els, delay=0.0):
+        found = types.SimpleNamespace(Length=len(els), GetElement=lambda i: els[i])
+
+        delays = [delay]
+
+        def find(scope, cond, cache):
+            time.sleep(delays.pop() if delays else 0.0)  # 첫 조회만 늦다
+            return found
+        root = types.SimpleNamespace(FindAllBuildCache=find)
+        return types.SimpleNamespace(ElementFromHandle=lambda hwnd: root)
+
+    def start(self, uia):
+        """실제 _serve 대신 가짜 uia 로 같은 처리 고리를 돌리는 작업 스레드를 붙인다."""
+        from fast_device_use import _uia
+        self.u = _uia
+        for name, value in (("_jobs", __import__("queue").Queue()), ("_busy", threading.Event()),
+                            ("_ready", threading.Event()), ("_failed", []), ("ENABLED", True), ("TIMEOUT_S", 0.3)):
+            p = mock.patch.object(_uia, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+        def serve():
+            _uia._ready.set()
+            while True:
+                hwnd, reply = _uia._jobs.get()
+                if hwnd is None:
+                    return
+                try:
+                    reply.put(("ok", _uia._read(uia, None, None, hwnd)))
+                except Exception as e:  # noqa: BLE001
+                    reply.put(("err", repr(e)))
+                finally:
+                    _uia._busy.clear()
+        worker = threading.Thread(target=serve, daemon=True)
+        worker.start()
+        p = mock.patch.object(_uia, "_worker", worker)
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(lambda: _uia._jobs.put((None, None)))
+
+    def test_reads_cached_properties_in_driver_format(self):
+        self.start(self.fake_uia([self.el("Click", value="v", autoid="btn1"),
+                                  self.el("계산기", ctype=50032),               # 창 틀은 뺀다
+                                  self.el("zero", rect=(0, 0, 0, 0)),          # 크기 0 은 뺀다
+                                  self.el("", ctype=50004, value="hello")]))
+        els = self.u.elements(7)
+        self.assertEqual(els[0], {"role": "Button", "label": "Click", "value": "v", "description": "btn1",
+                                  "frame": {"x": 10.0, "y": 20.0, "w": 100.0, "h": 40.0}})
+        self.assertEqual([e["role"] for e in els], ["Button", "Edit"])
+
+    def test_query_filters_on_name_value_and_automation_id(self):
+        self.start(self.fake_uia([self.el("Seven", autoid="num7Button"), self.el("Eight"), self.el("", ctype=50004, value="7 8")]))
+        self.assertEqual([e.get("label") for e in self.u.elements(7, "num7")], ["Seven"])
+        self.assertEqual(len(self.u.elements(7, "78")), 1)  # 공백을 무시한다
+        self.assertEqual(len(self.u.elements(7, "seven", max_elements=0)), 0)
+
+    def test_a_hung_app_times_out_and_does_not_pile_up(self):
+        self.start(self.fake_uia([self.el("Click")], delay=0.8))
+        t = time.perf_counter()
+        self.assertEqual(self.u.elements(7), [])           # 0.3초 상한
+        self.assertEqual(self.u.elements(7), [])           # 앞 조회가 막혀 있으면 기다리지 않는다
+        self.assertLess(time.perf_counter() - t, 0.6)
+        time.sleep(0.7)
+        self.assertEqual([e["label"] for e in self.u.elements(7)], ["Click"])  # 풀리면 다시 쓴다
+
+    def test_disabled_flag_and_actions_match_element(self):
+        self.start(self.fake_uia([self.el("저장", enabled=False), self.el("저장하지 않음")]))
+        els = self.u.elements(7, "저장")
+        self.assertFalse(els[0]["enabled"])
+        self.assertEqual(actions.match_element(els, "저장")["label"], "저장")  # 가장 짧은 이름을 고른다
