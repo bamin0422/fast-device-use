@@ -6,6 +6,8 @@
 
 측정한 Mac은 Apple Silicon이며, 측정하는 동안 1분 부하 평균이 12\~140으로 높았습니다. 그래서 전후 비교는 같은 장면을 번갈아 잰 값으로 하고, 절대값보다 차이를 봅니다. 폰 실기 측정은 이번에 하지 않았습니다(9절의 명령으로 합니다). 이 문서는 [PERFORMANCE.md](PERFORMANCE.md)(macOS 개선 기록)와 [RESEARCH.md](RESEARCH.md)(모델·스트리밍 조사)에 이어 Android 단계 시간만 다룹니다.
 
+> 2026-12-31 이후 Android의 화면 트리 읽기와 입력은 기기 에이전트가 맡습니다([ANDROID_BENCHMARK.md](ANDROID_BENCHMARK.md), [DESIGN.md](DESIGN.md)). 이 문서의 상주 adb 셸 입력(6.2절)과 `uiautomator dump` 수치는 그 전의 기록입니다.
+
 ## 1. 요약
 
 | 항목 | 내용 | 기본값 |

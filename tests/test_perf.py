@@ -1,16 +1,11 @@
 """성능 개선 시험: 적응형 멈춤 판정(settle.py), 상주 adb 셸 입력(android._input). 기기 없이 돈다."""
-import stat
-import subprocess
-import sys
-import tempfile
 import time
 import unittest
-from pathlib import Path
 from unittest import mock
 
 import numpy as np
 
-from fast_device_use import android, relay, settle
+from fast_device_use import relay, settle
 from fast_device_use.observe import Frame
 
 H, W = 320, 148
@@ -139,114 +134,6 @@ class RelaySettle(unittest.TestCase):
         self.assertEqual(state, "changed")
         self.assertLess(waited, 0.25)  # 고정 0.3초라면 0.28초쯤 기다린다
         self.assertEqual(self.r.settle_info["quiet_s"], 0.15)
-
-
-@unittest.skipIf(sys.platform == "win32", "가짜 adb 가 sh 스크립트다. Windows 는 ShellAnyOS 가 본다")
-class PersistentShell(unittest.TestCase):
-    """가짜 adb: 인자가 `-s S1 shell` 뿐이면 sh 를 띄우고, PATH 의 가짜 input 이 인자를 기록한다."""
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        d = Path(tmp.name)
-        self.log = d / "log"
-        (d / "bin").mkdir()
-        inp = d / "bin" / "input"
-        inp.write_text(f"#!/bin/sh\necho \"input $*\" >> '{self.log}'\n"
-                       "[ \"$1\" = bad ] && { echo 'Error: bad'; exit 2; }\nexit 0\n")
-        adb = d / "adb"
-        adb.write_text(f"""#!/bin/sh
-echo "adb $*" >> '{self.log}'
-export PATH='{d / "bin"}':$PATH
-if [ "$3" = shell ] && [ $# -eq 3 ]; then exec /bin/sh; fi
-if [ "$3" = shell ]; then shift 3; exec /bin/sh -c "$*"; fi
-exit 0
-""")
-        for f in (inp, adb):
-            f.chmod(f.stat().st_mode | stat.S_IEXEC)
-        for name, val in (("ADB", str(adb)), ("PERSIST", True)):
-            p = mock.patch.object(android, name, val)
-            p.start()
-            self.addCleanup(p.stop)
-        self.addCleanup(android.close_shells)
-
-    def lines(self, word):
-        return [x for x in self.log.read_text().splitlines() if x.startswith(word)]
-
-    def test_inputs_share_one_adb_process(self):
-        android.tap("S1", 10.4, 20.6)
-        android.press_key("S1", "back")
-        android.swipe("S1", 1, 2, 3, 4, 100)
-        self.assertEqual(self.lines("adb"), ["adb -s S1 shell"])
-        self.assertEqual(self.lines("input"), ["input tap 10 21", "input keyevent 4", "input swipe 1 2 3 4 100"])
-
-    def test_failed_command_raises_and_keeps_the_session(self):
-        with self.assertRaises(android.AdbError):
-            android._input("S1", "bad")
-        android.tap("S1", 1, 1)
-        self.assertEqual(self.lines("adb"), ["adb -s S1 shell"])
-
-    def test_dead_session_is_reopened(self):
-        android.tap("S1", 1, 1)
-        android._SHELLS["S1"].p.kill()
-        android._SHELLS["S1"].p.wait()
-        android.tap("S1", 2, 2)
-        self.assertEqual(self.lines("input")[-1], "input tap 2 2")
-        self.assertEqual(len(self.lines("adb -s S1 shell")), 2)
-
-    def test_hung_session_is_dropped_and_the_command_sent_once_by_a_new_process(self):
-        android.tap("S1", 1, 1)
-        sh = android._SHELLS["S1"]
-        with mock.patch.object(sh, "run", side_effect=TimeoutError):
-            android.tap("S1", 3, 3)
-        self.assertNotIn("S1", android._SHELLS)
-        self.assertIn("adb -s S1 shell input tap 3 3", self.lines("adb"))
-
-    def test_disabled_uses_one_process_per_command(self):
-        with mock.patch.object(android, "PERSIST", False):
-            android.tap("S1", 1, 1)
-            android.tap("S1", 2, 2)
-        self.assertEqual(self.lines("adb"), ["adb -s S1 shell input tap 1 1", "adb -s S1 shell input tap 2 2"])
-
-
-class ShellAnyOS(unittest.TestCase):
-    """열어 둔 셸로 보낸 입력이 한 번만 나가는지 모든 OS 에서 본다(가짜 adb 는 Python)."""
-
-    FAKE = """
-import re, sys
-log = open(sys.argv[1], "a")
-for line in sys.stdin:
-    cmd, mark = re.match(r"(.*) 2>&1; echo (\\S+)\\$\\?", line).groups()
-    log.write(cmd + "\\n"); log.flush()
-    if "hang" in cmd: continue
-    print(mark + ("2" if "bad" in cmd else "0"), flush=True)
-"""
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(tmp.cleanup)
-        self.log, fake = Path(tmp.name) / "log", Path(tmp.name) / "fake_adb.py"
-        fake.write_text(self.FAKE, encoding="utf-8")
-        real = subprocess.Popen
-        self.single = mock.Mock()
-        for t, n, v in ((android, "ADB", "adb"), (android, "PERSIST", True), (android, "_adb", self.single),
-                        (android.subprocess, "Popen", lambda cmd, **k: real([sys.executable, str(fake), str(self.log)], **k))):
-            p = mock.patch.object(t, n, v)
-            p.start()
-            self.addCleanup(p.stop)
-        self.addCleanup(android.close_shells)
-
-    def test_each_input_is_sent_exactly_once(self):
-        android.tap("S1", 1, 1)
-        with self.assertRaises(android.AdbError):
-            android._input("S1", "bad")
-        android.tap("S1", 2, 2)
-        self.assertEqual(self.log.read_text().splitlines(), ["input tap 1 1", "input bad", "input tap 2 2"])
-        self.single.assert_not_called()  # 새 프로세스로 한 번 더 보내지 않았다
-
-    def test_hang_times_out(self):
-        with self.assertRaises(TimeoutError):
-            android._Shell("S1").run("input hang", 0.3)
 
 
 if __name__ == "__main__":

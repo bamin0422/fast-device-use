@@ -623,7 +623,7 @@ class AndroidListCache(unittest.TestCase):
         with mock.patch.object(android, "ADB", "adb"), \
                 mock.patch("subprocess.run", return_value=mock.Mock(returncode=1, stderr=b"device not found")):
             with self.assertRaises(android.AdbError):
-                android.tap("A1", 1, 1)
+                android.screenshot("A1", __import__("io").BytesIO())
         with mock.patch.object(android, "ADB", "adb"), mock.patch("subprocess.run", side_effect=self.fake):
             n = len(self.calls)
             self.ids()

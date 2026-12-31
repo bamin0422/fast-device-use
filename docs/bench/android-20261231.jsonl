@@ -1,0 +1,70 @@
+{"run": "main", "mission": "calc", "method": "fast-device-use", "i": 0, "ok": true, "err": null, "value": "4,736", "steps": 10, "total": 1.111, "read": 0.0, "input": 0.142, "wait": 0.969}
+{"run": "main", "mission": "calc", "method": "fast-device-use", "i": 1, "ok": true, "err": null, "value": "4,736", "steps": 10, "total": 1.081, "read": 0.0, "input": 0.172, "wait": 0.909}
+{"run": "main", "mission": "calc", "method": "fast-device-use", "i": 2, "ok": true, "err": null, "value": "4,736", "steps": 10, "total": 1.019, "read": 0.0, "input": 0.112, "wait": 0.907}
+{"run": "main", "mission": "calc", "method": "fast-device-use", "i": 3, "ok": true, "err": null, "value": "4,736", "steps": 10, "total": 1.029, "read": 0.0, "input": 0.118, "wait": 0.91}
+{"run": "main", "mission": "calc", "method": "fast-device-use", "i": 4, "ok": true, "err": null, "value": "4,736", "steps": 10, "total": 1.005, "read": 0.0, "input": 0.11, "wait": 0.895}
+{"run": "main", "mission": "settings", "method": "fast-device-use", "i": 0, "ok": true, "err": null, "value": "배터리 화면", "steps": 6, "total": 4.239, "read": 0.111, "input": 1.06, "wait": 3.068}
+{"run": "main", "mission": "settings", "method": "fast-device-use", "i": 1, "ok": true, "err": null, "value": "배터리 화면", "steps": 6, "total": 3.315, "read": 0.03, "input": 0.933, "wait": 2.352}
+{"run": "main", "mission": "settings", "method": "fast-device-use", "i": 2, "ok": true, "err": null, "value": "배터리 화면", "steps": 6, "total": 3.785, "read": 0.184, "input": 0.663, "wait": 2.938}
+{"run": "main", "mission": "settings", "method": "fast-device-use", "i": 3, "ok": true, "err": null, "value": "배터리 화면", "steps": 6, "total": 3.95, "read": 0.047, "input": 0.965, "wait": 2.937}
+{"run": "main", "mission": "settings", "method": "fast-device-use", "i": 4, "ok": true, "err": null, "value": "배터리 화면", "steps": 6, "total": 3.477, "read": 0.041, "input": 0.854, "wait": 2.581}
+{"run": "main", "mission": "store", "method": "fast-device-use", "i": 0, "ok": false, "err": "Fail: 입력 불일치: ''", "value": null, "steps": 4, "total": 2.126, "read": 0.239, "input": 0.339, "wait": 1.547}
+{"run": "main", "mission": "store", "method": "fast-device-use", "i": 1, "ok": false, "err": "Fail: 입력 불일치: ''", "value": null, "steps": 4, "total": 1.906, "read": 0.176, "input": 0.38, "wait": 1.35}
+{"run": "main", "mission": "store", "method": "fast-device-use", "i": 2, "ok": false, "err": "Fail: 입력 불일치: ''", "value": null, "steps": 4, "total": 1.834, "read": 0.198, "input": 0.444, "wait": 1.192}
+{"run": "main", "mission": "store", "method": "fast-device-use", "i": 3, "ok": true, "err": null, "value": "카카오맵 - 지도 / 내비게이션 / 길찾기 / 친구위치", "steps": 6, "total": 2.504, "read": 0.194, "input": 0.513, "wait": 1.797}
+{"run": "main", "mission": "store", "method": "fast-device-use", "i": 4, "ok": true, "err": null, "value": "카카오맵 - 지도 / 내비게이션 / 길찾기 / 친구위치", "steps": 6, "total": 2.235, "read": 0.209, "input": 0.443, "wait": 1.583}
+{"run": "main", "mission": "chrome", "method": "fast-device-use", "i": 0, "ok": true, "err": null, "value": "(위치 표시 줄, 가림)", "steps": 6, "total": 5.577, "read": 0.583, "input": 0.414, "wait": 4.577}
+{"run": "main", "mission": "chrome", "method": "fast-device-use", "i": 1, "ok": true, "err": null, "value": "(위치 표시 줄, 가림)", "steps": 6, "total": 4.56, "read": 0.412, "input": 0.389, "wait": 3.758}
+{"run": "main", "mission": "chrome", "method": "fast-device-use", "i": 2, "ok": true, "err": null, "value": "(위치 표시 줄, 가림)", "steps": 6, "total": 4.255, "read": 0.368, "input": 0.382, "wait": 3.505}
+{"run": "main", "mission": "chrome", "method": "fast-device-use", "i": 3, "ok": true, "err": null, "value": "(위치 표시 줄, 가림)", "steps": 6, "total": 4.827, "read": 0.789, "input": 0.42, "wait": 3.618}
+{"run": "main", "mission": "chrome", "method": "fast-device-use", "i": 4, "ok": true, "err": null, "value": "(위치 표시 줄, 가림)", "steps": 6, "total": 4.488, "read": 0.347, "input": 0.33, "wait": 3.811}
+{"run": "main", "mission": "calc", "method": "scrcpy", "i": 0, "ok": true, "err": null, "value": "4,736", "steps": 10, "total": 2.673, "read": 0.236, "input": 0.127, "wait": 2.311}
+{"run": "main", "mission": "calc", "method": "scrcpy", "i": 1, "ok": true, "err": null, "value": "4,736", "steps": 10, "total": 1.882, "read": 0.195, "input": 0.147, "wait": 1.541}
+{"run": "main", "mission": "calc", "method": "scrcpy", "i": 2, "ok": true, "err": null, "value": "4,736", "steps": 10, "total": 2.184, "read": 0.23, "input": 0.105, "wait": 1.849}
+{"run": "main", "mission": "calc", "method": "scrcpy", "i": 3, "ok": true, "err": null, "value": "4,736", "steps": 10, "total": 2.022, "read": 0.22, "input": 0.143, "wait": 1.658}
+{"run": "main", "mission": "calc", "method": "scrcpy", "i": 4, "ok": true, "err": null, "value": "4,736", "steps": 10, "total": 2.217, "read": 0.172, "input": 0.155, "wait": 1.89}
+{"run": "main", "mission": "settings", "method": "scrcpy", "i": 0, "ok": false, "err": "Fail: 입력 불일치(OCR): []", "value": null, "steps": 3, "total": 3.084, "read": 0.919, "input": 0.346, "wait": 1.819}
+{"run": "main", "mission": "settings", "method": "scrcpy", "i": 1, "ok": false, "err": "Fail: 입력 불일치(OCR): []", "value": null, "steps": 3, "total": 2.624, "read": 0.783, "input": 0.292, "wait": 1.549}
+{"run": "main", "mission": "settings", "method": "scrcpy", "i": 2, "ok": false, "err": "Fail: 입력 불일치(OCR): []", "value": null, "steps": 3, "total": 2.449, "read": 0.825, "input": 0.292, "wait": 1.331}
+{"run": "main", "mission": "settings", "method": "scrcpy", "i": 3, "ok": true, "err": null, "value": "배터리 화면", "steps": 6, "total": 7.794, "read": 1.324, "input": 0.307, "wait": 6.164}
+{"run": "main", "mission": "settings", "method": "scrcpy", "i": 4, "ok": false, "err": "Fail: 입력 불일치(OCR): []", "value": null, "steps": 3, "total": 2.432, "read": 0.818, "input": 0.281, "wait": 1.333}
+{"run": "main", "mission": "store", "method": "scrcpy", "i": 0, "ok": false, "err": "Fail: 입력 불일치(OCR): ['카카오']", "value": null, "steps": 4, "total": 5.836, "read": 1.622, "input": 0.274, "wait": 3.94}
+{"run": "main", "mission": "store", "method": "scrcpy", "i": 1, "ok": true, "err": null, "value": "카카오맵 - 지도 / 내비게이션 / 길찾기 / ...", "steps": 6, "total": 7.207, "read": 1.112, "input": 0.304, "wait": 5.79}
+{"run": "main", "mission": "store", "method": "scrcpy", "i": 2, "ok": true, "err": null, "value": "카카오맵 - 지도 / 내비게이션 / 길찾기 / ...", "steps": 6, "total": 6.519, "read": 1.225, "input": 0.272, "wait": 5.022}
+{"run": "main", "mission": "store", "method": "scrcpy", "i": 3, "ok": true, "err": null, "value": "카카오맵 - 지도 / 내비게이션 / 길찾기 / ...", "steps": 6, "total": 5.354, "read": 1.064, "input": 0.269, "wait": 4.02}
+{"run": "main", "mission": "store", "method": "scrcpy", "i": 4, "ok": true, "err": null, "value": "카카오맵 - 지도 / 내비게이션 / 길찾기 / ...", "steps": 6, "total": 8.209, "read": 1.129, "input": 0.33, "wait": 6.75}
+{"run": "main", "mission": "chrome", "method": "scrcpy", "i": 0, "ok": false, "err": "Fail: 시간 초과", "value": null, "steps": 3, "total": 12.574, "read": 0.128, "input": 0.116, "wait": 12.33}
+{"run": "main", "mission": "chrome", "method": "scrcpy", "i": 1, "ok": false, "err": "Fail: 시간 초과", "value": null, "steps": 3, "total": 13.449, "read": 0.114, "input": 0.153, "wait": 13.181}
+{"run": "main", "mission": "chrome", "method": "scrcpy", "i": 2, "ok": false, "err": "Fail: 시간 초과", "value": null, "steps": 3, "total": 12.823, "read": 0.099, "input": 0.113, "wait": 12.612}
+{"run": "main", "mission": "chrome", "method": "scrcpy", "i": 3, "ok": false, "err": "Fail: 시간 초과", "value": null, "steps": 3, "total": 13.774, "read": 0.082, "input": 0.132, "wait": 13.561}
+{"run": "main", "mission": "chrome", "method": "scrcpy", "i": 4, "ok": false, "err": "Fail: 시간 초과", "value": null, "steps": 3, "total": 13.802, "read": 0.071, "input": 0.101, "wait": 13.629}
+{"run": "main", "mission": "calc", "method": "phone-harness", "i": 0, "ok": true, "err": null, "value": "4,736 계산 결과", "steps": 10, "total": 27.116, "read": 1.057, "input": 2.492, "wait": 23.566}
+{"run": "main", "mission": "calc", "method": "phone-harness", "i": 1, "ok": true, "err": null, "value": "4,736 계산 결과", "steps": 10, "total": 26.405, "read": 0.95, "input": 2.465, "wait": 22.989}
+{"run": "main", "mission": "calc", "method": "phone-harness", "i": 2, "ok": true, "err": null, "value": "4,736 계산 결과", "steps": 10, "total": 26.14, "read": 0.963, "input": 2.369, "wait": 22.807}
+{"run": "main", "mission": "calc", "method": "phone-harness", "i": 3, "ok": true, "err": null, "value": "4,736 계산 결과", "steps": 10, "total": 25.801, "read": 0.877, "input": 2.34, "wait": 22.583}
+{"run": "main", "mission": "calc", "method": "phone-harness", "i": 4, "ok": true, "err": null, "value": "4,736 계산 결과", "steps": 10, "total": 26.831, "read": 1.134, "input": 2.795, "wait": 22.901}
+{"run": "main", "mission": "settings", "method": "phone-harness", "i": 0, "ok": false, "err": "Fail: 입력 불일치: None", "value": null, "steps": 3, "total": 16.695, "read": 9.595, "input": 3.859, "wait": 3.24}
+{"run": "main", "mission": "settings", "method": "phone-harness", "i": 1, "ok": false, "err": "Fail: 입력 불일치: None", "value": null, "steps": 3, "total": 15.909, "read": 8.607, "input": 3.067, "wait": 4.234}
+{"run": "main", "mission": "settings", "method": "phone-harness", "i": 2, "ok": false, "err": "Fail: 입력 불일치: None", "value": null, "steps": 3, "total": 15.281, "read": 8.756, "input": 2.282, "wait": 4.242}
+{"run": "main", "mission": "settings", "method": "phone-harness", "i": 3, "ok": false, "err": "Fail: 입력 불일치: None", "value": null, "steps": 3, "total": 14.636, "read": 8.223, "input": 2.157, "wait": 4.256}
+{"run": "main", "mission": "settings", "method": "phone-harness", "i": 4, "ok": false, "err": "Fail: 입력 불일치: None", "value": null, "steps": 3, "total": 14.83, "read": 8.555, "input": 2.109, "wait": 4.167}
+{"run": "main", "mission": "store", "method": "phone-harness", "i": 0, "ok": false, "err": "Fail: 입력 불일치: None", "value": null, "steps": 4, "total": 17.114, "read": 8.655, "input": 2.676, "wait": 5.783}
+{"run": "main", "mission": "store", "method": "phone-harness", "i": 1, "ok": false, "err": "Fail: 입력 불일치: None", "value": null, "steps": 4, "total": 19.071, "read": 8.667, "input": 3.03, "wait": 7.373}
+{"run": "main", "mission": "store", "method": "phone-harness", "i": 2, "ok": false, "err": "Fail: 입력 불일치: None", "value": null, "steps": 4, "total": 19.104, "read": 8.496, "input": 3.028, "wait": 7.58}
+{"run": "main", "mission": "store", "method": "phone-harness", "i": 3, "ok": false, "err": "Fail: 입력 불일치: None", "value": null, "steps": 4, "total": 19.164, "read": 8.951, "input": 2.921, "wait": 7.291}
+{"run": "main", "mission": "store", "method": "phone-harness", "i": 4, "ok": false, "err": "Fail: 입력 불일치: None", "value": null, "steps": 4, "total": 18.776, "read": 8.523, "input": 3.016, "wait": 7.236}
+{"run": "main", "mission": "chrome", "method": "phone-harness", "i": 0, "ok": true, "err": null, "value": "(위치 표시 줄, 가림)", "steps": 6, "total": 17.158, "read": 3.175, "input": 3.901, "wait": 10.073}
+{"run": "main", "mission": "chrome", "method": "phone-harness", "i": 1, "ok": true, "err": null, "value": "(위치 표시 줄, 가림)", "steps": 6, "total": 18.86, "read": 3.014, "input": 4.713, "wait": 11.133}
+{"run": "main", "mission": "chrome", "method": "phone-harness", "i": 2, "ok": true, "err": null, "value": "(위치 표시 줄, 가림)", "steps": 6, "total": 15.522, "read": 2.867, "input": 3.434, "wait": 9.221}
+{"run": "main", "mission": "chrome", "method": "phone-harness", "i": 3, "ok": true, "err": null, "value": "(위치 표시 줄, 가림)", "steps": 6, "total": 15.991, "read": 3.209, "input": 2.841, "wait": 9.941}
+{"run": "main", "mission": "chrome", "method": "phone-harness", "i": 4, "ok": true, "err": null, "value": "(위치 표시 줄, 가림)", "steps": 6, "total": 16.485, "read": 2.949, "input": 3.374, "wait": 10.162}
+{"run": "rerun", "mission": "store", "method": "fast-device-use", "i": 0, "ok": true, "err": null, "value": "카카오맵 - 지도 / 내비게이션 / 길찾기 / 친구위치", "steps": 6, "total": 3.129, "read": 0.478, "input": 0.463, "wait": 2.189}
+{"run": "rerun", "mission": "store", "method": "fast-device-use", "i": 1, "ok": true, "err": null, "value": "카카오맵 - 지도 / 내비게이션 / 길찾기 / 친구위치", "steps": 6, "total": 2.504, "read": 0.494, "input": 0.434, "wait": 1.576}
+{"run": "rerun", "mission": "store", "method": "fast-device-use", "i": 2, "ok": true, "err": null, "value": "카카오맵 - 지도 / 내비게이션 / 길찾기 / 친구위치", "steps": 6, "total": 2.139, "read": 0.196, "input": 0.459, "wait": 1.483}
+{"run": "rerun", "mission": "store", "method": "fast-device-use", "i": 3, "ok": true, "err": null, "value": "카카오맵 - 지도 / 내비게이션 / 길찾기 / 친구위치", "steps": 6, "total": 2.515, "read": 0.199, "input": 0.48, "wait": 1.836}
+{"run": "rerun", "mission": "store", "method": "fast-device-use", "i": 4, "ok": true, "err": null, "value": "카카오맵 - 지도 / 내비게이션 / 길찾기 / 친구위치", "steps": 6, "total": 2.58, "read": 0.456, "input": 0.434, "wait": 1.691}
+{"run": "rerun", "mission": "settings", "method": "phone-harness", "i": 0, "ok": true, "err": null, "value": "배터리 화면", "steps": 6, "total": 16.83, "read": 3.117, "input": 3.614, "wait": 10.099}
+{"run": "rerun", "mission": "settings", "method": "phone-harness", "i": 1, "ok": true, "err": null, "value": "배터리 화면", "steps": 6, "total": 17.61, "read": 2.951, "input": 4.227, "wait": 10.432}
+{"run": "rerun", "mission": "settings", "method": "phone-harness", "i": 2, "ok": true, "err": null, "value": "배터리 화면", "steps": 6, "total": 17.03, "read": 2.814, "input": 3.058, "wait": 11.158}
+{"run": "rerun", "mission": "settings", "method": "phone-harness", "i": 3, "ok": true, "err": null, "value": "배터리 화면", "steps": 6, "total": 17.498, "read": 2.872, "input": 3.388, "wait": 11.238}
+{"run": "rerun", "mission": "settings", "method": "phone-harness", "i": 4, "ok": true, "err": null, "value": "배터리 화면", "steps": 6, "total": 16.46, "read": 2.896, "input": 3.175, "wait": 10.388}

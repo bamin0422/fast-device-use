@@ -7,7 +7,7 @@ from unittest import mock
 import numpy as np
 from PIL import Image, ImageDraw
 
-from fast_device_use import actions, android, screen_text
+from fast_device_use import actions, screen_text
 
 PHONE = {"window_id": -1, "pid": 0, "serial": "emu-1", "app_name": "Android", "title": "emu-1", "layer": 0,
          "z_index": 0, "bounds": {"x": 0, "y": 0, "width": 1080, "height": 2340}}
@@ -146,7 +146,7 @@ class AndroidFind(unittest.TestCase):
              mock.patch.object(actions.driver, "window_elements", return_value=(None, els, None)) as we:
             pt, info = actions.android_find(PHONE, "삭제")
             actions.android_find(PHONE, "삭제")
-        self.assertEqual((info["via"], info["ocr"], pt), ("uiautomator", "ambiguous", (950, 430)))
+        self.assertEqual((info["via"], info["ocr"], pt), ("tree", "ambiguous", (950, 430)))
         self.assertEqual(we.call_count, 1)                       # 같은 화면이면 덤프를 다시 하지 않는다
 
     def test_role_goes_straight_to_uiautomator(self):
@@ -166,80 +166,6 @@ class AndroidFind(unittest.TestCase):
     def test_disabled_by_env(self):
         with mock.patch.object(actions, "ANDROID_OCR", False):
             self.assertFalse(actions.android_ocr(PHONE))
-
-
-class DefaultOff(unittest.TestCase):
-    """0.3.0 기본(OCR 우선 끔)에서는 이름·글자 찾기, wait_for, 입력 확인이 0.2.0 과 같은 길(uiautomator)로 간다."""
-    BATTERY = {"role": "TextView", "label": "배터리", "frame": {"x": 100, "y": 200, "w": 100, "h": 40}}
-
-    def setUp(self):
-        self.p = [mock.patch.object(actions.sys, "platform", "darwin"),
-                  mock.patch.object(actions, "ANDROID_OCR", False),
-                  mock.patch.object(screen_text, "read", side_effect=AssertionError("OCR 을 읽으면 안 됩니다")),
-                  mock.patch.object(actions, "android_find", side_effect=AssertionError("OCR 우선 경로")),
-                  mock.patch.object(actions, "android_seen", side_effect=AssertionError("OCR 입력 확인"))]
-        for p in self.p:
-            p.start()
-
-    def tearDown(self):
-        for p in self.p:
-            p.stop()
-
-    @unittest.skipIf("FAST_DEVICE_USE_ANDROID_TEXT" in __import__("os").environ, "환경 변수로 바꿔 둔 실행")
-    def test_default_value(self):
-        self.assertEqual(actions.ANDROID_TEXT, "uiautomator")
-
-    def test_click_by_name_uses_uiautomator(self):
-        for spec in ({"element": "배터리"}, {"element": "배터리", "role": "TextView"}):
-            with mock.patch.object(actions.driver, "window_elements", return_value=(None, [self.BATTERY], None)) as we, \
-                 mock.patch.object(actions.driver, "click_screen_point") as click:
-                info = actions.run_one(PHONE, {"click": spec}, "")
-            we.assert_called_once()
-            click.assert_called_once()
-            self.assertEqual((info["via"], click.call_args.args[1:]), ("ax", (150.0, 220.0)))
-
-    def test_wait_for_reads_the_tree(self):
-        with mock.patch.object(actions.driver, "window_elements", return_value=(None, [self.BATTERY], None)) as we:
-            self.assertEqual(actions.text_visible(PHONE, "배터리"), "ax")
-        we.assert_called_once()
-
-    def test_type_check_uses_the_focused_field(self):
-        with mock.patch.object(actions.driver, "type_text", return_value=True) as tt, \
-             mock.patch.object(actions, "_guard_typing"):
-            actions.run_one(PHONE, {"type": {"text": "hello"}}, "")
-        self.assertIsNone(tt.call_args.kwargs.get("seen"))   # seen 없음 = 0.2.0 의 입력란 앞뒤 비교
-        with mock.patch.object(android, "_input"), \
-             mock.patch.object(android, "focused_text", side_effect=["", "hello"]) as ft, \
-             mock.patch.object(android.time, "sleep"):
-            self.assertTrue(android.type_text("emu-1", "hello"))
-        self.assertEqual(ft.call_count, 2)
-
-
-class TypeCheck(unittest.TestCase):
-    def run_type(self, counts, focused):
-        seen = mock.Mock(side_effect=counts)
-        with mock.patch.object(android, "_input"), \
-             mock.patch.object(android, "focused_text", return_value=focused) as ft:
-            try:
-                return android.type_text("emu-1", "hello", seen=seen), ft.call_count
-            except android.AdbError:
-                return "error", ft.call_count
-
-    def test_ocr_confirms_without_uiautomator(self):
-        self.assertEqual(self.run_type([0, 1], "x"), (True, 0))
-
-    def test_password_field_is_unverified(self):
-        self.assertEqual(self.run_type([0, 0], None), (False, 1))   # 점만 보이고 트리도 못 읽음
-
-    def test_wrong_keyboard_raises(self):
-        self.assertEqual(self.run_type([0, 0], "ㅗ디ㅣㅐ"), ("error", 1))
-
-    def test_no_frame_uses_old_path(self):
-        seen = mock.Mock(return_value=None)
-        with mock.patch.object(android, "_input"), \
-             mock.patch.object(android, "focused_text", side_effect=["", "hello"]), \
-             mock.patch.object(android.time, "sleep"):
-            self.assertTrue(android.type_text("emu-1", "hello", seen=seen))
 
 
 if __name__ == "__main__":

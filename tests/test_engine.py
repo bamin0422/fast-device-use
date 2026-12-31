@@ -25,18 +25,6 @@ class AndroidTests(unittest.TestCase):
         out = "List of devices attached\nemulator-5554\tdevice\nabc123\tunauthorized\n\n"
         self.assertEqual(android.parse_devices(out), ["emulator-5554"])
 
-    def test_ui_dump_becomes_elements(self):
-        els = android.parse_ui(UI_XML)
-        self.assertEqual([(e["role"], e["label"]) for e in els], [("Button", "확인")])
-        self.assertEqual(els[0]["frame"], {"x": 100, "y": 200, "w": 200, "h": 80})
-
-    def test_input_text_is_quoted_for_device_shell(self):
-        self.assertEqual(android.input_text_args("a b;rm"), "'a%sb;rm'")
-
-    def test_non_ascii_text_is_refused(self):
-        with self.assertRaises(RuntimeError):
-            android.input_text_args("안녕")
-
 
 class FindTextTests(unittest.TestCase):
     def _modes(self, needle, fast_items, accurate_items):

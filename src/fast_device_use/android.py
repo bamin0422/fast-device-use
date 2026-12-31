@@ -4,18 +4,16 @@ driver 가 '창'처럼 다룰 수 있도록 기기 하나를 창 사전 하나�
 """
 from __future__ import annotations
 
-import atexit
 import copy
 import io
 import os
-import queue
 import re
-import shlex
 import shutil
 import subprocess
 import threading
 import time
-import xml.etree.ElementTree as ET
+
+from fast_device_use import android_agent
 
 ADB = os.environ.get("FAST_DEVICE_USE_ADB") or shutil.which("adb") or ""
 KEYS = {"return": 66, "enter": 66, "back": 4, "escape": 4, "tab": 61, "delete": 67, "home": 3,
@@ -79,116 +77,6 @@ def _adb(serial: str, *args: str, binary: bool = False, timeout: float = 20):
     return r.stdout if binary else r.stdout.decode(errors="replace")
 
 
-# 입력(tap·swipe·text·keyevent)은 기기마다 열어 둔 `adb shell` 하나로 보낸다. 명령마다 adb 클라이언트를 새로 띄우고
-# 기기 쪽 셸 세션을 새로 여는 비용을 없앤다(adb 의 shell: 서비스, AOSP input.sh). 근거: docs/PERFORMANCE_RESEARCH.md 6.2절.
-PERSIST = os.environ.get("FAST_DEVICE_USE_ADB_PERSIST", "1") != "0"
-_SHELLS: dict[str, "_Shell"] = {}
-_SHELLS_LOCK = threading.Lock()
-
-
-class _Shell:
-    """기기 하나에 열어 둔 `adb -s <serial> shell`. 명령 뒤에 표지와 종료 코드를 찍어 끝을 안다."""
-
-    def __init__(self, serial: str):
-        self.serial = serial
-        self.lock = threading.Lock()
-        self.n = 0
-        self.p = subprocess.Popen([ADB, "-s", serial, "shell"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL)
-        # Windows 의 select 는 파이프를 받지 않는다. 명령을 보낸 뒤 실패하면 같은 입력이 두 번 나가므로 읽기는 스레드가 맡는다.
-        self.out: queue.SimpleQueue[bytes] = queue.SimpleQueue()
-        threading.Thread(target=self._read, args=(self.p.stdout.fileno(), self.out), name=f"adb-shell-{serial}",
-                         daemon=True).start()
-
-    @staticmethod
-    def _read(fd: int, out: queue.SimpleQueue) -> None:
-        while True:
-            try:
-                chunk = os.read(fd, 65536)
-            except OSError:
-                chunk = b""
-            out.put(chunk)  # 빈 값은 끝났다는 표시
-            if not chunk:
-                return
-
-    def alive(self) -> bool:
-        return self.p.poll() is None
-
-    def run(self, cmd: str, timeout: float) -> tuple[int, str]:
-        with self.lock:
-            self.n += 1
-            mark = f"__fdu_{os.getpid()}_{self.n}__"
-            self.p.stdin.write(f"{cmd} 2>&1; echo {mark}$?\n".encode())
-            self.p.stdin.flush()
-            buf, deadline = b"", time.monotonic() + timeout
-            while True:
-                i = buf.find(mark.encode())
-                if i >= 0 and buf.find(b"\n", i) >= 0:
-                    j = buf.find(b"\n", i)
-                    return int(buf[i + len(mark):j].strip() or b"1"), buf[:i].decode(errors="replace")
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    raise TimeoutError
-                try:
-                    chunk = self.out.get(timeout=left)
-                except queue.Empty:
-                    raise TimeoutError from None
-                if not chunk:
-                    raise EOFError("adb shell 이 끝났습니다")
-                buf += chunk
-
-    def close(self) -> None:
-        if self.p.poll() is None:
-            self.p.kill()
-        try:
-            self.p.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            pass
-        for pipe in (self.p.stdin, self.p.stdout):
-            try:
-                pipe.close()
-            except OSError:
-                pass
-
-
-def close_shells() -> None:
-    with _SHELLS_LOCK:
-        shells = list(_SHELLS.values())
-        _SHELLS.clear()
-    for sh in shells:
-        sh.close()
-
-
-atexit.register(close_shells)
-
-
-def _input(serial: str, *args: str, timeout: float = 20) -> None:
-    """`input <args>`. 열어 둔 셸로 보내고, 셸이 끊기거나 멈추면 그 셸을 버리고 한 번만 새 adb 프로세스로 보낸다."""
-    cmd = " ".join(("input", *args))  # adb 도 인자를 공백으로 이어 기기 셸에 넘긴다(같은 해석)
-    if PERSIST and ADB and "\n" not in cmd:
-        with _SHELLS_LOCK:
-            sh = _SHELLS.get(serial)
-            if sh is None or not sh.alive():
-                try:
-                    sh = _SHELLS[serial] = _Shell(serial)
-                except OSError:
-                    sh = None
-        if sh is not None:
-            try:
-                rc, out = sh.run(cmd, timeout)
-            except (TimeoutError, EOFError, OSError, ValueError):
-                with _SHELLS_LOCK:
-                    if _SHELLS.get(serial) is sh:
-                        _SHELLS.pop(serial)
-                sh.close()
-                invalidate()
-            else:
-                if rc != 0:
-                    raise AdbError(f"adb 실패: {out.strip()[:200]}")
-                return
-    _adb(serial, "shell", *("input", *args), timeout=timeout)
-
-
 def parse_devices(text: str) -> list[str]:
     """`adb devices` 출력에서 사용할 수 있는 기기의 일련번호만 고른다."""
     return [p[0] for p in (line.split() for line in text.splitlines()[1:]) if len(p) >= 2 and p[1] == "device"]
@@ -243,97 +131,96 @@ def screenshot(serial: str, out: str | io.BytesIO) -> None:
             f.write(data)
 
 
-def parse_ui(xml: str) -> list[dict]:
-    """`uiautomator dump` XML → driver.window_elements 와 같은 모양의 요소 목록."""
-    out = []
-    for n in ET.fromstring(xml).iter("node"):
-        m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.get("bounds", ""))
-        label, desc = n.get("text", "").strip(), n.get("content-desc", "").strip()
-        if not m or not (label or desc or n.get("clickable") == "true"):
-            continue
-        x0, y0, x1, y1 = map(int, m.groups())
-        out.append({"role": n.get("class", "").rsplit(".", 1)[-1], "label": label, "description": desc,
-                    "frame": {"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0}})
-    return out
+def _agent(serial: str) -> android_agent.Agent:
+    """기기 에이전트. 띄우지 못하면 이유와 함께 실패한다(다른 경로로 대신하지 않는다)."""
+    a = android_agent.get(serial)
+    if a is None:
+        raise AdbError("기기 에이전트를 띄우지 못했습니다. adb 연결과 화면 잠금을 확인하고, 같은 기기에서 다른 UI 자동화 도구"
+                       "(uiautomator, Appium, phone-harness 등)가 돌고 있으면 끄십시오. 자세한 내용은 기기의 "
+                       "/data/local/tmp/fdu-agent.log 에 있습니다.")
+    return a
+
+
+def _call(serial: str, op: str, sock_timeout: float = 10, **kw) -> dict:
+    try:
+        return _agent(serial).call(op, sock_timeout=sock_timeout, **kw)
+    except android_agent.AgentError as e:
+        android_agent.drop(serial)
+        invalidate()
+        raise AdbError(str(e)) from e
+
+
+def _send(serial: str, op: str, **kw) -> dict:
+    r = _call(serial, op, **kw)
+    if not r.get("ok"):
+        raise AdbError(f"기기 에이전트 {op} 실패: {r.get('error')}")
+    return r
 
 
 def elements(serial: str) -> list[dict]:
-    raw = _adb(serial, "exec-out", "uiautomator", "dump", "/dev/tty")
-    return parse_ui(raw[raw.index("<?xml"):raw.rindex("</hierarchy>") + len("</hierarchy>")])
+    """화면의 접근성 트리(글자·설명·누를 수 있는 요소). 실기 약 10ms."""
+    return android_agent.to_elements(_send(serial, "dump")["nodes"])
+
+
+def click_text(serial: str, text: str, timeout: float = 0, pkg: str = "") -> dict:
+    """이름(글자·설명·resource-id)으로 찾아 누르기를 기기 안에서 한 번에 한다. 못 찾으면 ok=False 인 응답을 돌려준다.
+
+    pkg 를 주면 그 앱이 앞에 있을 때만 누른다(다른 화면이 끼어들었을 때 엉뚱한 것을 누르지 않도록).
+    """
+    return _call(serial, "click", sock_timeout=timeout + 10, text=text, timeout=int(timeout * 1000), pkg=pkg)
+
+
+def wait_text(serial: str, text: str, timeout: float) -> dict:
+    """text 가 화면 트리에 나타날 때까지 기다린다(접근성 이벤트가 오면 바로 다시 본다)."""
+    return _call(serial, "find", sock_timeout=timeout + 10, text=text, timeout=int(timeout * 1000))
+
+
+def foreground(serial: str) -> str:
+    """앞 화면 앱의 패키지 이름."""
+    return _send(serial, "pkg").get("pkg", "")
 
 
 def tap(serial: str, x: float, y: float) -> None:
-    _input(serial, "tap", str(round(x)), str(round(y)))
+    _send(serial, "tap", x=x, y=y)
 
 
 def swipe(serial: str, x0: float, y0: float, x1: float, y1: float, ms: int = 200) -> None:
-    _input(serial, "swipe", *(str(round(v)) for v in (x0, y0, x1, y1)), str(ms))
-
-
-def input_text_args(text: str) -> str:
-    """`input text` 에 넘길 인자. 기기 셸이 다시 해석하므로 따옴표로 감싼다."""
-    if not text.isascii():
-        raise RuntimeError("adb input text 는 영문·숫자·기호만 넣을 수 있습니다(한글 입력 미지원).")
-    return shlex.quote(text.replace(" ", "%s"))
+    _send(serial, "swipe", x0=x0, y0=y0, x1=x1, y1=y1, ms=ms)
 
 
 def focused_text(serial: str) -> str | None:
-    """커서가 있는 입력란의 글자. 읽을 수 없으면(입력란 아님·비밀번호란·덤프 실패) None."""
-    try:
-        raw = _adb(serial, "exec-out", "uiautomator", "dump", "/dev/tty")
-        root = ET.fromstring(raw[raw.index("<?xml"):raw.rindex("</hierarchy>") + len("</hierarchy>")])
-    except (AdbError, ValueError, ET.ParseError):
-        return None
-    for n in root.iter("node"):
-        if n.get("focused") == "true" and n.get("password") != "true" and n.get("class", "").endswith(("EditText", "TextView")):
-            return n.get("text", "")
-    return None
+    """커서가 있는 입력란의 글자. 입력란이 없으면 None."""
+    nodes = _send(serial, "dump")["nodes"]
+    f = [n for n in nodes if n.get("focus") and n.get("edit")]
+    return f[0].get("text", "") if f else None
 
 
-_TYPE_MISMATCH = ("입력한 글자가 입력란에 그대로 들어가지 않았습니다. 기기 키보드를 영문으로 바꾸거나 "
-                  "ADBKeyboard 를 기본 키보드로 설정한 뒤, 입력란을 지우고 다시 시도하십시오.")
+VERIFY_READS = 3  # 앱이 입력란을 늦게 갱신하는 경우(Play 스토어 등)를 위해 0.2초 간격으로 다시 읽는 횟수
 
 
 def type_text(serial: str, text: str, seen=None) -> bool:
-    """입력하고 입력란에 그대로 들어갔는지 확인한다. 확인할 수 없었으면 False, 다르게 들어갔으면 예외.
+    """커서가 있는 입력란의 글자를 text 로 바꾸고, 정확히 그 글자가 되었는지 확인한다.
 
-    `input text` 는 키 입력이라 한글 자판이 켜져 있으면 영문이 한글로 조합된다.
-    seen(since=None) 이 있으면 화면 OCR 로 먼저 확인한다: 입력 뒤 화면에 그 글자가 전보다 많이 보이면 통과.
-    늘지 않았으면(비밀번호 칸·한글로 조합됨·OCR 이 못 읽음) 입력 뒤 접근성 트리로 한 번 확인한다.
-    이때는 입력 전 트리를 읽지 않았으므로, 입력란에 같은 글자가 원래 있었으면 실패를 놓칠 수 있다.
+    ACTION_SET_TEXT 로 입력란 전체를 바꾸므로 원래 있던 글자 뒤에 덧붙지 않고, 한글도 자판 상태와 무관하게 들어간다.
+    입력란이 없거나 확인한 글자가 다르면 AdbError. seen 은 예전 호출 모양과 맞추려고 남긴 인자로, 쓰지 않는다.
     """
-    args = input_text_args(text)
-    want = text.replace("%s", " ").casefold()  # 자동 대문자는 넘어간다
-    if seen is not None:
-        before_n = seen()
-        if before_n is not None:
-            t = time.perf_counter()
-            _input(serial, "text", args)
-            after_n = seen(t)
-            if after_n is not None and after_n > before_n:
-                return True
-            after = focused_text(serial)
-            if after is None:
-                return False
-            if want in after.casefold():
-                return True
-            raise AdbError(_TYPE_MISMATCH)
-    before = focused_text(serial)
-    _input(serial, "text", args)
-    if before is None:
-        return False
-    for _ in range(3):
-        time.sleep(0.3)
-        after = focused_text(serial)
-        if after is None:
-            return False
-        if after.casefold().count(want) > before.casefold().count(want):
+    want = text
+    _send(serial, "set_text", text=want, timeout=1500)
+    got = None
+    for i in range(VERIFY_READS):
+        got = focused_text(serial)
+        if got == want:
             return True
-    raise AdbError(_TYPE_MISMATCH)
+        if i < VERIFY_READS - 1:
+            time.sleep(0.2)
+    if got is None:
+        raise AdbError("커서가 있는 입력란을 찾지 못했습니다. 입력란을 먼저 누르십시오.")
+    raise AdbError(f"입력란 글자가 넣은 글자와 다릅니다(넣은 글자 {len(want)}자, 입력란 {len(got)}자). "
+                   "입력란이 글자를 바꾸거나 막는지 확인하십시오.")
 
 
 def press_key(serial: str, key: str) -> None:
     code = KEYS.get(key.lower())
     if code is None:
         raise RuntimeError(f"모르는 키: {key}")
-    _input(serial, "keyevent", str(code))
+    _send(serial, "key", code=code)

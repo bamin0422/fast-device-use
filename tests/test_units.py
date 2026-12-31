@@ -251,14 +251,18 @@ class AndroidCommands(unittest.TestCase):
         return mock.Mock(returncode=0, stdout=out.encode(), stderr=b"")
 
     def test_commands(self):
-        with mock.patch.object(android, "ADB", "adb"), mock.patch("subprocess.run", side_effect=self.fake) as run:
+        agent = mock.Mock()
+        agent.call.side_effect = lambda op, **kw: {"ok": True, "nodes": [{"text": "A", "b": [0, 0, 2, 2]}]} \
+            if op == "dump" else {"ok": True}
+        with mock.patch.object(android, "ADB", "adb"), mock.patch("subprocess.run", side_effect=self.fake), \
+                mock.patch.object(android.android_agent, "get", return_value=agent):
             self.assertEqual(android.list_devices()[0]["bounds"]["height"], 2400)
             self.assertEqual(android.elements("emu-1")[0]["label"], "A")
             android.tap("emu-1", 1.4, 2.6)
-            self.assertEqual(run.call_args.args[0][-2:], ["1", "3"])
+            self.assertEqual(agent.call.call_args.kwargs | {}, {"sock_timeout": 10, "x": 1.4, "y": 2.6})
             android.swipe("emu-1", 0, 0, 1, 1)
-            android.type_text("emu-1", "a b")
             android.press_key("emu-1", "back")
+            self.assertEqual(agent.call.call_args.kwargs["code"], 4)
             with self.assertRaises(RuntimeError):
                 android.press_key("emu-1", "f13")
             with tempfile.TemporaryDirectory() as tmp:

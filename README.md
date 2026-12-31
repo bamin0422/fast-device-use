@@ -104,6 +104,22 @@ The four macOS numbers were measured on 2026-12-28 on an Apple M1 with a single 
 
 Per-round numbers and measurement conditions are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md#english). The bottleneck analysis is in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). The time breakdown of one Android step is in [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md), and how the phone was measured is in [docs/TESTING.md](docs/TESTING.md).
 
+### Android task speed
+
+Measured on a Galaxy S22.
+
+| Task | fast-device-use | phone-harness | scrcpy |
+|---|---:|---:|---:|
+| Chrome weather search | **4.6 s** | 16.5 s | failed |
+| Settings battery search | **3.8 s** | 17.0 s | 7.8 s (some runs failed) |
+| Calculator 128×37 | **1.0 s** | 26.4 s | 2.2 s |
+| Play Store KakaoMap search | **2.5 s** | failed | 6.9 s (some runs failed) |
+
+- fast-device-use succeeded in all four tasks and was the fastest.
+- It is 4 to 26 times faster than phone-harness and 2 to 3 times faster than scrcpy.
+
+How it was measured and the per-phase times are in [docs/ANDROID_BENCHMARK.md](docs/ANDROID_BENCHMARK.md) (Korean).
+
 ## Techniques
 
 ![A time axis showing when the screen counts as still after an action. After the tap, new frames arrive; once 0.3 s (0.35 s on Android) pass after the last frame with no new one, the screen counts as still and that frame is returned. On Android, frames that arrive within 0.25 s of the tap are not counted as the result. After 2 s it stops waiting. The time axis is to scale; the frame times are an example.](docs/media/en/settle.gif)
@@ -112,7 +128,7 @@ Per-round numbers and measurement conditions are in [docs/BENCHMARKS.md](docs/BE
 - **A screen stream that carries only changes**: macOS windows come through a ScreenCaptureKit stream. On Android, the H.264 video from the `screenrecord` tool already on the device is decoded on the Mac with VideoToolbox. Nothing is installed on the phone. Devices without this stream, and Windows and Linux, capture at fixed intervals.
 - **Deciding the screen is still**: as in the diagram, the screen counts as still when no new frame arrives for 0.3 s (0.35 s on Android). This keeps half-drawn screens from being returned.
 - **Sending only the changed region**: if less than 0.4% of the pixels changed, it returns "no change" with no image. Otherwise it crops and sends only the box that changed.
-- **Finding targets without an image**: on macOS, names come from the accessibility tree and text comes from Vision OCR. On Android, both come from `uiautomator dump`.
+- **Finding targets without an image**: on macOS, names come from the accessibility tree and text comes from Vision OCR. On Android, an agent started on the device finds targets in the accessibility tree and taps them on the device. The agent is copied to `/data/local/tmp` and run with `app_process`; it is not installed as an app. One tree read takes about 10 ms.
 
 What each technique saves, where it lives in the code, and the full diagram are in [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md#english). The design is in [docs/DESIGN.md](docs/DESIGN.md), and the research on models and streaming is in [docs/RESEARCH.md](docs/RESEARCH.md).
 
@@ -122,6 +138,7 @@ What each technique saves, where it lives in the code, and the full diagram are 
 
 - Windows and Linux have not been checked on real desktops. Scrolling, the action indicator, stopping with Esc, voice and iPhone Mirroring have not been checked on real hardware either.
 - Android 14 and earlier have not been checked.
+- While the Android agent runs, other tools that use uiautomator on the same device (Appium, phone-harness and others) do not work, because a device allows only one UiAutomation connection. The agent stops when fast-device-use exits.
 - `agent_task`, where the model makes its own decisions, and voice input need a source install or extra tools.
 - The auto-update checksum comes from the same release as the archive. It catches broken downloads. It does not stop someone who has taken over the repository account from replacing a release.
 

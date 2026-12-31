@@ -104,6 +104,22 @@ Android에서 이미지의 글자를 읽는 OCR로 대상을 먼저 찾는 기�
 
 회차별 값과 측정 조건은 [docs/BENCHMARKS.md](docs/BENCHMARKS.md#한국어)에 있습니다. 병목 분석은 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)에서 다룹니다. Android 한 단계의 시간 분해는 [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)에, 실기 측정 방법은 [docs/TESTING.md](docs/TESTING.md)에 정리했습니다.
 
+### Android 미션 속도
+
+Galaxy S22 기준입니다.
+
+| 미션 | fast-device-use | phone-harness | scrcpy |
+|---|---:|---:|---:|
+| Chrome 날씨 검색 | **4.6초** | 16.5초 | 실패 |
+| 설정 배터리 검색 | **3.8초** | 17.0초 | 7.8초 (일부 실패) |
+| 계산기 128×37 | **1.0초** | 26.4초 | 2.2초 |
+| 스토어 카카오맵 | **2.5초** | 실패 | 6.9초 (일부 실패) |
+
+- fast-device-use는 네 미션 모두 성공했고, 가장 빨랐습니다.
+- phone-harness보다 4~26배, scrcpy보다 2~3배 빠릅니다.
+
+측정 방법과 단계별 시간은 [docs/ANDROID_BENCHMARK.md](docs/ANDROID_BENCHMARK.md)에 있습니다.
+
 ## 적용 기술
 
 ![조작한 뒤 화면이 멈췄다고 보는 때를 보여 주는 시간 축입니다. 누른 뒤 새 프레임이 들어오다가 마지막 프레임 뒤 0.3초(Android는 0.35초) 동안 새 프레임이 없으면 멈춘 화면으로 보고 그 화면을 돌려줍니다. Android는 누른 뒤 0.25초 안에 온 프레임을 결과로 세지 않습니다. 2초가 지나면 더 기다리지 않습니다. 시간 축은 실제 비율입니다. 프레임이 오는 시각은 예시입니다.](docs/media/ko/settle.gif)
@@ -112,7 +128,7 @@ Android에서 이미지의 글자를 읽는 OCR로 대상을 먼저 찾는 기�
 - **변화만 받는 화면 흐름**: macOS 창은 ScreenCaptureKit 스트림으로 받습니다. Android는 기기에 들어 있는 `screenrecord`가 내보내는 H.264 영상을 Mac에서 VideoToolbox로 디코딩합니다. 폰에 앱을 설치하지 않습니다. 이 흐름을 쓸 수 없는 기기와 Windows, Linux는 일정 간격으로 캡처합니다.
 - **멈춤 판정**: 위 그림처럼 새 프레임이 0.3초(Android는 0.35초) 동안 오지 않으면 화면이 멈췄다고 봅니다. 덜 그려진 화면을 돌려주지 않기 위해서입니다.
 - **바뀐 영역만 보내기**: 바뀐 화소가 0.4% 미만이면 이미지 없이 "변화 없음"만 돌려줍니다. 그 이상이면 바뀐 상자만 잘라 보냅니다.
-- **이미지 없이 대상 찾기**: macOS에서는 이름을 접근성 트리에서, 글자를 Vision OCR로 찾습니다. Android에서는 둘 다 `uiautomator dump`에서 찾습니다.
+- **이미지 없이 대상 찾기**: macOS에서는 이름을 접근성 트리에서, 글자를 Vision OCR로 찾습니다. Android에서는 기기에 띄운 에이전트가 접근성 트리에서 찾고, 찾은 자리를 기기 안에서 바로 누릅니다. 에이전트는 `/data/local/tmp`에 복사해 `app_process`로 실행하며, 앱으로 설치하지 않습니다. 트리 읽기 한 번이 약 10ms입니다.
 
 기술별로 줄이는 시간, 코드 위치, 전체 구조도는 [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md#한국어)에 있습니다. 설계 문서는 [docs/DESIGN.md](docs/DESIGN.md)입니다. 모델과 스트리밍을 조사한 내용은 [docs/RESEARCH.md](docs/RESEARCH.md)에 정리했습니다.
 
@@ -122,6 +138,7 @@ Android에서 이미지의 글자를 읽는 OCR로 대상을 먼저 찾는 기�
 
 - Windows와 Linux는 실제 데스크톱에서 확인하지 않았습니다. 스크롤, 조작 표시창, Esc 중지, 음성, iPhone 미러링도 실제 장비에서 확인하지 않았습니다.
 - Android 14 이하는 확인하지 않았습니다.
+- Android 에이전트가 떠 있는 동안에는 같은 기기에서 uiautomator를 쓰는 다른 도구(Appium, phone-harness 등)가 동작하지 않습니다. 기기에 UiAutomation 연결이 하나만 허용되기 때문입니다. fast-device-use를 끝내면 에이전트도 함께 끝납니다.
 - 모델이 직접 판단하는 `agent_task`와 음성 입력은 소스로 설치하거나 도구를 더 갖춰야 씁니다.
 - 자동 업데이트의 체크섬은 압축 파일과 같은 릴리스에서 옵니다. 깨진 다운로드는 걸러 냅니다. 그러나 저장소 계정을 빼앗은 사람이 릴리스를 바꾸면 막지 못합니다.
 

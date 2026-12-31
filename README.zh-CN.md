@@ -104,6 +104,22 @@ macOS 的 4 项于 2026-12-28 在 Apple M1 上打开一个测试窗口测得。�
 
 各轮数据和测量条件见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md#简体中文)。瓶颈分析见 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)。Android 一步操作的耗时拆分见 [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)，真机测量方法见 [docs/TESTING.md](docs/TESTING.md)。
 
+### Android 任务速度
+
+在 Galaxy S22 上测量。
+
+| 任务 | fast-device-use | phone-harness | scrcpy |
+|---|---:|---:|---:|
+| Chrome 搜索天气 | **4.6 秒** | 16.5 秒 | 失败 |
+| 设置中搜索电池 | **3.8 秒** | 17.0 秒 | 7.8 秒（部分失败） |
+| 计算器 128×37 | **1.0 秒** | 26.4 秒 | 2.2 秒 |
+| 应用商店搜索 KakaoMap | **2.5 秒** | 失败 | 6.9 秒（部分失败） |
+
+- fast-device-use 四个任务全部成功，而且最快。
+- 比 phone-harness 快 4～26 倍，比 scrcpy 快 2～3 倍。
+
+测量方法和各阶段耗时见 [docs/ANDROID_BENCHMARK.md](docs/ANDROID_BENCHMARK.md)（韩文）。
+
 ## 所用技术
 
 ![一条时间轴，说明操作后何时认定画面已静止。点击后新帧陆续到来，最后一帧之后 0.3 秒（Android 为 0.35 秒）内没有新帧，就认定画面已静止并返回该画面。在 Android 上，点击后 0.25 秒内到达的帧不计为结果。超过 2 秒就不再等待。时间轴按实际比例绘制，帧到达时间为示例。](docs/media/zh-CN/settle.gif)
@@ -112,7 +128,7 @@ macOS 的 4 项于 2026-12-28 在 Apple M1 上打开一个测试窗口测得。�
 - **只传变化的画面流**：macOS 窗口通过 ScreenCaptureKit 流接收。Android 上，由 Mac 用 VideoToolbox 解码设备自带的 `screenrecord` 输出的 H.264 视频，手机上不安装任何东西。无法使用这种画面流的设备，以及 Windows 和 Linux，按固定间隔截图。
 - **静止判定**：如图所示，0.3 秒（Android 为 0.35 秒）内没有新帧就认定画面已静止，以免返回没画完的画面。
 - **只发送变化区域**：变化的像素不到 0.4% 时，不带图像，只返回“无变化”；否则只裁出变化的框发送。
-- **不用图片查找目标**：在 macOS 上，名称从无障碍树中找，文字用 Vision OCR 找；在 Android 上，两者都从 `uiautomator dump` 中找。
+- **不用图片查找目标**：在 macOS 上，名称从无障碍树中找，文字用 Vision OCR 找；在 Android 上，由在设备上启动的代理从无障碍树中查找目标，并直接在设备内点击。代理复制到 `/data/local/tmp` 并用 `app_process` 运行，不作为应用安装。读取一次无障碍树约需 10ms。
 
 各技术节省的时间、代码位置和完整结构图见 [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md#简体中文)。设计见 [docs/DESIGN.md](docs/DESIGN.md)，模型与流式传输的调研见 [docs/RESEARCH.md](docs/RESEARCH.md)。
 
@@ -122,6 +138,7 @@ macOS 的 4 项于 2026-12-28 在 Apple M1 上打开一个测试窗口测得。�
 
 - Windows 和 Linux 尚未在真实桌面上验证。滚动、操作提示窗、按 Esc 停止、语音和 iPhone 镜像也没有在真实设备上验证。
 - Android 14 及以下尚未验证。
+- Android 代理运行期间，同一设备上使用 uiautomator 的其他工具（Appium、phone-harness 等）无法工作，因为设备只允许一个 UiAutomation 连接。退出 fast-device-use 时代理也会一起退出。
 - 由模型自行判断的 `agent_task` 和语音输入，需要从源码安装或额外准备工具。
 - 自动更新的校验和与压缩包来自同一个发布。它能挡住损坏的下载，但如果有人盗用仓库账号替换了发布，就防不住。
 
@@ -158,7 +175,7 @@ macOS 的 4 项于 2026-12-28 在 Apple M1 上打开一个测试窗口测得。�
 **判定标准与思路来源**
 
 15. T. Ding, J. Zhou, L. Liang. "Clicking the Past: When Screen History Misdirects Computer-Use Agents". arXiv:2612.33907, 2026. <https://arxiv.org/abs/2612.33907>（不叠加发送过去的画面，只返回当前画面）
-16. W3C. "Web Content Accessibility Guidelines (WCAG) 2.2". 成功标准 1.4.3、1.4.11. <https://www.w3.org/TR/WCAG22/#contrast-minimum>（大字和 UI 组件的最低对比度 3:1。笔画与背景对比度低于此值的文字视为在遮罩后面，交给 uiautomator）
+16. W3C. "Web Content Accessibility Guidelines (WCAG) 2.2". 成功标准 1.4.3、1.4.11. <https://www.w3.org/TR/WCAG22/#contrast-minimum>（大字和 UI 组件的最低对比度 3:1。笔画与背景对比度低于此值的文字视为在遮罩后面，交给无障碍树）
 
 **对比研究**
 

@@ -32,3 +32,4 @@ docs/original/
 .coverage
 coverage.xml
 htmlcov/
+native/android-agent/build/

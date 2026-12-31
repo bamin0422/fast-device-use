@@ -143,14 +143,14 @@ def find_text_on_screen(win: dict, text: str) -> tuple[float, float] | None:
     return window_to_screen(f.win, f.scale, (x0 + x1) / 2, (y0 + y1) / 2)
 
 
-# ---- Android: OCR 먼저, 확실하지 않을 때만 uiautomator (기본 끔) ------------------------
-# FAST_DEVICE_USE_ANDROID_TEXT=ocr 로 켠다. 기본값 uiautomator 는 0.2.0 과 같다(이름·글자 찾기, wait_for, 입력 확인 모두).
-# uiautomator 덤프는 실기 2.30초, 연속 화면 프레임 OCR 은 0.1초 안팎이다. 켜면 OCR 이 한 자리를 확실히 찾았을 때만
+# ---- Android: OCR 먼저, 확실하지 않을 때만 접근성 트리 (기본 끔) ------------------------
+# FAST_DEVICE_USE_ANDROID_TEXT=ocr 로 켠다. 기본값에서는 이름·글자 찾기와 wait_for 를 기기 에이전트가 한다(위 run_one).
+# 접근성 트리는 기기 에이전트로 실기 약 10ms(0.2.x 의 uiautomator 덤프는 2.30초)라 기본값으로는 OCR 을 쓰지 않는다. 켜면 OCR 이 한 자리를 확실히 찾았을 때만
 # 그 자리를 쓰고(screen_text.locate 의 unique), 못 찾음·후보 둘 이상·신뢰도 낮음·어둡게 덮임·대비 3:1 미만·같은 그림 반복이면
-# uiautomator 로 넘어간다. 옅은 막 뒤 글자를 누를 수 있어(합성 확인용 14질의 중 1회) 기본으로 켜지 않는다.
+# 접근성 트리로 넘어간다. 옅은 막 뒤 글자를 누를 수 있어(합성 확인용 14질의 중 1회) 기본으로 켜지 않는다.
 # 근거와 합성 화면 측정: docs/PERFORMANCE_RESEARCH.md 6.4절.
 
-ANDROID_TEXT = os.environ.get("FAST_DEVICE_USE_ANDROID_TEXT", "uiautomator")  # "uiautomator"(기본) | "ocr"
+ANDROID_TEXT = os.environ.get("FAST_DEVICE_USE_ANDROID_TEXT", "tree")  # "tree"(기본, 기기 에이전트) | "ocr"
 ANDROID_OCR = ANDROID_TEXT == "ocr"
 
 
@@ -167,7 +167,7 @@ def _android_frame(win: dict):
 
 
 def _uia_elements(win: dict, f) -> list[dict]:
-    """같은 프레임이면 uiautomator 결과를 다시 쓴다(화면이 그대로인데 2.30초를 또 쓰지 않도록)."""
+    """같은 프레임이면 접근성 트리 결과를 다시 쓴다."""
     slot = screen_text.extra(_text_key(win), f)
     if "uia" not in slot:
         _, els, _ = driver.window_elements(win["pid"], win["window_id"], max_elements=300)
@@ -189,7 +189,7 @@ def android_find(win: dict, text: str, role: str | None = None) -> tuple[tuple[f
             return window_to_screen(f.win, f.scale, (x0 + x1) / 2, (y0 + y1) / 2), info
     t = time.perf_counter()
     el = match_element(_uia_elements(win, f), text, role)
-    info.update(via="uiautomator", uia_ms=round((time.perf_counter() - t) * 1000))
+    info.update(via="tree", uia_ms=round((time.perf_counter() - t) * 1000))
     if not el:
         return None, info
     fr = el["frame"]
@@ -205,7 +205,7 @@ def android_text_visible(win: dict, text: str) -> str | None:
         return "ocr"
     n = text.replace(" ", "").lower()
     els = _uia_elements(win, f)
-    return "uiautomator" if any(n in _label(e).replace(" ", "").lower() for e in els) else None
+    return "tree" if any(n in _label(e).replace(" ", "").lower() for e in els) else None
 
 
 def android_seen(win: dict, text: str):
@@ -228,7 +228,7 @@ def android_seen(win: dict, text: str):
 def text_visible(win: dict, text: str) -> str | None:
     """접근성 트리 → OCR 순으로 글자가 보이는지 확인한다. 찾은 경로를 돌려준다.
 
-    Android 는 순서가 반대다(OCR → uiautomator, android_text_visible).
+    Android 는 기기 에이전트로 찾는다(wait_for). FAST_DEVICE_USE_ANDROID_TEXT=ocr 이면 OCR → 접근성 트리 순서다.
     """
     if android_ocr(win):
         return android_text_visible(win, text)
@@ -306,11 +306,27 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
     info: dict = {"kind": kind}
     if kind == "click":
         spec = spec if isinstance(spec, dict) else {"text": str(spec)}
-        if android_ocr(win) and ("element" in spec or "text" in spec):
+        agent_hit = None
+        if (win.get("serial") and win.get("platform") != "ios" and ("element" in spec or "text" in spec)
+                and not spec.get("role")):
+            # 기기 에이전트: 찾기(접근성 트리)와 누르기를 기기 안에서 한 번에. 대상이 나타날 때까지 spec 의 wait 초 기다린다.
+            agent_hit = driver.android.click_text(win["serial"], spec.get("element") or spec["text"],
+                                                  float(spec.get("wait", 2)), pkg=spec.get("app_package", ""))
+            if not agent_hit.get("ok"):
+                if agent_hit.get("error") == "wrong_pkg":
+                    raise ActionError(f"앞 화면이 {spec.get('app_package')} 가 아니라 {agent_hit.get('pkg')} 라 누르지 않았습니다.")
+                raise ActionError(f"화면에서 '{spec.get('element') or spec['text']}' 을 찾지 못했습니다(에이전트).")
+        if agent_hit is not None:
+            b = agent_hit["node"]["b"]
+            pt = ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+            info.update(via="agent", element={"role": agent_hit["node"]["cls"].rsplit(".", 1)[-1],
+                                              "label": (agent_hit["node"]["text"] or agent_hit["node"]["desc"])[:60]},
+                        agent_ms=agent_hit.get("agent_ms"))
+        elif android_ocr(win) and ("element" in spec or "text" in spec):
             name = spec.get("element") or spec["text"]
             pt, found = android_find(win, name, spec.get("role"))
             if not pt:
-                raise ActionError(f"화면에서 '{name}' 을 찾지 못했습니다(OCR·uiautomator 모두).")
+                raise ActionError(f"화면에서 '{name}' 을 찾지 못했습니다(OCR·접근성 트리 모두).")
             info.update(found)
         elif "element" in spec:
             el = find_element(win, spec["element"], spec.get("role"))
@@ -350,7 +366,8 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
             fx.move(*pt, ms=FX_GLIDE_MS)
             time.sleep(FX_GLIDE_MS / 1000)  # 커서가 닿은 다음에 누른다(눈에 보이는 순서)
             fx.click(*pt)
-        driver.click_screen_point(win, *pt, count=spec.get("count", 1))
+        if agent_hit is None:
+            driver.click_screen_point(win, *pt, count=spec.get("count", 1))
     elif kind == "type":
         spec = spec if isinstance(spec, dict) else {"text": str(spec)}
         _guard_typing(win, spec, baseline_title)
@@ -386,7 +403,13 @@ def run_one(win: dict, step: dict, baseline_title: str) -> dict:
         spec = spec if isinstance(spec, dict) else {"text": str(spec)}
         deadline = time.monotonic() + float(spec.get("timeout", 8))
         found = None
-        r, _ = relay.use(win)
+        if win.get("serial") and win.get("platform") != "ios":
+            hit = driver.android.wait_text(win["serial"], spec["text"], float(spec.get("timeout", 8)))
+            if not hit.get("ok"):
+                raise ActionError(f"'{spec['text']}' 이 {spec.get('timeout', 8)}초 안에 나타나지 않았습니다.")
+            found = "agent"
+            deadline = 0  # 아래 반복을 건너뛴다
+        r, _ = relay.use(win) if deadline else (None, None)
         seq = r.seq if r else -1
         while time.monotonic() < deadline:
             safety.checkpoint()

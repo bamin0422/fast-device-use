@@ -28,12 +28,6 @@ PHONE = {"window_id": -1, "pid": 0, "serial": "emu-1", "app_name": "Android", "t
          "z_index": 10_000, "bounds": {"x": 0.0, "y": 0.0, "width": 1080.0, "height": 2400.0}}
 
 
-def field(text, **attrs):
-    extra = " ".join(f'{k}="{v}"' for k, v in attrs.items())
-    return (f'<?xml version="1.0"?><hierarchy><node class="android.widget.EditText" focused="true" text="{text}" '
-            f'{extra}/></hierarchy>').encode()
-
-
 class TargetResolution(unittest.TestCase):
     """1. window_id=-1 이 Mac 맨 앞 창으로 바뀌면 안 된다."""
 
@@ -103,34 +97,6 @@ class AdbHang(unittest.TestCase):
         req = urllib.request.Request(f"{base}/api/stats?device=android:emu-1", headers={"X-Fast-Device-Use-Token": "t"})
         self.assertIn("adb", json.load(urllib.request.urlopen(req, timeout=10))["error"])
         self.assertIn(b"if (error)", web.PAGE.read_bytes())  # 화면은 이 값을 보고 "연결 끊김"으로 바꾼다
-
-
-class TypedTextCheck(unittest.TestCase):
-    """3. 한글 자판이 영문을 바꿔 넣으면 실패여야 한다."""
-
-    def type_with(self, dumps, text="test"):
-        dumps = iter(dumps)
-
-        def adb(serial, *args, **kw):
-            return next(dumps).decode() if "uiautomator" in args else ""
-
-        with mock.patch.object(android, "_adb", adb), mock.patch.object(android.time, "sleep"):
-            return android.type_text("emu-1", text)
-
-    def test_converted_text_fails_with_a_hint(self):
-        with self.assertRaisesRegex(android.AdbError, "ADBKeyboard"):
-            self.type_with([field(""), *[field("ㅅㄷㄴㅅ")] * 3])
-
-    def test_matching_text_passes_even_with_auto_capital(self):
-        self.assertTrue(self.type_with([field("a "), field("a Test")]))
-
-    def test_old_text_does_not_count(self):
-        with self.assertRaises(android.AdbError):
-            self.type_with([field("test")] * 4)
-
-    def test_unreadable_field_is_marked_unverified(self):
-        self.assertFalse(self.type_with([b"ERROR: null root node"]))
-        self.assertFalse(self.type_with([field("", password="true")]))
 
 
 class StreamDisconnect(unittest.TestCase):
