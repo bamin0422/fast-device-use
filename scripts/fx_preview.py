@@ -1,12 +1,14 @@
-"""조작 효과 미리보기 GIF 를 만든다(화면에 아무것도 띄우지 않는다). 바탕은 가짜 창이다.
+"""조작 효과 미리보기 GIF 를 만든다(화면에 아무것도 띄우지 않는다). 바탕은 글자 없는 가짜 창이다.
 
-  uv run python scripts/fx_preview.py out.gif [--look icon|glint] [--reduce-motion] [--zoom 1.6]
+  uv run python scripts/fx_preview.py out.gif [--dark] [--reduce-motion] [--scale 2]
 
-Windows·Linux 표시 창과 같은 그림(fx_paint)을 쓴다. macOS 는 scu_fx.swift 가 같은 색·시간으로 그린다.
+Windows·Linux 표시 창과 같은 그림(fx_paint)과 같은 순서(조명 → 테두리 → 커서)로 그린다.
+macOS 는 scu_fx.swift 가 같은 색·시간으로 그린다(scu_fx --render-preview).
 """
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from pathlib import Path
 
@@ -16,142 +18,115 @@ from PIL import Image, ImageDraw
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from fast_device_use import fx_paint as P  # noqa: E402
 
-W, H = 720, 440
-WIN = (110, 70, 500, 300)  # 가짜 창 x, y, 폭, 높이
-FPS = 30
-BUTTON = (470, 320)
-FIELD = (250, 320)
-# (시각, 자리) - 커서는 220ms 동안 미끄러져 가고, 닿으면 고리가 퍼진다
-SCRIPT = [(0.25, FIELD), (1.45, BUTTON), (2.55, (360, 215))]
+W, H = 480, 300
+WIN = (44, 34, 392, 232)          # 가짜 창 x, y, 폭, 높이(pt)
+FIELD = (78, 206, 190, 32)
+BUTTON = (300, 206, 104, 32)
+TARGETS = [(150, 222), (352, 222), (205, 118)]
 GLIDE = 0.22
-DURATION = 3.6
+STEP = 1.2                        # 누름 사이 간격
+FPS = 25
+GIF_W = 480
 
 
-def backdrop(k: float) -> np.ndarray:
-    """가짜 바탕화면과 창(글자 없는 회색 막대만)."""
+def backdrop(k: float, dark: bool) -> np.ndarray:
     w, h = int(W * k), int(H * k)
-    img = Image.new("RGB", (w, h))
-    top, bot = np.array([40, 46, 62]), np.array([24, 27, 38])
+    top, bot = np.array([223, 230, 238]), np.array([203, 213, 225])
     grad = (top + (bot - top) * np.linspace(0, 1, h)[:, None]).astype(np.uint8)
-    img.paste(Image.fromarray(np.repeat(grad[:, None, :], w, axis=1)))
+    img = Image.fromarray(np.repeat(grad[:, None, :], w, axis=1))
     d = ImageDraw.Draw(img)
-    x, y, ww, wh = (int(v * k) for v in WIN)
-    r = int(8 * k)
-    d.rounded_rectangle((x, y, x + ww, y + wh), r, fill=(250, 250, 252))
-    d.rounded_rectangle((x, y, x + ww, y + int(30 * k)), r, fill=(236, 238, 242))
-    d.rectangle((x, y + int(22 * k), x + ww, y + int(30 * k)), fill=(236, 238, 242))
-    for i, c in enumerate([(200, 204, 212)] * 3):  # 창 단추는 회색(GIF 팔레트를 효과 색에 쓴다)
-        cx = x + int((16 + i * 18) * k)
-        d.ellipse((cx - 5 * k, y + 10 * k, cx + 5 * k, y + 20 * k), fill=c)
-    for i, frac in enumerate([0.7, 0.55, 0.8, 0.4]):
-        yy = y + int((60 + i * 30) * k)
-        d.rounded_rectangle((x + 24 * k, yy, x + 24 * k + (ww - 48 * k) * frac, yy + 12 * k), 6 * k,
-                            fill=(226, 229, 235))
-    bx, by = BUTTON
-    d.rounded_rectangle(((bx - 60) * k, (by - 18) * k, (bx + 60) * k, (by + 18) * k), 10 * k, fill=(29, 110, 123))
-    d.rounded_rectangle(((bx - 30) * k, (by - 4) * k, (bx + 30) * k, (by + 4) * k), 4 * k, fill=(170, 214, 222))
-    fx_, fy = FIELD
-    d.rounded_rectangle(((fx_ - 120) * k, (fy - 16) * k, (fx_ + 120) * k, (fy + 16) * k), 8 * k,
-                        fill=(255, 255, 255), outline=(210, 214, 222), width=max(1, int(k)))
+    s = lambda *v: [int(round(x * k)) for x in v]  # noqa: E731
+    x, y, ww, wh = WIN
+    d.rounded_rectangle(s(x, y, x + ww, y + wh), int(12 * k), fill=(29, 32, 38) if dark else (255, 255, 255))
+    for i in range(3):
+        d.ellipse(s(x + 14 + i * 14, y + 12, x + 22 + i * 14, y + 20), fill=(69, 75, 85) if dark else (203, 210, 218))
+    for bx, by, bw in [(78, 82, 150), (78, 112, 226), (78, 142, 180), (78, 168, 120)]:
+        d.rounded_rectangle(s(bx, by, bx + bw, by + 9), int(5 * k), fill=(52, 57, 66) if dark else (229, 233, 238))
+    fx_, fy, fw, fh = FIELD
+    d.rounded_rectangle(s(fx_, fy, fx_ + fw, fy + fh), int(8 * k), fill=(38, 42, 49) if dark else (255, 255, 255),
+                        outline=(74, 81, 92) if dark else (211, 217, 224), width=max(1, int(k)))
+    bx, by, bw, bh = BUTTON
+    d.rounded_rectangle(s(bx, by, bx + bw, by + bh), int(8 * k), fill=(75, 85, 99) if dark else (31, 41, 55))
+    d.rounded_rectangle(s(bx + 30, by + 13, bx + bw - 30, by + 19), int(3 * k), fill=(229, 231, 235))  # 글자 대신 막대
     return np.asarray(img, dtype=np.float32) / 255
 
 
-def cursor_at(t: float, start=(640, 400)) -> tuple[float, float] | None:
+def cursor_at(t: float):
+    """(x, y, 누른 시각 목록). 누름마다 STEP 초, 그 안에서 GLIDE 초 동안 미끄러진다."""
+    start = (240, 160)
     pos = start
-    for at, pt in SCRIPT:
+    presses = []
+    for i, pt in enumerate(TARGETS):
+        at = 0.3 + i * STEP
+        presses.append(at + GLIDE)
         if t < at:
-            break
+            return pos, [p for p in presses if p <= t]
         p = min((t - at) / GLIDE, 1.0)
-        e = p * p * (3 - 2 * p)  # easeInOut
+        e = p * p * (3 - 2 * p)
         cur = (pos[0] + (pt[0] - pos[0]) * e, pos[1] + (pt[1] - pos[1]) * e)
         if p < 1:
-            return cur
+            return cur, [x for x in presses if x <= t]
         pos = pt
-    return pos if t >= SCRIPT[0][0] else None
-
-
-def moving(t: float) -> bool:
-    return any(at <= t < at + GLIDE for at, _ in SCRIPT)
-
-
-def heading(t: float):
-    """(움직이는 방향 dx, dy, 곡선 세기 0~1). 닿은 뒤 LINES_FADE 동안 옅어진다."""
-    prev = (640, 400)
-    best = None
-    for at, pt in SCRIPT:
-        if at <= t < at + GLIDE + P.LINES_FADE:
-            p = min((t - at) / GLIDE, 1.0)
-            strength = min(1.0, p / 0.25) if t < at + GLIDE else 1 - (t - at - GLIDE) / P.LINES_FADE
-            best = (pt[0] - prev[0], pt[1] - prev[1], max(0.0, strength))
-        prev = pt
-    return best
-
-
-def camera(t: float) -> tuple[float, float]:
-    """장면이 따라가는 자리. 커서가 미끄러지는 동안 다음 누를 자리로 부드럽게 옮겨 간다."""
-    c = SCRIPT[0][1]
-    for at, pt in SCRIPT:
-        if t < at:
-            break
-        p = min((t - at) / (GLIDE + 0.15), 1.0)
-        e = p * p * (3 - 2 * p)
-        c = (c[0] + (pt[0] - c[0]) * e, c[1] + (pt[1] - c[1]) * e)
-    return c
+    return pos, [x for x in presses if x <= t]
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
-    ap.add_argument("--look", choices=P.LOOKS, default=P.DEFAULT_LOOK)
+    ap.add_argument("--dark", action="store_true")
     ap.add_argument("--reduce-motion", action="store_true")
-    ap.add_argument("--zoom", type=float, default=1.6, help="따라가는 장면의 배율(이 배율로 직접 그린다)")
-    ap.add_argument("--fps", type=int, default=FPS)
-    ap.add_argument("--still", help="두 번째 누름 0.2초 뒤 장면을 PNG 로도 저장한다")
+    ap.add_argument("--scale", type=float, default=2.0)
+    ap.add_argument("--still", help="두 번째 누름 0.3초 뒤 장면을 PNG 로도 저장한다")
     a = ap.parse_args()
-    k = a.zoom
-    base = backdrop(k)
+    k = a.scale
+    colors, shade = P.palette()
+    base = backdrop(k, a.dark)
     x, y, ww, wh = WIN
-    glow = P.Glow(int(ww * k), int(wh * k), radius=8, k=k, reduce_motion=a.reduce_motion, seed=7)
-    arrow = P.cursor(k)
-    ripples = [(at + GLIDE, pt, P.Ripple(k, a.look, a.reduce_motion, seed=i)) for i, (at, pt) in enumerate(SCRIPT)]
-    vw, vh = W / k, H / k  # 장면이 보여 주는 범위(pt)
-    frames = []
-    still = None
-    for i in range(int(DURATION * a.fps)):
-        t = i / a.fps
+    border = P.Border(int(ww * k), int(wh * k), radius=12, k=k, reduce_motion=a.reduce_motion, colors=colors)
+    spot = P.Spot(k, a.reduce_motion, colors, shade)
+    wx, wy, wpx, wph = int(x * k), int(y * k), int(ww * k), int(wh * k)
+    light = None
+    frames, still = [], None
+    duration = 0.3 + len(TARGETS) * STEP + 0.4
+    for i in range(int(duration * FPS)):
+        t = i / FPS
+        (cx, cy), presses = cursor_at(t)
+        q = P.press_level(t - presses[-1]) if presses else 0.0
+        target = (cx * k, cy * k)
+        if light is None:
+            light = target
+        else:
+            z = 1 - math.exp(-P.LIGHT_FOLLOW / FPS)
+            light = (light[0] + (target[0] - light[0]) * z, light[1] + (target[1] - light[1]) * z)
         img = base.copy()
-        fade = min(t / 0.2, 1.0) if t < 3.2 else max(0.0, 1 - (t - 3.2) / 0.35)  # 켜질 때·꺼질 때
-        P.over(img, glow.canvas(t, fade), int(x * k) - glow.margin, int(y * k) - glow.margin)
-        for at, (px, py), rp in ripples:
-            frame = rp.render(t - at)
-            if frame is not None:
-                n = rp.size()
-                P.over(img, frame, int(px * k) - n // 2, int(py * k) - n // 2)
-        c = cursor_at(t)
-        hd = heading(t)
-        if not a.reduce_motion and c is not None and hd is not None and hd[2] > 0.02 and t < 3.3:
-            lines, ox, oy = P.motion_lines(k, hd[0], hd[1], hd[2])
-            P.over(img, lines, int(c[0] * k + ox), int(c[1] * k + oy))
-        if c is not None and t < 3.3:
-            P.over(img, arrow, int(c[0] * k - P.CURSOR_TIP * k), int(c[1] * k - P.CURSOR_TIP * k))
-        cx, cy = camera(t)
-        x0 = int(round(min(max(cx - vw / 2 + 20, 0), W - vw) * k))  # 커서가 오른쪽 아래에 있으므로 조금 비킨다
-        y0 = int(round(min(max(cy - vh / 2 + 15, 0), H - vh) * k))
-        view = np.clip(img[y0:y0 + H, x0:x0 + W], 0, 1)
-        out = Image.fromarray((view * 255 + 0.5).astype(np.uint8))
-        if still is None and t >= SCRIPT[1][0] + GLIDE + 0.2:
-            still = out
-        frames.append(out)
+        # 조명: 창 안을 한 색으로 채우고 빛 둘레 정사각을 얹는다(표시 창의 띠 네 개 + 정사각과 같다)
+        lx, ly, half = int(round(light[0])), int(round(light[1])), spot.half
+        patch = spot.patch(t, q)
+        x0, y0, x1, y1 = max(lx - half, wx), max(ly - half, wy), min(lx + half, wx + wpx), min(ly + half, wy + wph)
+        sa = spot.shade_alpha(q)
+        P.fill_rect(img, wx, wy, wx + wpx, y0, shade, sa)
+        P.fill_rect(img, wx, y1, wx + wpx, wy + wph, shade, sa)
+        P.fill_rect(img, wx, y0, x0, y1, shade, sa)
+        P.fill_rect(img, x1, y0, wx + wpx, y1, shade, sa)
+        P.over(img, patch[y0 - (ly - half):y1 - (ly - half), x0 - (lx - half):x1 - (lx - half)], x0, y0)
+        P.over(img, border.canvas(t, q), wx - border.margin, wy - border.margin)
+        arrow = P.cursor(k, 1 - P.CURSOR_PRESS * q)
+        P.over(img, arrow, int(cx * k - P.CURSOR_TIP * k), int(cy * k - P.CURSOR_TIP * k))
+        frame = Image.fromarray((np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8))
+        if still is None and len(presses) >= 2 and t >= presses[1] + 0.3:
+            still = frame
+        frames.append(frame)
     if a.still and still is not None:
         still.save(a.still)
-    # 한 팔레트를 모든 장면에 쓴다(장면마다 팔레트가 바뀌면 색이 깜박인다)
-    picks = frames[3::max(1, len(frames) // 10)][:10]
+    # GIF 는 폭 GIF_W 로 줄이고 두 장에 한 장만 쓴다. 디더를 끄면 매끈한 그라데이션이 장면마다 흔들리지 않아 파일이 작다
+    frames = [f.resize((GIF_W, round(f.height * GIF_W / f.width)), Image.Resampling.LANCZOS) for f in frames[::2]]
+    picks = frames[2::max(1, len(frames) // 12)][:12]
     sample = Image.new("RGB", (frames[0].width, frames[0].height * len(picks)))
     for j, f in enumerate(picks):
         sample.paste(f, (0, frames[0].height * j))
     palette = sample.quantize(colors=255, method=Image.Quantize.MEDIANCUT)
     pal = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]
-    pal[0].save(a.out, save_all=True, append_images=pal[1:], duration=int(1000 / a.fps), loop=0, optimize=True)
+    pal[0].save(a.out, save_all=True, append_images=pal[1:], duration=int(2000 / FPS), loop=0, optimize=True)
     print(a.out, len(frames), "frames", Path(a.out).stat().st_size // 1024, "KB")
 
 

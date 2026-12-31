@@ -1,4 +1,4 @@
-"""조작 효과(커서·물결·창 빛)의 그림과 도우미 프로세스 동작. 화면에 아무것도 띄우지 않는다."""
+"""조작 효과(테두리·조명·커서)의 그림과 도우미 프로세스 동작. 화면에 아무것도 띄우지 않는다."""
 import json
 import os
 import subprocess
@@ -13,113 +13,133 @@ import numpy as np
 from fast_device_use import fx, fx_host, fx_paint as P
 
 
+def _unmul(px):
+    """미리 곱한 RGBA → (RGB 0~255, 진하기)."""
+    a = float(px[3])
+    return (np.asarray(px[:3]) / max(a, 1e-6) * 255).round().astype(int), a
+
+
 class Paint(unittest.TestCase):
-    def test_glow_lights_the_band_and_leaves_the_window_clear(self):
-        g = P.Glow(300, 200, radius=8, k=1, seed=1)
-        img = g.canvas(0.5)
-        m = g.margin
-        self.assertEqual(img.shape[:2], (200 + 2 * m, 300 + 2 * m))
-        self.assertEqual(img[m + 100, m + 150, 3], 0)  # 창 가운데는 비어 있다(누름·글자를 가리지 않는다)
-        self.assertGreater(img[m - 3:m + 1, m + 20:m + 280, 3].max(), 0.3)  # 창 경계 바로 바깥의 띠
-        self.assertTrue((img[..., :3] <= img[..., 3:4] + 1e-6).all())  # 미리 곱한 값의 규칙
+    def test_default_colors_are_mint_and_bad_settings_fall_back(self):
+        cols, shade = P.palette({})
+        self.assertEqual([tuple(round(v * 255) for v in c) for c in cols],
+                         [(0x08, 0xa7, 0xbf), (0x4f, 0xe3, 0xcf), (0xa5, 0xf0, 0xe2), (0x3a, 0xa8, 0xf0)])
+        self.assertEqual(tuple(round(v * 255) for v in shade), (6, 40, 50))
+        cols, shade = P.palette({"FAST_DEVICE_USE_FX_COLORS": "zz,1", "FAST_DEVICE_USE_FX_SHADE": "a,b"})
+        self.assertEqual(len(cols), 4)
+        self.assertEqual(tuple(round(v * 255) for v in shade), (6, 40, 50))
+        cols, shade = P.palette({"FAST_DEVICE_USE_FX_COLORS": "#ff0000, #0000ff", "FAST_DEVICE_USE_FX_SHADE": "0,0,0"})
+        self.assertEqual(cols.tolist(), [[1, 0, 0], [0, 0, 1]])
+        self.assertEqual(shade.tolist(), [0, 0, 0])
 
-    def test_glow_strips_cover_only_the_edges(self):
-        g = P.Glow(1920, 1080, radius=8, k=1)
-        covered = sum(w * h for _, _, w, h in g.strips())
-        self.assertLess(covered, 0.15 * g.cw * g.ch)  # 화면 전체가 아니라 네 변만 그린다
+    def test_press_rises_quickly_holds_and_ends(self):
+        self.assertEqual(P.press_level(0), 0)
+        self.assertAlmostEqual(P.press_level(0.07), 0.5)
+        self.assertEqual(P.press_level(0.5), 1)
+        self.assertLess(P.press_level(1.0), 0.5)
+        self.assertEqual(P.press_level(P.PRESS_S), 0)
+        self.assertEqual(P.press_level(-1), 0)
 
-    def test_glow_light_moves_clockwise_at_an_uneven_pace(self):
-        g = P.Glow(400, 300, seed=3)
-        self.assertGreater(np.abs(g.canvas(0.0) - g.canvas(1.0)).max(), 0.1)  # 빛이 돈다
-        steps = [(g.head(t + 0.1) - g.head(t)) % 1.0 for t in np.arange(0, 6, 0.1)]
-        self.assertTrue(all(0 < s < 0.1 for s in steps))  # 늘 시계 방향으로
-        self.assertGreater(max(steps) / min(steps), 1.2)  # 속도가 일정하지 않다
+    def test_border_glows_around_the_window_and_leaves_the_inside_clear(self):
+        b = P.Border(300, 200, radius=8, k=1)
+        img = b.canvas(0.0)
+        m = b.margin
+        self.assertLess(img[m + 100, m + 150, 3], 0.01)       # 창 가운데
+        self.assertGreater(img[m + 100, m - 1, 3], 0.9)       # 창 왼쪽 가장자리 바로 바깥
+        self.assertLess(img[0, 0, 3], 0.02)                   # 캔버스 모서리
+        area = sum(w * h for (_, _, w, h) in b.strips())
+        self.assertLess(area, b.cw * b.ch)                    # 가운데는 표시 창을 두지 않는다
+        pressed = b.canvas(0.0, q=1.0)
+        self.assertGreater(pressed[m + 100, m - 20, 3], img[m + 100, m - 20, 3])  # 누르면 넓게 번진다
 
-    def test_only_icon_blue_and_white(self):
-        g = P.Glow(300, 200, seed=1)
-        imgs = [g.canvas(0.7), P.Ripple(2, "glint", seed=4).render(0.2), P.cursor(2),
-                P.motion_lines(2, 1, 0.3, 1.0)[0]]
-        for img in imgs:
-            a = img[..., 3]
-            col = img[a > 0.2][:, :3] / a[a > 0.2][:, None]
-            self.assertTrue((col[:, 2] >= col[:, 0] - 0.02).all())  # 파랑이 빨강보다 약하지 않다(보라·분홍 없음)
-            self.assertTrue((col[:, 2] >= col[:, 1] - 0.02).all())
+    def test_border_colors_turn_clockwise_from_the_right(self):
+        cols, _ = P.palette({})
+        b = P.Border(300, 300, radius=8, k=1, colors=cols)
+        m = b.margin
+        img = b.canvas(0.0)
+        right, _ = _unmul(img[m + 150, m + 301])
+        below, _ = _unmul(img[m + 301, m + 150])
+        self.assertLess(np.abs(right - cols[0] * 255).max(), 12)   # +x 가 첫 색
+        self.assertLess(np.abs(below - cols[1] * 255).max(), 12)   # 시계 방향으로 둘째 색
+        quarter = (np.pi / 2) / P.BORDER_TURN                      # 1/4 바퀴 돈 뒤
+        below2, _ = _unmul(b.canvas(quarter)[m + 301, m + 150])
+        self.assertLess(np.abs(below2 - cols[0] * 255).max(), 12)
+        slow = P.Border(300, 300, k=1, reduce_motion=True)
+        self.assertAlmostEqual(slow.turn(1.0), P.BORDER_TURN * P.REDUCE_TURN)
 
-    def test_ripple_ends_in_time_and_reduce_motion_keeps_one_ring_still(self):
-        self.assertLess(P.RIPPLE_LIFE, 0.7)  # 누른 자리의 글자는 0.7초 안에 다시 보인다
-        for look in P.LOOKS:
-            r = P.Ripple(look=look, seed=1)
-            self.assertIsNone(r.render(P.RIPPLE_LIFE + 0.01))
-        r = P.Ripple(reduce_motion=True)
-        early, late = r.render(0.01), r.render(0.3)
-        self.assertGreater(early[..., 3].max(), late[..., 3].max())  # 옅어진다
-        c = r.size() // 2
-        ring = lambda img: np.argmax(img[c, c:, 3])  # noqa: E731 - 물결 반지름(화소)
-        self.assertEqual(ring(early), ring(late))  # 크기는 그대로
-        self.assertIsNone(r.render(r.duration))
+    def test_border_bgra_bytes_match_and_opacity_scales(self):
+        b = P.Border(120, 80, k=2)
+        raw = b.render_bgra(0.3, 0.5)
+        for (_, _, w, h), part, data in zip(b.strips(), b.render(0.3, 0.5), raw):
+            self.assertEqual(len(data), w * h * 4)
+            bgra = np.frombuffer(data, np.uint8).reshape(h, w, 4)
+            self.assertTrue(np.array_equal(bgra[..., [2, 1, 0, 3]], np.round(part * 255).astype(np.uint8)))
+            self.assertTrue((bgra[..., :3].max(-1) <= bgra[..., 3]).all())  # 미리 곱했다
+        half = b.render(0.3, 0.5, opacity=0.5)
+        full = b.render(0.3, 0.5)
+        self.assertAlmostEqual(float(half[0][..., 3].max()), float(full[0][..., 3].max()) / 2, delta=0.02)
 
-    def test_ripple_rings_spread_outward_in_layers(self):
-        r = P.Ripple(seed=2)
-        c = r.size() // 2
-        row = r.render(0.3)[c, c:, 3]
-        peaks = [i for i in range(1, len(row) - 1) if row[i] > 0.25 and row[i] >= row[i - 1] and row[i] > row[i + 1]]
-        self.assertGreaterEqual(len(peaks), 2)  # 겹 물결
-        first = lambda t: int(np.argmax(r.render(t)[c, c:, 3]))  # noqa: E731
-        self.assertLess(first(0.05), first(0.2))  # 번져 나간다
-        self.assertGreater(r.render(0.45)[..., 3].max(), 0.3)  # 사라지기 전까지 진하게 남는다
+    def test_spot_is_clear_around_the_light_and_dark_outside(self):
+        s = P.Spot(k=1)
+        img = s.patch(0.0, 0.0)
+        c = s.half
+        self.assertEqual(img.shape[0], s.size())
+        self.assertLess(img[c, c, 3], 0.001)                        # 빛 가운데는 그대로
+        self.assertAlmostEqual(float(img[0, c, 3]), s.shade_alpha(0), places=2)  # 가장자리는 바깥 띠와 같은 진하기
+        self.assertAlmostEqual(float(img[0, 0, 3]), s.shade_alpha(0), places=2)
+        rgb, _ = _unmul(img[0, 0])
+        self.assertEqual(rgb.tolist(), [6, 40, 50])
+        self.assertIs(s.patch(1.0, 0.0), img)                       # 누르지 않으면 다시 그리지 않는다
 
-    def test_glint_brightens_one_side_of_the_ring(self):
-        plain, glint = P.Ripple(look="icon", seed=5), P.Ripple(look="glint", seed=5)
-        a, b = plain.render(0.2), glint.render(0.2)
-        diff = np.abs(a - b)[..., 3]
-        self.assertGreater(diff.max(), 0.3)  # 멈춘 장면에서도 보인다
-        self.assertLess((diff > 0.1).mean(), 0.05)  # 고리 한쪽만
+    def test_press_darkens_more_shrinks_the_light_and_draws_a_ring(self):
+        s = P.Spot(k=1)
+        self.assertGreater(s.shade_alpha(1), s.shade_alpha(0))
+        self.assertEqual(s.radius(1), P.SPOT_R - P.SPOT_PRESS_R)
+        img = s.patch(0.0, 1.0)
+        c, R = s.half, int(s.radius(1))
+        self.assertGreater(img[c, c + R, 3], 0.6)                   # 고리
+        self.assertLess(img[c, c + R // 2, 3], 0.3)                 # 고리 안은 밝다
+        rgb, _ = _unmul(img[c, c + R])
+        self.assertLess(np.abs(rgb - P.palette({})[0][0] * 255).max(), 25)  # 오른쪽은 첫 색
+        self.assertEqual(P.Spot(k=1, reduce_motion=True).radius(1), P.SPOT_R)
 
-    def test_cursor_is_white_with_a_blue_edge_and_sharp_at_any_scale(self):
-        for k in (1, 1.5, 2, 3):
-            c = P.cursor(k)
-            tip = int(round(P.CURSOR_TIP * k))
-            self.assertEqual(c.shape[0], int(np.ceil(P.CURSOR_BOX * k)))
-            body = c[..., 3] > 0.98
-            col = c[body][:, :3]
-            self.assertGreater(np.median(col), 0.95)  # 면은 흰색에 가깝다
-            self.assertGreater(c[tip + int(4 * k), tip + int(3 * k), 3], 0.9)  # 끝 바로 아래가 몸통
-            self.assertLess(c[tip - int(2 * k), tip - int(2 * k), 3], 0.2)     # 끝 바깥은 비어 있다
-        # 윤곽이 매끈하다: 알파가 반쯤인 화소는 가장자리 한 줄뿐이다
-        c = P.cursor(2)
-        half = ((c[..., 3] > 0.3) & (c[..., 3] < 0.7)).sum()
-        self.assertLess(half, 400)
+    def test_cursor_is_black_with_a_white_edge_and_tip_at_the_point(self):
+        for k in (1, 2):
+            img = P.cursor(k)
+            t = P.CURSOR_TIP * k
+            self.assertEqual(img.shape[0], int(np.ceil(P.CURSOR_BOX * k)))
+            inside = img[int(t + 12 * k), int(t + 3 * k)]
+            self.assertGreater(inside[3], 0.99)
+            self.assertLess(inside[:3].max(), 0.05)                 # 검은 몸통
+            edge = img[int(t + 10 * k), int(t - 1 * k)]
+            self.assertGreater(edge[:3].min(), 0.8)                 # 흰 테두리
+            self.assertLess(img[0, -1, 3], 0.01)
+        small = P.cursor(1, 1 - P.CURSOR_PRESS)
+        self.assertLess(small[..., 3].sum(), P.cursor(1)[..., 3].sum())
 
-    def test_motion_lines_trail_behind_the_cursor(self):
-        img, ox, oy = P.motion_lines(1, 1.0, 0.0, 1.0)  # 오른쪽으로 움직인다
-        n = img.shape[0]
-        cx = int(-ox)
-        a = img[..., 3]
-        self.assertGreater(a[:, :cx].sum(), 20 * a[:, cx:].sum())  # 곡선은 뒤쪽(왼쪽)에 있다
-        self.assertEqual(n, img.shape[1])
-        faint, _, _ = P.motion_lines(1, 1.0, 0.0, 0.3)
-        self.assertLess(faint[..., 3].max(), a.max())
-
-    def test_bgra_order_and_fast_path_match(self):
-        px = np.array([[[0.2, 0.4, 0.6, 0.8]]], np.float32)
-        self.assertEqual(P.to_bgra8(px), bytes([153, 102, 51, 204]))
-        g = P.Glow(200, 120, seed=2)
-        raw = g.render_bgra(0.4)[0]
-        self.assertEqual(len(raw), g.strips()[0][2] * g.strips()[0][3] * 4)
-        part = g.render(0.4)[0]
-        self.assertTrue((part[..., :3] <= part[..., 3:4] + 1e-6).all())
+    def test_pixel_is_premultiplied_bgra(self):
+        self.assertEqual(P.pixel((1, 0, 0), 1.0), 0xFFFF0000)
+        self.assertEqual(P.pixel((0, 0, 1), 0.5), (128 << 24) | 128)
+        self.assertEqual(P.pixel((1, 1, 1), 0), 0)
 
 
 class FakeSurface:
     def __init__(self, log):
-        self.log, self.shown, self.at, self.size = log, False, None, None
+        self.log, self.shown, self.at, self.size, self.px = log, False, None, None, None
 
     def update(self, x, y, w, h, data):
         assert len(data) == w * h * 4
         if self.size not in (None, (w, h)):
             self.log.append(("resize", self))
-        self.shown, self.at, self.size = True, (x, y), (w, h)
+        self.shown, self.at, self.size, self.px = True, (x, y), (w, h), None
         self.log.append(("update", self, x, y, w, h))
+
+    def fill(self, x, y, w, h, pixel):
+        if w <= 0 or h <= 0:
+            self.shown = False
+        else:
+            self.shown, self.at, self.size, self.px = True, (x, y), (w, h), pixel
+        self.log.append(("fill", self, x, y, w, h, pixel))
 
     def move(self, x, y):
         self.at = (x, y)
@@ -183,35 +203,32 @@ class Host(unittest.TestCase):
             self.clock.t += step
             self.h.tick()
 
-    def test_a_click_during_the_glide_rings_when_the_cursor_arrives(self):
+    def test_a_click_during_the_glide_presses_when_the_cursor_arrives(self):
         self.h.handle({"k": "move", "x": 10, "y": 10, "ms": 0})
         self.h.handle({"k": "move", "x": 300, "y": 200, "ms": 220})
-        self.h.handle({"k": "click", "x": 300, "y": 200})  # 바로 도착한다(부르는 쪽은 기다리지 않는다)
+        self.h.handle({"k": "click", "x": 300, "y": 200})  # 바로 돌아온다(부르는 쪽은 기다리지 않는다)
         self.run_for(0.15)
-        self.assertEqual(self.h.ripples, [])  # 커서가 가는 중에는 아직 그리지 않는다
-        self.assertTrue(self.h.lines_surf.shown)  # 움직이는 동안 커서 뒤에 곡선을 그린다
+        self.assertIsNone(self.h.press_at)  # 커서가 가는 중에는 아직 누르지 않는다
         self.run_for(0.12)
-        self.assertEqual(len(self.h.ripples), 1)
-        self.assertEqual(self.h.ripples[0][1:3], [300, 200])
-        self.run_for(1.0)
-        self.assertEqual(self.h.ripples, [])  # 끝나면 지운다
-        self.assertFalse(self.h.lines_surf.shown)
-        self.assertEqual(len(self.h.pool), 1)  # 창은 다음 고리에 다시 쓴다
-        self.assertFalse(any(e[0] == "resize" for e in self.b.log))  # 표시 창 크기는 그대로 둔다
+        self.assertIsNotNone(self.h.press_at)
+        self.assertGreater(self.h.press(self.clock.t), 0)
+        self.run_for(P.PRESS_S + 0.1)
+        self.assertEqual(self.h.press(self.clock.t), 0)  # 누름 효과는 끝난다
+        self.assertEqual(self.h.cursor_key, 0)            # 커서도 원래 크기로 돌아온다
 
     def test_cursor_tip_lands_on_the_point(self):
         self.h.handle({"k": "click", "x": 50, "y": 60})
         self.h.tick()
         self.assertEqual(self.h.cursor_surf.at, (50 - P.CURSOR_TIP, 60 - P.CURSOR_TIP))
 
-    def test_glow_follows_the_window_hides_behind_others_and_turns_off(self):
+    def test_border_follows_the_window_hides_behind_others_and_turns_off(self):
         self.b.rects[7] = (100, 100, 400, 300)
         self.h.handle({"k": "frame", "wid": 7, "x0": 0, "y0": 0, "x1": 1, "y1": 1})
         self.run_for(0.3)
-        strips = self.h.glow_surfs
+        strips = self.h.border_surfs
         self.assertEqual(len(strips), 4)
         self.assertTrue(all(s.shown for s in strips))
-        m = self.h.glow.margin
+        m = self.h.border.margin
         self.assertEqual(strips[0].at, (100 - m, 100 - m))
         self.b.rects[7] = (150, 120, 400, 300)  # 창이 움직였다
         self.run_for(0.2)
@@ -228,40 +245,68 @@ class Host(unittest.TestCase):
         self.run_for(1.0)
         self.assertFalse(any(s.shown for s in strips))
 
-    def test_glow_is_drawn_twenty_times_a_second(self):
+    def test_border_is_drawn_at_its_own_rate(self):
         self.b.rects[7] = (0, 0, 300, 200)
         self.h.handle({"k": "frame", "wid": 7})
         self.run_for(1.0)
-        draws = sum(1 for e in self.b.log if e[0] == "update" and e[1] is self.h.glow_surfs[0])
+        draws = sum(1 for e in self.b.log if e[0] == "update" and e[1] is self.h.border_surfs[0])
         self.assertLessEqual(draws, fx_host.GLOW_FPS + 1)
         self.assertGreaterEqual(draws, fx_host.GLOW_FPS - 3)
 
-    def test_glow_goes_off_when_the_window_closes_or_nobody_calls(self):
+    def test_border_goes_off_when_the_window_closes_or_nobody_calls(self):
         self.b.rects[7] = (0, 0, 200, 200)
         self.h.handle({"k": "frame", "wid": 7})
         self.run_for(0.3)
         del self.b.rects[7]
         self.run_for(0.6)
-        self.assertFalse(any(s.shown for s in self.h.glow_surfs))
+        self.assertFalse(any(s.shown for s in self.h.border_surfs))
         self.b.rects[8] = (0, 0, 200, 200)
         self.h.handle({"k": "frame", "wid": 8})
         self.run_for(fx_host.FRAME_TIMEOUT_S + 1, step=0.5)
-        self.assertFalse(any(s.shown for s in self.h.glow_surfs))
+        self.assertFalse(any(s.shown for s in self.h.border_surfs))
+        self.assertFalse(any(s.shown for s in [self.h.spot_surf, *self.h.band_surfs]))
 
-    def test_reduce_motion_draws_the_glow_once_and_no_motion_lines(self):
+    def test_spot_stays_inside_the_window_and_darkens_the_rest(self):
+        self.b.rects[7] = (100, 100, 600, 400)
+        self.h.handle({"k": "frame", "wid": 7})
+        self.h.handle({"k": "click", "x": 130, "y": 140})  # 창 왼쪽 위 가까이
+        self.run_for(0.4)
+        sx, sy = self.h.spot_surf.at
+        sw, sh = self.h.spot_surf.size
+        self.assertGreaterEqual(sx, 100)
+        self.assertGreaterEqual(sy, 100)
+        self.assertLessEqual(sx + sw, 700)
+        self.assertLessEqual(sy + sh, 500)
+        bands = [s for s in self.h.band_surfs if s.shown]
+        self.assertTrue(bands)
+        covered = sw * sh + sum(s.size[0] * s.size[1] for s in bands)
+        self.assertEqual(covered, 600 * 400)                   # 빛 정사각과 띠가 창을 겹치지 않게 덮는다
+        for s in bands:
+            self.assertEqual(s.px >> 24, round(P.Spot.shade_alpha(self.h.press(self.clock.t)) * 255))
+
+    def test_light_trails_the_cursor_and_unchanged_spot_is_not_redrawn(self):
+        self.b.rects[7] = (0, 0, 800, 600)
+        self.h.handle({"k": "frame", "wid": 7})
+        self.h.handle({"k": "move", "x": 100, "y": 100, "ms": 0})
+        self.run_for(0.5)
+        self.h.handle({"k": "move", "x": 600, "y": 100, "ms": 0})
+        self.run_for(0.05)
+        self.assertLess(self.h.light[0], 400)                   # 빛은 늦게 따라온다
+        self.run_for(1.0)
+        self.assertEqual(self.h.light, (600, 100))
+        n = len(self.b.log)
+        self.run_for(0.5)
+        spot_draws = [e for e in self.b.log[n:] if e[1] is self.h.spot_surf or e[1] in self.h.band_surfs]
+        self.assertEqual(spot_draws, [])
+
+    def test_reduce_motion_draws_the_border_once(self):
         b = FakeBackend(reduce=True)
         h = fx_host.Host(b, clock=self.clock)
         b.rects[7] = (0, 0, 300, 200)
         h.handle({"k": "frame", "wid": 7})
         busy = [h.tick() for _ in range(10)]
         self.assertFalse(any(busy))  # 움직이는 것이 없으니 쉬게 한다
-        self.assertEqual(sum(1 for e in b.log if e[0] == "update"), 4)
-        h.handle({"k": "move", "x": 0, "y": 0, "ms": 0})
-        h.handle({"k": "move", "x": 300, "y": 300, "ms": 220})
-        for _ in range(5):
-            self.clock.t += 1 / 30
-            h.tick()
-        self.assertIsNone(h.lines_surf)
+        self.assertEqual(sum(1 for e in b.log if e[0] == "update" and e[1] in h.border_surfs), 4)
 
     def test_mac_only_commands_are_ignored_and_quit_stops(self):
         for m in ({"k": "focus", "x0": 0, "y0": 0, "x1": 5, "y1": 5}, {"k": "unfocus"}, {"k": "step", "text": "a"}):

@@ -22,7 +22,7 @@ OUT = ROOT / "dist" / "release"
 # 하나도 찾지 못한다(0.2.0·0.3.0 의 linux-x64 설치본에서 누르기·키·스크롤이 실패한 원인). 그래서 이름으로 넣고,
 # 빌드 뒤에 실행 파일 안에 들어갔는지 확인한다.
 # 조작 효과 도우미(fast-device-use fx). 함수 안에서 import 하므로 이름으로 묶는다.
-FX = ["fast_device_use.fx_host", "fast_device_use.fx_paint", "PIL.ImageDraw", "PIL.ImageFilter"]
+FX = ["fast_device_use.fx_host", "fast_device_use.fx_paint", "numpy.ctypeslib"]
 BACKENDS = {
     "linux": ["pynput.keyboard._xorg", "pynput.mouse._xorg", "pynput._util.xorg", "pynput._util.xorg_keysyms",
               "Xlib.ext.xtest", "Xlib.ext.shape", *FX, "fast_device_use.fx_x11"],

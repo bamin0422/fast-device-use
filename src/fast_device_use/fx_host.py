@@ -6,15 +6,19 @@
 명령은 macOS 의 scu_fx 와 같다: move, click, frame, unframe, quit. focus, unfocus, step 은 받기만 하고
 그리지 않는다(입력란 테두리와 단계 말풍선은 macOS 에만 있다).
 
-효과는 조작과 따로 돈다. 누름(click)은 바로 도착하고, 커서가 아직 미끄러지는 중이면 커서가 닿을 때 고리를 그린다.
+그리는 것은 세 부분이고 모습은 fx_paint 가 정한다.
+- 테두리(Border): 대상 창 둘레의 흐르는 색. 네 조각 표시 창.
+- 조명(Spot): 대상 창 안을 옅게 어둡게 하고 빛(커서를 늦게 따라간다) 둘레만 밝게 둔다. 빛 둘레 정사각 한 장과
+  그 바깥 네 띠(한 색 채우기, 그림을 보내지 않는다).
+- 커서: 누를 자리로 미끄러져 가는 화살표.
+효과는 조작과 따로 돈다. 누름(click)은 바로 도착하고, 커서가 아직 미끄러지는 중이면 커서가 닿을 때 누름 효과를 시작한다.
 그리는 일은 모두 이 프로세스가 하므로 조작하는 프로세스는 한 줄을 쓰고 곧바로 돌아간다.
-커서가 움직이는 동안에는 뒤쪽에 하얀 곡선 두세 줄을 그린다(움직임 줄이기면 그리지 않는다).
-모양은 fx_paint 의 look 하나로 정한다(FAST_DEVICE_USE_FX_LOOK=icon|glint|dust, 기본 icon).
 그릴 수 없는 화면(Wayland, 합성기 없는 X11)이면 아무 창도 만들지 않고 종료 코드 3 으로 끝난다.
 """
 from __future__ import annotations
 
 import json
+import math
 import os
 import queue
 import sys
@@ -26,8 +30,8 @@ import numpy as np
 from fast_device_use import fx_paint as P
 
 UNSUPPORTED = 3      # 이 화면에서는 그릴 수 없다(fx.py 는 다시 띄우지 않는다)
-FPS = 30             # 커서·물결·곡선
-GLOW_FPS = 20        # 창 빛(천천히 도는 빛은 초당 20장이면 부드럽고 CPU 를 덜 쓴다)
+FPS = 30             # 커서·조명
+GLOW_FPS = 15        # 테두리(천천히 도는 색은 초당 15장이면 부드럽고 CPU 를 덜 쓴다)
 IDLE_HIDE_S = 4.0    # 마지막 명령 뒤 커서를 숨기는 시간(scu_fx 와 같다)
 FRAME_TIMEOUT_S = 30.0
 FOLLOW_EVERY_S = 0.1  # 창 위치를 다시 읽는 간격
@@ -43,50 +47,50 @@ def _ease(p: float) -> float:
 
 
 class Host:
-    """명령을 받아 커서·고리·창 빛을 그린다. 그리는 창(surface)과 창 정보는 backend 가 맡는다.
+    """명령을 받아 테두리·조명·커서를 그린다. 그리는 창(surface)과 창 정보는 backend 가 맡는다.
 
     backend 가 낼 것: scale(), reduce_motion(), radius(), surface(), window_rect(wid), is_front(wid), pump(), alive().
-    surface 가 낼 것: update(x, y, w, h, bgra), move(x, y), hide(), close().
+    surface 가 낼 것: update(x, y, w, h, bgra), fill(x, y, w, h, pixel), move(x, y), hide(), close().
     """
 
     def __init__(self, backend, clock=time.monotonic):
         self.b, self.clock = backend, clock
         self.k = float(backend.scale())
         self.reduce = bool(backend.reduce_motion())
+        self.colors, self.shade = P.palette()
         self.t0 = clock()
-        arrow = P.cursor(self.k)
-        self.cursor_n = arrow.shape[0]
-        self.cursor_bgra = P.to_bgra8(arrow)
+        # 커서
+        self.cursor_cache: dict[int, tuple[int, bytes]] = {}
         self.tip = P.CURSOR_TIP * self.k
         self.cursor_surf = None
-        self.cursor_drawn = False
+        self.cursor_key: int | None = None
         self.pos: tuple[float, float] | None = None   # 커서 끝의 화면 좌표
         self.glide: tuple[float, float, float, float, float, float] | None = None
-        self.pending: list[tuple[float, float, float]] = []   # (그릴 시각, x, y)
-        self.ripples: list[list] = []                          # [시작, x, y, Ripple, surface]
-        self.pool: list = []
-        look = os.environ.get("FAST_DEVICE_USE_FX_LOOK", P.DEFAULT_LOOK)
-        self.look = look if look in P.LOOKS else P.DEFAULT_LOOK
-        self.lines_surf = None
-        self.lines_img: np.ndarray | None = None   # 이번 움직임의 곡선(세기 1). 장면마다 세기만 곱한다
-        self.lines_off = (0.0, 0.0)
-        self.lines_end = 0.0                       # 커서가 닿은 시각(이후 LINES_FADE 동안 옅어진다)
+        self.pending: list[tuple[float, float, float]] = []   # (누름 효과를 시작할 시각, x, y)
+        self.press_at: float | None = None
         self.last_cmd = clock()
-        self.seed = 0
-        # 창 빛
+        # 대상 창
         self.wid = 0
         self.rect: tuple[int, int, int, int] | None = None
-        self.glow: P.Glow | None = None
-        self.glow_surfs: list = []
         self.glow_on = False          # frame 을 받아 켜져 있어야 하는가
         self.glow_alpha = 0.0
         self.glow_seen = False        # 대상 창이 맨 앞이라 보여도 되는가
+        self.glow_tick = clock()
         self.unframe_at: float | None = None
         self.frame_at = 0.0
         self.followed_at = 0.0
-        self.drawn_static = False     # 움직임 줄이기일 때 한 번 그렸는가
-        self.glow_tick = clock()
-        self.glow_drawn_at = -1.0  # 다음 창 빛 장면을 그릴 시각
+        # 테두리
+        self.border: P.Border | None = None
+        self.border_surfs: list = []
+        self.border_due = -1.0        # 다음 테두리 장면을 그릴 시각
+        self.border_static = False    # 움직임 줄이기일 때 한 번 그렸는가
+        # 조명
+        self.spot = P.Spot(self.k, self.reduce, self.colors, self.shade)
+        self.light: tuple[float, float] | None = None
+        self.light_tick = clock()
+        self.spot_surf = None
+        self.band_surfs: list = []
+        self.spot_drawn: tuple | None = None  # 마지막으로 그린 (x, y, q, alpha) - 같으면 다시 그리지 않는다
 
     # 명령 ------------------------------------------------------------------
     def handle(self, m: dict) -> bool:
@@ -94,7 +98,7 @@ class Host:
         now = self.clock()
         self.last_cmd = now
         if self.glow_on:
-            self.frame_at = now  # 조작이 이어지는 동안은 창 빛의 시한을 늘린다
+            self.frame_at = now  # 조작이 이어지는 동안은 창 효과의 시한을 늘린다
         k = m.get("k")
         num = lambda name: float(m.get(name) or 0)  # noqa: E731
         if k == "move":
@@ -134,12 +138,7 @@ class Host:
             sx, sy = self._cursor_now(now)
             self.glide = (sx, sy, x, y, now, now + secs)
             self.pos = (x, y)
-            if not self.reduce and (abs(x - sx) + abs(y - sy)) > 4 * self.k:
-                self.seed += 1
-                self.lines_img, ox, oy = P.motion_lines(self.k, x - sx, y - sy, 1.0, seed=self.seed)
-                self.lines_off = (ox, oy)
-                self.lines_end = now + secs
-        self._show_cursor(*self._cursor_now(now))
+        self._show_cursor(*self._cursor_now(now), now)
 
     def _cursor_now(self, now: float) -> tuple[float, float]:
         if self.glide:
@@ -149,34 +148,49 @@ class Host:
                 return sx + (x - sx) * p, sy + (y - sy) * p
         return self.pos or (0.0, 0.0)
 
-    def _show_cursor(self, x: float, y: float) -> None:
+    def press(self, now: float) -> float:
+        return P.press_level(now - self.press_at) if self.press_at is not None else 0.0
+
+    def _cursor_image(self, q: float) -> tuple[int, bytes]:
+        key = int(round(q * 10))  # 누름 세기를 열한 단계로 나눠 한 번씩만 그린다
+        if key not in self.cursor_cache:
+            img = P.cursor(self.k, 1 - P.CURSOR_PRESS * key / 10)
+            self.cursor_cache[key] = (img.shape[0], P.to_bgra8(img))
+        return self.cursor_cache[key]
+
+    def _show_cursor(self, x: float, y: float, now: float) -> None:
         if self.cursor_surf is None:
             self.cursor_surf = self.b.surface()
+        key = int(round(self.press(now) * 10))
         cx, cy = int(round(x - self.tip)), int(round(y - self.tip))
-        if not self.cursor_drawn:
-            self.cursor_surf.update(cx, cy, self.cursor_n, self.cursor_n, self.cursor_bgra)
-            self.cursor_drawn = True
+        if key != self.cursor_key or not self.cursor_surf.shown:
+            n, raw = self._cursor_image(key / 10)
+            self.cursor_surf.update(cx, cy, n, n, raw)
+            self.cursor_key = key
         else:
             self.cursor_surf.move(cx, cy)
 
     def _hide_cursor(self) -> None:
         if self.cursor_surf is not None:
             self.cursor_surf.hide()
-            self.cursor_drawn = False
+        self.cursor_key = None
         self.pos = self.glide = None
 
     def _place(self, rect: tuple[int, int, int, int]) -> None:
-        if self.rect and self.glow and (rect[2], rect[3]) == (self.rect[2], self.rect[3]):
+        if self.rect and self.border and (rect[2], rect[3]) == (self.rect[2], self.rect[3]):
             self.rect = rect
-            self.drawn_static = False
+            self.border_static = False
+            self.spot_drawn = None
             return
         self.rect = rect
-        self.glow = P.Glow(rect[2], rect[3], radius=self.b.radius(), k=self.k, reduce_motion=self.reduce)
-        while len(self.glow_surfs) < len(self.glow.strips()):
-            self.glow_surfs.append(self.b.surface())
-        for s in self.glow_surfs[len(self.glow.strips()):]:
+        self.border = P.Border(rect[2], rect[3], radius=self.b.radius(), k=self.k, reduce_motion=self.reduce,
+                               colors=self.colors)
+        while len(self.border_surfs) < len(self.border.strips()):
+            self.border_surfs.append(self.b.surface())
+        for s in self.border_surfs[len(self.border.strips()):]:
             s.hide()
-        self.drawn_static = False
+        self.border_static = False
+        self.spot_drawn = None
 
     def _clear_glow(self) -> None:
         self.glow_on = False
@@ -201,30 +215,31 @@ class Host:
                 if rect != self.rect:
                     self._place(rect)
                 self.glow_seen = self.b.is_front(self.wid)
-        busy |= self._draw_glow(now)
+        for at, x, y in [p for p in self.pending if p[0] <= now]:
+            self.pending.remove((at, x, y))
+            self.press_at = now
+        busy |= bool(self.pending)
+        q = self.press(now)
+        busy |= q > 0
         if self.glide and now >= self.glide[5]:
             self.glide = None
             if self.pos:
-                self._show_cursor(*self.pos)
+                self._show_cursor(*self.pos, now)
         elif self.glide:
-            cx, cy = self._cursor_now(now)
-            self._show_cursor(cx, cy)
+            self._show_cursor(*self._cursor_now(now), now)
             busy = True
-        for at, x, y in [p for p in self.pending if p[0] <= now]:
-            self.pending.remove((at, x, y))
-            self._start_ripple(x, y, now)
-        busy |= bool(self.pending)
-        busy |= self._draw_ripples(now)
-        busy |= self._draw_lines(now)
+        elif self.pos is not None and self.cursor_key != int(round(q * 10)):
+            self._show_cursor(*self.pos, now)  # 누르는 동안 커서 크기
+        self._fade(now)
+        busy |= self._draw_border(now, q)
+        busy |= self._draw_spot(now, q)
         if self.pos is not None and not self.glide and now - self.last_cmd > IDLE_HIDE_S:
             self._hide_cursor()
         return busy
 
-    def _draw_glow(self, now: float) -> bool:
+    def _fade(self, now: float) -> None:
         dt = min(max(now - self.glow_tick, 0.0), 0.5)
         self.glow_tick = now
-        if not self.glow:
-            return False
         want = 1.0 if (self.glow_on and self.glow_seen) else 0.0
         if self.reduce:
             self.glow_alpha = want  # 움직임 줄이기: 서서히 켜고 끄지 않는다
@@ -232,72 +247,87 @@ class Host:
             self.glow_alpha = min(want, self.glow_alpha + dt / GLOW_IN_S)
         elif want < self.glow_alpha:
             self.glow_alpha = max(want, self.glow_alpha - dt / GLOW_OUT_S)
+
+    def _draw_border(self, now: float, q: float) -> bool:
+        if not self.border:
+            return False
         if self.glow_alpha <= 0:
-            for s in self.glow_surfs:
+            for s in self.border_surfs:
                 s.hide()
-            self.drawn_static = False
+            self.border_static = False
             if not self.glow_on:
-                self.glow, self.rect = None, None
+                self.border, self.rect = None, None
             return False
-        if self.reduce and self.drawn_static:
+        fading = 0 < self.glow_alpha < 1
+        if self.reduce and self.border_static and q <= 0 and not fading:
             return False
-        if not self.reduce and now < self.glow_drawn_at - 1e-3:
+        if now < self.border_due - 1e-3:
             return True  # 다음 장면까지 기다린다
         # 다음 장면 시각을 쌓아 가므로 tick 이 초당 30번이어도 평균 초당 GLOW_FPS 장을 그린다
-        due = self.glow_drawn_at + 1 / GLOW_FPS
-        self.glow_drawn_at = due if now - due < 1 / GLOW_FPS else now + 1 / GLOW_FPS
-        x0, y0 = self.rect[0] - self.glow.margin, self.rect[1] - self.glow.margin
-        parts = self.glow.render_bgra(now - self.t0, self.glow_alpha)
-        for s, (sx, sy, sw, sh), raw in zip(self.glow_surfs, self.glow.strips(), parts):
+        due = self.border_due + 1 / GLOW_FPS
+        self.border_due = due if now - due < 1 / GLOW_FPS else now + 1 / GLOW_FPS
+        x0, y0 = self.rect[0] - self.border.margin, self.rect[1] - self.border.margin
+        parts = self.border.render_bgra(now - self.t0, q, self.glow_alpha)
+        for s, (sx, sy, sw, sh), raw in zip(self.border_surfs, self.border.strips(), parts):
             s.update(x0 + sx, y0 + sy, sw, sh, raw)
-        self.drawn_static = self.reduce
-        return not self.reduce
+        self.border_static = self.reduce and q <= 0 and not fading
+        return not self.border_static
 
-    def _start_ripple(self, x: float, y: float, now: float) -> None:
-        self.seed += 1
-        surf = self.pool.pop() if self.pool else self.b.surface()
-        self.ripples.append([now, x, y, P.Ripple(self.k, self.look, self.reduce, seed=self.seed), surf])
-
-    def _draw_ripples(self, now: float) -> bool:
-        for r in list(self.ripples):
-            start, x, y, rp, surf = r
-            img = rp.render(now - start)
-            if img is None:
-                surf.hide()
-                self.pool.append(surf)
-                self.ripples.remove(r)
-                continue
-            n = rp.size()
-            surf.update(int(round(x)) - n // 2, int(round(y)) - n // 2, n, n, P.to_bgra8(img))
-        return bool(self.ripples)
-
-    def _draw_lines(self, now: float) -> bool:
-        """커서 뒤의 하얀 곡선. 미끄러지는 동안 짙어지고, 닿은 뒤 LINES_FADE 동안 옅어진다."""
-        if self.lines_img is None:
+    def _draw_spot(self, now: float, q: float) -> bool:
+        """빛 둘레 정사각과 바깥 네 띠. 모두 대상 창 안으로 자른다."""
+        dt = min(max(now - self.light_tick, 0.0), 0.2)
+        self.light_tick = now
+        if not self.rect or self.glow_alpha <= 0:
+            for s in [self.spot_surf, *self.band_surfs]:
+                if s is not None:
+                    s.hide()
+            self.spot_drawn = None
             return False
-        if self.glide:
-            start = self.glide[4]
-            strength = min(1.0, (now - start) / max((self.glide[5] - start) * 0.25, 1e-3))
-            cx, cy = self._cursor_now(now)
+        wx, wy, ww, wh = self.rect
+        target = self._cursor_now(now) if self.pos is not None else (wx + ww / 2, wy + wh / 2)
+        moving = False
+        if self.light is None:
+            self.light = target
         else:
-            strength = 1 - (now - self.lines_end) / P.LINES_FADE
-            cx, cy = self.pos or (0.0, 0.0)
-        if strength <= 0 or self.pos is None:
-            self.lines_img = None
-            if self.lines_surf is not None:
-                self.lines_surf.hide()
-            return False
-        if self.lines_surf is None:
-            self.lines_surf = self.b.surface()
-        n = self.lines_img.shape[0]
-        ox, oy = self.lines_off
-        self.lines_surf.update(int(round(cx + ox)), int(round(cy + oy)), n, n,
-                               P.to_bgra8(self.lines_img * min(1.0, strength)))
-        return True
+            z = 1 - math.exp(-dt * P.LIGHT_FOLLOW)
+            lx, ly = self.light
+            self.light = (lx + (target[0] - lx) * z, ly + (target[1] - ly) * z)
+            moving = math.hypot(target[0] - self.light[0], target[1] - self.light[1]) > 0.5
+            if not moving:
+                self.light = target
+        lx, ly = int(round(self.light[0])), int(round(self.light[1]))
+        alpha = self.glow_alpha
+        key = (lx, ly, round(q, 3), round(alpha, 3), self.rect)
+        if key == self.spot_drawn:
+            return moving
+        self.spot_drawn = key
+        if self.spot_surf is None:
+            self.spot_surf = self.b.surface()
+        while len(self.band_surfs) < 4:
+            self.band_surfs.append(self.b.surface())
+        half = self.spot.half
+        # 정사각을 창 안으로 자른다
+        x0, y0 = max(lx - half, wx), max(ly - half, wy)
+        x1, y1 = min(lx + half, wx + ww), min(ly + half, wy + wh)
+        if x1 > x0 and y1 > y0:
+            img = self.spot.patch_bgra(now - self.t0, q)
+            part = img[y0 - (ly - half):y1 - (ly - half), x0 - (lx - half):x1 - (lx - half)]
+            if alpha < 1:
+                part = (part * alpha + 0.5).astype(np.uint8)
+            self.spot_surf.update(x0, y0, x1 - x0, y1 - y0, np.ascontiguousarray(part).tobytes())
+        else:
+            self.spot_surf.hide()
+            x0 = x1 = wx
+            y0 = y1 = wy  # 빛이 창 밖이면 창 전체를 띠 하나로 채운다
+        px = P.pixel(self.shade, self.spot.shade_alpha(q) * alpha)
+        bands = [(wx, wy, ww, y0 - wy), (wx, y1, ww, wy + wh - y1),
+                 (wx, y0, x0 - wx, y1 - y0), (x1, y0, wx + ww - x1, y1 - y0)]
+        for s, (bx, by, bw, bh) in zip(self.band_surfs, bands):
+            s.fill(bx, by, bw, bh, px)
+        return moving or q > 0
 
     def close(self) -> None:
-        for s in [self.cursor_surf, *self.glow_surfs, *self.pool, *(r[4] for r in self.ripples),
-                  self.lines_surf]:
+        for s in [self.cursor_surf, self.spot_surf, *self.border_surfs, *self.band_surfs]:
             if s is not None:
                 try:
                     s.close()

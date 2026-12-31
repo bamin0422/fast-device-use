@@ -1,154 +1,123 @@
-"""조작 효과의 그림(Windows·Linux 표시 창과 미리보기 GIF 가 함께 쓴다). numpy 와 Pillow 만 쓴다.
+"""조작 효과의 그림(Windows·Linux 표시 창과 미리보기 GIF 가 함께 쓴다). numpy 만 쓴다.
 
-모습은 저장소 아이콘(assets/icon.png)을 따른다: 하얀 3D 클레이 커서, 누른 자리에 겹겹이 번지는 연한 파랑 물결,
-커서가 지나간 자리의 하얀 곡선 두세 줄, 아이콘 파랑으로 얇고 은은하게 빛나는 창 테두리. 색은 아이콘의 파랑과 흰색만 쓴다.
-모든 그림은 미리 곱한(premultiplied) RGBA float32 배열(높이, 폭, 4)이다. 값은 0~1 이다.
+모습은 「색이 흐르는 테두리」와 「조명」을 합친 것이다.
+- 테두리: 창 둘레를 네 색이 원뿔 그라데이션으로 천천히 돌며 흐른다. 넓게 번진 빛, 중간 빛, 가는 선 세 겹이다.
+- 조명: 창 안을 아주 옅게 어둡게 하고 커서 둘레만 밝게 둔다. 빛은 커서를 조금 늦게 따라간다.
+  누르면 밝은 원이 조금 좁아지고 둘레가 더 어두워지며, 원 둘레에 흐르는 색의 고리가 잠깐 생긴다.
+- 커서: 검은 화살표에 흰 테두리와 옅은 그림자. 누르는 순간 조금 작아진다.
+별·반짝임 모양은 없다. 누름 효과는 1.15초 안에 끝나고 한 번만 오르내린다(깜박임 없음).
 
-모양(look)은 갈아 끼울 수 있다. 둘 다 커서·물결·곡선·테두리는 같고 누른 자리의 덧붙임만 다르다.
-- icon(가): 아이콘 그대로.
-- glint(나): 가 + 물결 마루를 따라 빛이 유리처럼 한 번 스친다.
+색은 설정값이다. 기본은 mint 하나다.
+  FAST_DEVICE_USE_FX_COLORS="#08a7bf,#4fe3cf,#a5f0e2,#3aa8f0"   흐르는 색 네 개
+  FAST_DEVICE_USE_FX_SHADE="6,40,50"                            어두워지는 색(0~255)
+macOS 의 scu_fx 도 같은 환경 변수와 같은 기본값을 읽는다.
 
-누른 자리의 모든 효과는 0.7초 안에 사라진다. 화면 전체를 밝히거나 초당 3회 이상 깜박이는 효과는 없다.
-움직임 줄이기: 테두리 빛이 돌지 않고, 곡선과 스치는 빛이 없고, 물결 하나가 크기를 바꾸지 않고 옅어지기만 한다.
+모든 그림은 미리 곱한(premultiplied) RGBA float32 배열(높이, 폭, 4)이며 값은 0~1 이다. 길이 단위는 pt 이고,
+k 는 화면 배율(pt → 화소)이다. 움직임 줄이기면 색이 거의 돌지 않고 누를 때 밝은 원의 크기가 바뀌지 않는다.
 """
 from __future__ import annotations
 
 import math
-import random
+import os
 
 import numpy as np
 
-# 아이콘에서 뽑은 색(sRGB 0~1)
-ICON_BLUE = (96 / 255, 143 / 255, 219 / 255)     # 물결 바깥선
-ICON_LIGHT = (176 / 255, 201 / 255, 236 / 255)   # 물결 안쪽, 연한 파랑
-ICON_DEEP = (72 / 255, 118 / 255, 205 / 255)     # 테두리 띠
-WHITE = (1.0, 1.0, 1.0)
-SHADOW = (0.20, 0.33, 0.62)                       # 커서·곡선 그림자(아이콘 파랑을 어둡게)
+PALETTES = {"mint": (("#08a7bf", "#4fe3cf", "#a5f0e2", "#3aa8f0"), (6, 40, 50))}
+DEFAULT_PALETTE = "mint"
 
-GLOW_WIDTH = 2.0        # 테두리 띠 굵기(pt)
-GLOW_PAD = GLOW_WIDTH / 2 + 0.5
-HALO = 6.0              # 띠 바깥으로 번지는 빛(pt)
-TURN_S = 5.0            # 테두리 빛이 한 바퀴 도는 평균 시간
-RIPPLE_LIFE = 0.68      # 누른 뒤 모든 것이 사라지는 시간(누른 자리의 글자가 0.7초 안에 다시 보인다)
-LINES_FADE = 0.25       # 커서가 멈춘 뒤 곡선이 사라지는 시간
-CURSOR_BOX = 46         # 커서 그림 정사각(pt). 끝은 (CURSOR_TIP, CURSOR_TIP). 커서 자체는 약 25x33pt
-CURSOR_TIP = 6
-LOOKS = ("icon", "glint")
-DEFAULT_LOOK = "icon"
+# 테두리. (선 굵기, 흐림, 진하기). 첫 줄은 누를 때 굵기 +8, 진하기 +0.2
+BORDER_STROKES = ((18.0, 14.0, 0.5), (7.0, 5.0, 0.8), (2.2, 0.5, 1.0))
+BORDER_PRESS = (8.0, 0.2)
+BORDER_INSET = -1.0           # 창보다 1pt 바깥에 선을 둔다
+BORDER_TURN = 0.8             # 테두리 색이 도는 속도(rad/s)
+RING_TURN = 1.6               # 누름 고리 색이 도는 속도(rad/s)
+REDUCE_TURN = 0.15            # 움직임 줄이기에서 도는 속도 배율
+# 조명
+SPOT_R = 56.0                 # 밝은 원 반지름(pt). 누르면 46
+SPOT_PRESS_R = 10.0
+SPOT_IN, SPOT_OUT = 0.8, 2.3  # 반지름의 이 배수 사이에서 밝음 → 어두움
+SHADE_BASE, SHADE_PRESS = 0.07, 0.40
+LIGHT_FOLLOW = 11.0           # 빛이 커서를 따라가는 빠르기(1/s)
+PRESS_S = 1.15                # 누름 효과 길이
+CURSOR_PRESS = 0.12           # 누르는 순간 커서가 줄어드는 비율
+CURSOR_BOX = 32               # 커서 그림 정사각(pt). 끝은 (CURSOR_TIP, CURSOR_TIP)
+CURSOR_TIP = 5
+ARROW = ((0, 0), (0, 19), (5.2, 14.6), (8.6, 22), (12, 20.4), (8.7, 13.4), (15, 13))
 
 _LUT_N = 1024
 _BGRA = [2, 1, 0, 3]
 
 
-def _rgb(c) -> np.ndarray:
-    return np.asarray(c, dtype=np.float32)
+def _hex(c: str) -> tuple[float, float, float]:
+    c = c.strip().lstrip("#")
+    return tuple(int(c[i:i + 2], 16) / 255 for i in (0, 2, 4))
+
+
+def palette(env=os.environ) -> tuple[np.ndarray, np.ndarray]:
+    """(흐르는 색 (n,3), 어두워지는 색 (3,)) sRGB 0~1. 환경 변수가 틀리면 기본값을 쓴다."""
+    colors, shade = PALETTES[DEFAULT_PALETTE]
+    cols = [_hex(c) for c in colors]
+    sh = tuple(v / 255 for v in shade)
+    raw = env.get("FAST_DEVICE_USE_FX_COLORS", "")
+    if raw:
+        try:
+            parsed = [_hex(c) for c in raw.split(",") if c.strip()]
+            if len(parsed) >= 2:
+                cols = parsed
+        except ValueError:
+            pass
+    raw = env.get("FAST_DEVICE_USE_FX_SHADE", "")
+    if raw:
+        try:
+            parts = [float(v) for v in raw.replace(" ", "").split(",")]
+            if len(parts) == 3:
+                sh = tuple(min(max(v, 0.0), 255.0) / 255 for v in parts)
+        except ValueError:
+            pass
+    return np.asarray(cols, np.float32), np.asarray(sh, np.float32)
+
+
+def press_level(age: float) -> float:
+    """누른 뒤 age 초의 세기 q(0~1). 0.14초에 오르고 0.7초부터 0.45초 동안 내려간다."""
+    if age < 0 or age >= PRESS_S:
+        return 0.0
+    q = min(1.0, age / 0.14)
+    if age > 0.7:
+        q *= 1 - (age - 0.7) / 0.45
+    return max(0.0, q)
+
+
+def conic_lut(colors: np.ndarray, n: int = _LUT_N) -> np.ndarray:
+    """원뿔 그라데이션 색표 (n, 3). u=0 과 u=1 이 첫 색이다(색이 이어진다)."""
+    stops = np.concatenate([colors, colors[:1]], axis=0)
+    u = np.arange(n, dtype=np.float32) / n * len(colors)
+    i = np.floor(u).astype(int)
+    f = (u - i)[:, None]
+    return (stops[i] * (1 - f) + stops[i + 1] * f).astype(np.float32)
+
+
+def _erf(x: np.ndarray) -> np.ndarray:
+    """Abramowitz-Stegun 7.1.26(오차 1.5e-7)."""
+    s = np.sign(x)
+    x = np.abs(x)
+    t = 1 / (1 + 0.3275911 * x)
+    y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * np.exp(-x * x)
+    return s * y
+
+
+def stroke_profile(d: np.ndarray, width: float, blur: float) -> np.ndarray:
+    """선(굵기 width, 가운데가 d=0)을 가우스 흐림(표준편차 blur)한 진하기 0~1."""
+    h = width / 2
+    if blur < 1e-3:
+        return np.clip(h + 0.5 - np.abs(d), 0, 1).astype(np.float32)
+    s = blur * math.sqrt(2)
+    return (0.5 * (_erf((h - d) / s) + _erf((h + d) / s))).astype(np.float32)
 
 
 def clamp(img: np.ndarray) -> np.ndarray:
-    """알파를 1 로 자르고 색이 알파를 넘지 않게 한다(미리 곱한 값의 규칙)."""
     a = np.clip(img[..., 3:4], 0, 1)
     return np.concatenate([np.minimum(np.clip(img[..., :3], 0, None), a), a], axis=-1)
 
-
-def _over(top_rgb, top_a, rgb, a):
-    return top_rgb + rgb * (1 - top_a[..., None]), top_a + a * (1 - top_a)
-
-
-def _wrap(d):
-    return (d + 0.5) % 1.0 - 0.5
-
-
-# 누름 물결 ------------------------------------------------------------------
-
-class Ripple:
-    """누름 한 번. size() 정사각 캔버스의 가운데가 누른 자리다.
-
-    연한 파랑 물결 두세 겹이 시간차를 두고 느려지며 번진다(아이콘의 겹 물결). 첫 겹 안쪽은 유리처럼 옅게 차 있다.
-    look 이 glint 면 물결 마루를 따라 흰 빛이 한 번 스친다.
-    """
-    reach = 50.0
-
-    def __init__(self, k: float = 1.0, look: str = DEFAULT_LOOK, reduce_motion: bool = False,
-                 seed: int | None = None):
-        self.k, self.look, self.reduce_motion = k, look, reduce_motion
-        rnd = random.Random(seed)
-        self.n = int(math.ceil(self.reach * k)) * 2 + 1
-        c = self.n / 2
-        y, x = np.mgrid[0:self.n, 0:self.n].astype(np.float32) + 0.5
-        self._r = np.hypot(x - c, y - c)
-        self._ang = (np.arctan2(x - c, -(y - c)) / (2 * np.pi)) % 1.0
-        n = rnd.choice((2, 3, 3))
-        self.waves = [(0.0, rnd.uniform(24, 27), 1.0), (rnd.uniform(0.08, 0.11), rnd.uniform(32, 35), 0.75)]
-        if n == 3:
-            self.waves.append((rnd.uniform(0.16, 0.2), rnd.uniform(39, 42), 0.5))
-        self.glint_at = rnd.uniform(0, 1)
-        self.glint_dir = rnd.choice((-1, 1))
-
-    @property
-    def duration(self) -> float:
-        return 0.4 if self.reduce_motion else RIPPLE_LIFE
-
-    def size(self) -> int:
-        return self.n
-
-    def _wave(self, rad: float, gain: float, fill: bool):
-        """물결 한 겹: 연한 파랑 마루, 바깥쪽 아이콘 파랑 가장자리, 안쪽으로 옅게 번지는 빛."""
-        k = self.k
-        d = self._r - rad
-        crest = np.exp(-(d / (1.1 * k)) ** 2)                 # 마루(연한 파랑~흰빛)
-        edge = np.exp(-((d - 1.5 * k) / (1.3 * k)) ** 2)      # 바깥 가장자리(아이콘 파랑, 밝은 바탕에서 보인다)
-        soft = np.exp(-((d + 2.5 * k) / (3.0 * k)) ** 2) * 0.35  # 안쪽으로 번지는 빛
-        rgb = (_rgb(ICON_LIGHT) * 0.55 + _rgb(WHITE) * 0.45) * crest[..., None] + _rgb(ICON_BLUE) * (edge * (1 - crest))[..., None]
-        a = crest * 0.9 + edge * 0.95 * (1 - crest)
-        rgb = rgb + _rgb(ICON_LIGHT) * (soft * (1 - a))[..., None]
-        a = a + soft * (1 - a)
-        if fill:  # 유리처럼 옅게 찬 안쪽
-            inside = np.clip(rad - self._r, 0, 1.0 * k) / k * 0.16
-            rgb = rgb + _rgb(ICON_LIGHT) * (inside * (1 - a))[..., None]
-            a = a + inside * (1 - a)
-        return rgb * gain, a * gain
-
-    def render(self, t: float) -> np.ndarray | None:
-        """누른 뒤 t 초의 모습. 끝났으면 None."""
-        if not 0 <= t < self.duration:
-            return None
-        k = self.k
-        rgb = np.zeros(self._r.shape + (3,), np.float32)
-        a = np.zeros(self._r.shape, np.float32)
-        if self.reduce_motion:
-            w_rgb, w_a = self._wave(22 * k, 1 - t / self.duration, True)
-            return clamp(np.concatenate([w_rgb, w_a[..., None]], axis=-1))
-        for i, (delay, far, gain) in enumerate(self.waves):
-            age = t - delay
-            life = self.duration - delay
-            if not 0 <= age < life:
-                continue
-            rad = (4 + (far - 4) * (1 - math.exp(-age / 0.17))) * k
-            q = age / life
-            fade = (1 - q ** 3) * (1 - q) ** 0.2 * gain * min(1.0, age / 0.04)  # 오래 진하다가 끝에서 빨리 옅어진다
-            w_rgb, w_a = self._wave(rad, fade, i == 0)
-            if self.look == "glint":  # 마루를 따라 흰 빛이 유리처럼 한 번 스친다
-                s = min(age / 0.5, 1.0)
-                head = (self.glint_at + i * 0.17 + self.glint_dir * 0.8 * s * s * (3 - 2 * s)) % 1.0
-                dd = _wrap((head - self._ang) * self.glint_dir)
-                light = np.where(dd < 0, np.exp(-(dd / 0.045) ** 2), np.exp(-(dd / 0.17) ** 2))
-                env = min(1.0, s / 0.15) * (1 - s) ** 0.6 * min(1.0, fade * 1.6)
-                dr = self._r - rad
-                core = np.clip(1.3 * light * env * np.exp(-(dr / (1.5 * k)) ** 2), 0, 1)       # 흰 심
-                halo = light * env * np.exp(-((dr - 2.4 * k) / (1.1 * k)) ** 2) * 0.9         # 바깥쪽 짙은 파랑 테(흰 바탕에서 보인다)
-                halo = halo + light * env * np.exp(-((dr + 2.6 * k) / (1.3 * k)) ** 2) * 0.35  # 안쪽 옅은 파랑
-                halo = halo * (1 - np.clip(core, 0, 1))
-                w_rgb = w_rgb * (1 - np.clip(core + halo, 0, 1))[..., None] + _rgb(WHITE) * core[..., None] + _rgb(ICON_DEEP) * halo[..., None]
-                w_a = np.clip(w_a * (1 - np.clip(core + halo, 0, 1)) + core + halo, 0, 1)
-            rgb, a = _over(w_rgb, w_a, rgb, a)
-        if t < 0.14:  # 누른 점이 잠깐 밝아진다(물방울이 닿는 자리)
-            f = (1 - t / 0.14) ** 2 * 0.55
-            g = np.exp(-(self._r / (3.5 * k)) ** 2) * f
-            rgb, a = _over(_rgb(WHITE) * g[..., None], g, rgb, a)
-        return clamp(np.concatenate([rgb, a[..., None]], axis=-1).astype(np.float32))
-
-
-# 테두리 빛 -------------------------------------------------------------------
 
 def _sdf_round_rect(px, py, cx, cy, hx, hy, r):
     qx = np.abs(px - cx) - (hx - r)
@@ -163,131 +132,165 @@ def _pack(v: np.ndarray) -> np.ndarray:
     return q[0] | (q[1] << 8) | (q[2] << 16) | (q[3] << 24)
 
 
-class Glow:
-    """창(폭 w, 높이 h, 모서리 반경 radius) 둘레의 은은한 아이콘 파랑 빛. k 는 화면 배율(pt → 화소).
+def pixel(rgb, a: float) -> int:
+    """한 색 채우기용 미리 곱한 BGRA 32비트(X11 ARGB 시각의 바탕색과 같은 값)."""
+    a = min(max(a, 0.0), 1.0)
+    r, g, b = (int(min(max(c, 0.0), 1.0) * a * 255 + 0.5) for c in rgb)
+    return b | (g << 8) | (r << 16) | (int(a * 255 + 0.5) << 24)
 
-    얇은 파랑 띠가 늘 켜져 있고, 그 위로 연한 빛 하나가 일정하지 않은 속도로 천천히 돈다.
-    그림은 창보다 margin 만큼 큰 캔버스 좌표로 그린다. strips() 의 네 조각만 표시 창으로 띄운다.
+
+# 테두리 ----------------------------------------------------------------------
+
+class Border:
+    """창(폭 w, 높이 h 화소, 모서리 반경 radius pt) 둘레의 흐르는 색. k 는 화면 배율.
+
+    창보다 margin 만큼 큰 캔버스 좌표로 그리고, strips() 의 네 조각(창 안쪽으로도 번진다)만 표시 창으로 띄운다.
     """
 
     def __init__(self, w: int, h: int, radius: float = 8.0, k: float = 1.0, reduce_motion: bool = False,
-                 seed: int | None = None):
+                 colors: np.ndarray | None = None):
         self.w, self.h, self.k = int(w), int(h), k
         self.reduce_motion = reduce_motion
-        self.seed = random.Random(seed).uniform(0, 6.28)
-        self.margin = int(math.ceil((GLOW_PAD + GLOW_WIDTH / 2 + HALO * 1.6) * k)) + 2
+        if colors is None:
+            colors = palette()[0]
+        # (진하기 256단계, 각도 _LUT_N) → 미리 곱한 BGRA 32비트. 화소마다 이 표를 한 번 찾기만 한다
+        bgr = conic_lut(colors)[:, [2, 1, 0]]
+        lv = np.arange(256, dtype=np.float32)[:, None, None] / 255
+        table = np.concatenate([bgr[None] * lv, np.broadcast_to(lv, (256, _LUT_N, 1))], axis=2) * 255 + 0.5
+        self.table = _pack(table.reshape(-1, 4).T).astype(np.uint32)
+        wide = BORDER_STROKES[0]
+        reach = (wide[0] + BORDER_PRESS[0]) / 2 + 2.6 * wide[1] - BORDER_INSET  # 진하기 0.01 쯤에서 자른다
+        self.margin = int(math.ceil(reach * k)) + 1
         m = self.margin
         self.cw, self.ch = self.w + 2 * m, self.h + 2 * m
-        t = min(m + int(math.ceil(radius * k * 0.35 + 4 * k)), self.ch // 2, self.cw // 2)
+        t = min(2 * m, self.ch // 2, self.cw // 2)
         strips = [(0, 0, self.cw, t), (0, self.ch - t, self.cw, t),
                   (0, t, t, self.ch - 2 * t), (self.cw - t, t, t, self.ch - 2 * t)]
         self._strips = [s for s in strips if s[2] > 0 and s[3] > 0]
         cx, cy = self.cw / 2, self.ch / 2
-        self.cx, self.cy = cx, cy
-        self.hx, self.hy = self.w / 2 + GLOW_PAD * k, self.h / 2 + GLOW_PAD * k
-        rr = min((radius + GLOW_PAD) * k, self.hx, self.hy)
-        half = GLOW_WIDTH * k / 2
+        g = -BORDER_INSET * k
+        hx, hy = self.w / 2 + g, self.h / 2 + g
+        rr = min((radius - BORDER_INSET) * k, hx, hy)
         self._geo = []
         for (x, y, sw, sh) in self._strips:
             py, px = np.mgrid[y:y + sh, x:x + sw].astype(np.float32) + 0.5
-            d = _sdf_round_rect(px, py, cx, cy, self.hx, self.hy, rr)
-            band = np.clip(half + 0.5 - np.abs(d), 0, 1)
-            out = np.maximum(np.abs(d) - half, 0) / (HALO * k * 0.5)
-            halo = np.exp(-out * out) * np.where(d > 0, 1.0, 0.25)
-            ang = (np.arctan2(px - cx, -(py - cy)) / (2 * np.pi)) % 1.0  # 12시에서 시계 방향
-            live = np.flatnonzero(((band > 0.002) | (halo > 0.01)).ravel())  # 빛이 닿는 화소만 계산한다
-            b, h_ = band.ravel()[live].astype(np.float32), halo.ravel()[live].astype(np.float32)
-            self._geo.append((live, b, h_, (ang.ravel()[live] * _LUT_N).astype(np.int32)))
+            d = _sdf_round_rect(px, py, cx, cy, hx, hy, rr) / k  # pt
+            a0 = self._alpha(d, 0.0)
+            a1 = self._alpha(d, 1.0)
+            ang = (np.arctan2(py - cy, px - cx) / (2 * np.pi)) % 1.0  # +x 에서 시계 방향(화면 좌표)
+            live = np.flatnonzero((np.maximum(a0, a1) > 0.004).ravel())
+            a0l, a1l = a0.ravel()[live], a1.ravel()[live]
+            self._geo.append((live, a0l * 255, (a1l - a0l) * 255, (ang.ravel()[live] * _LUT_N).astype(np.int32),
+                              np.minimum(a0l * 255 + 0.5, 255).astype(np.int32) * _LUT_N))
         self._bufs = [np.zeros((sw * sh, 4), np.uint8) for (_, _, sw, sh) in self._strips]
-        self._u = np.arange(_LUT_N, dtype=np.float32) / _LUT_N
+
+    @staticmethod
+    def _alpha(d: np.ndarray, q: float) -> np.ndarray:
+        keep = np.ones_like(d)
+        for i, (width, blur, a) in enumerate(BORDER_STROKES):
+            if i == 0:
+                width, a = width + BORDER_PRESS[0] * q, a + BORDER_PRESS[1] * q
+            keep *= 1 - a * stroke_profile(d, width, blur)
+        return 1 - keep
 
     def strips(self) -> list[tuple[int, int, int, int]]:
         return list(self._strips)
 
-    def head(self, t: float) -> float:
-        """연한 빛의 자리(둘레 비율, 12시에서 시계 방향). 속도가 천천히 오르내린다."""
-        if self.reduce_motion:
-            return 0.0
-        s = self.seed
-        return (t / TURN_S + 0.04 * math.sin(2 * math.pi * t / 6.1 + s) + 0.025 * math.sin(2 * math.pi * t / 3.3 + 2 * s)) % 1.0
+    def turn(self, t: float) -> float:
+        """원뿔 그라데이션의 시작 각(rad)."""
+        return t * BORDER_TURN * (REDUCE_TURN if self.reduce_motion else 1.0)
 
-    def _luts(self, t: float):
-        if self.reduce_motion:
-            light = np.zeros(_LUT_N, np.float32)
-        else:
-            d = _wrap(self.head(t) - self._u)  # > 0: 빛 뒤쪽(꼬리)
-            light = np.where(d < 0, np.exp(-(d / 0.025) ** 2), np.exp(-(d / 0.12) ** 2)).astype(np.float32)
-        breathe = 1.0 if self.reduce_motion else 0.92 + 0.08 * math.sin(2 * math.pi * t / 3.7 + self.seed)
-        col = _rgb(ICON_DEEP)[None] * (1 - light[:, None]) + (_rgb(ICON_LIGHT) * 0.6 + _rgb(WHITE) * 0.4)[None] * light[:, None]
-        band_a = (0.55 + 0.35 * light) * breathe
-        halo_a = (0.18 + 0.30 * light) * breathe
-        halo_col = _rgb(ICON_BLUE)[None] * (1 - light[:, None]) + _rgb(ICON_LIGHT)[None] * light[:, None]
-        band = np.concatenate([col * band_a[:, None], band_a[:, None]], axis=1)[:, _BGRA].T * 255
-        halo = np.concatenate([halo_col * halo_a[:, None], halo_a[:, None]], axis=1)[:, _BGRA].T * 255
-        return np.ascontiguousarray(band, np.float32), np.ascontiguousarray(halo, np.float32)
-
-    def render_bgra(self, t: float, opacity: float = 1.0) -> list[bytes]:
-        """시각 t(초)의 네 조각(미리 곱한 BGRA 8비트). strips() 와 같은 순서다."""
-        lut_b, lut_h = self._luts(t)
+    def render_bgra(self, t: float, q: float = 0.0, opacity: float = 1.0) -> list[bytes]:
+        """시각 t(초), 누름 세기 q 의 네 조각(미리 곱한 BGRA 8비트). strips() 와 같은 순서다."""
+        shift = int(round(self.turn(t) / (2 * np.pi) * _LUT_N)) % _LUT_N
         out = []
-        for buf, (live, band, halo, ang_i) in zip(self._bufs, self._geo):
-            val = lut_b[:, ang_i] * band + lut_h[:, ang_i] * halo
-            if opacity < 1:
-                val = val * opacity
-            buf.view(np.uint32).ravel()[live] = _pack(val + 0.5)
+        for buf, (live, a0, da, ang_i, row0) in zip(self._bufs, self._geo):
+            if q > 0 or opacity < 1:
+                a = (a0 + da * q) * opacity if q > 0 else a0 * opacity
+                row = np.minimum(a + 0.5, 255).astype(np.int32) * _LUT_N
+            else:
+                row = row0
+            buf.view(np.uint32).ravel()[live] = self.table[row + ((ang_i - shift) & (_LUT_N - 1))]
             out.append(buf.tobytes())
         return out
 
-    def render(self, t: float, opacity: float = 1.0) -> list[np.ndarray]:
-        """render_bgra 와 같은 그림을 미리 곱한 RGBA float(0~1)로(미리보기·시험용)."""
+    def render(self, t: float, q: float = 0.0, opacity: float = 1.0) -> list[np.ndarray]:
         return [np.frombuffer(raw, np.uint8).reshape(sh, sw, 4)[..., _BGRA].astype(np.float32) / 255
-                for (_, _, sw, sh), raw in zip(self._strips, self.render_bgra(t, opacity))]
+                for (_, _, sw, sh), raw in zip(self._strips, self.render_bgra(t, q, opacity))]
 
-    def canvas(self, t: float, opacity: float = 1.0) -> np.ndarray:
+    def canvas(self, t: float, q: float = 0.0, opacity: float = 1.0) -> np.ndarray:
         img = np.zeros((self.ch, self.cw, 4), np.float32)
-        for (x, y, sw, sh), part in zip(self._strips, self.render(t, opacity)):
+        for (x, y, sw, sh), part in zip(self._strips, self.render(t, q, opacity)):
             img[y:y + sh, x:x + sw] = part
         return img
 
 
-# 커서와 곡선 ----------------------------------------------------------------
+# 조명 -----------------------------------------------------------------------
 
-# 아이콘 커서의 윤곽(pt). 축을 따라 세운 화살표를 CURSOR_TILT 만큼 기울인다.
-# 아이콘 그림에서 잰 비율: 머리 길이 23.6, 날개 반폭 13.0, 꼬리 반폭 5.2, 끝에서 꼬리 끝까지 36.6.
-CURSOR_HEAD, CURSOR_WING, CURSOR_STEM, CURSOR_LEN = 23.6, 13.0, 5.2, 36.6
-CURSOR_TILT = math.radians(34)
-CURSOR_ROUND = 1.5      # 모서리 반경(pt). 끝도 이 반경으로 둥글다
+class Spot:
+    """커서 둘레 조명. patch() 는 빛 둘레 정사각 그림, 그 바깥은 shade_alpha() 의 한 색으로 채운다."""
+    STEP = 8  # 반지름 표의 칸(1pt 를 8칸으로)
+
+    def __init__(self, k: float = 1.0, reduce_motion: bool = False, colors: np.ndarray | None = None,
+                 shade: np.ndarray | None = None):
+        self.k, self.reduce_motion = k, reduce_motion
+        pal = palette()
+        self.colors = pal[0] if colors is None else colors
+        self.shade = pal[1] if shade is None else shade
+        self.lut = conic_lut(self.colors)
+        self.half = int(math.ceil(SPOT_OUT * SPOT_R * k)) + 1
+        n = 2 * self.half
+        y, x = np.mgrid[0:n, 0:n].astype(np.float32) + 0.5 - self.half
+        r = np.hypot(x, y) / k  # pt
+        self._ri = np.minimum((r * self.STEP).astype(np.int32), int(self.half / k * self.STEP) + 1)
+        self._rr = np.arange(int(self.half / k * self.STEP) + 2, dtype=np.float32) / self.STEP  # 표의 반지름(pt)
+        self._ai = ((np.arctan2(y, x) / (2 * np.pi)) % 1.0 * _LUT_N).astype(np.int32)
+        self._still: np.ndarray | None = None
+
+    def size(self) -> int:
+        return 2 * self.half
+
+    def radius(self, q: float) -> float:
+        return SPOT_R - (0.0 if self.reduce_motion else SPOT_PRESS_R * q)
+
+    @staticmethod
+    def shade_alpha(q: float) -> float:
+        return SHADE_BASE + SHADE_PRESS * q
+
+    def patch_bgra(self, t: float, q: float) -> np.ndarray:
+        """patch 를 미리 곱한 BGRA uint8 (h, w, 4) 로. 누르지 않을 때는 한 번 만든 것을 그대로 돌려준다."""
+        if q <= 0.001 and getattr(self, "_still_u8", None) is not None:
+            return self._still_u8
+        img = np.clip(self.patch(t, q) * 255 + 0.5, 0, 255).astype(np.uint8)[..., _BGRA]
+        if q <= 0.001:
+            self._still_u8 = img
+        return img
+
+    def patch(self, t: float, q: float) -> np.ndarray:
+        """빛 가운데가 그림 가운데인 정사각. 가장자리는 shade_alpha(q) 와 이어진다."""
+        if q <= 0.001 and self._still is not None:
+            return self._still
+        R = self.radius(q)
+        rr = self._rr
+        dim = (self.shade_alpha(q) * np.clip((rr - SPOT_IN * R) / ((SPOT_OUT - SPOT_IN) * R), 0, 1)).astype(np.float32)
+        a = dim[self._ri]
+        rgb = self.shade[None, None] * a[..., None]
+        if q > 0.01:  # 반지름마다 고리 진하기를 한 번 계산하고(표), 화소는 표를 찾는다
+            keep = np.ones_like(rr)
+            for rad, width, blur, gain in ((R + 4, 9.0, 7.0, 0.75), (R, 1.6, 0.5, 0.9)):
+                keep *= 1 - gain * q * stroke_profile(rr - rad, width, blur)
+            ring = (1 - keep)[self._ri]
+            shift = int(round(t * RING_TURN * (REDUCE_TURN if self.reduce_motion else 1.0) / (2 * np.pi) * _LUT_N))
+            col = self.lut[(self._ai - shift) & (_LUT_N - 1)]
+            rgb = col * ring[..., None] + rgb * (1 - ring[..., None])
+            a = ring + a * (1 - ring)
+        img = clamp(np.concatenate([rgb, a[..., None]], axis=-1).astype(np.float32))
+        if q <= 0.001:
+            self._still = img
+        return img
 
 
-def _arrow_outline() -> list[tuple[float, float]]:
-    """화살표 꼭짓점(끝이 원점). 시계 방향."""
-    h, w, s, t = CURSOR_HEAD, CURSOR_WING, CURSOR_STEM, CURSOR_LEN
-    local = [(0, 0), (w, h), (s, h - 0.6), (s, t), (-s, t), (-s, h - 0.6), (-w, h)]
-    ax, ay = math.sin(CURSOR_TILT), math.cos(CURSOR_TILT)   # 축(끝 → 꼬리)
-    px, py = math.cos(CURSOR_TILT), -math.sin(CURSOR_TILT)  # 축의 오른쪽
-    return [(x * px + y * ax, x * py + y * ay) for x, y in local]
-
-
-def _inset(poly: list[tuple[float, float]], r: float) -> list[tuple[float, float]]:
-    """다각형의 모든 변을 안쪽으로 r 만큼 옮긴 다각형(이 다각형을 r 만큼 부풀리면 모서리가 둥근 원래 모양이 된다)."""
-    n = len(poly)
-    area = sum(poly[i][0] * poly[(i + 1) % n][1] - poly[(i + 1) % n][0] * poly[i][1] for i in range(n))
-    sgn = 1 if area > 0 else -1
-    lines = []
-    for i in range(n):
-        (x0, y0), (x1, y1) = poly[i], poly[(i + 1) % n]
-        L = math.hypot(x1 - x0, y1 - y0)
-        nx, ny = -(y1 - y0) / L * sgn, (x1 - x0) / L * sgn   # 안쪽 법선
-        lines.append((x0 + nx * r, y0 + ny * r, x1 - x0, y1 - y0))
-    out = []
-    for i in range(n):
-        ax_, ay_, adx, ady = lines[i - 1]
-        bx, by, bdx, bdy = lines[i]
-        den = adx * bdy - ady * bdx
-        u = ((bx - ax_) * bdy - (by - ay_) * bdx) / den
-        out.append((ax_ + adx * u, ay_ + ady * u))
-    return out
-
+# 커서 -----------------------------------------------------------------------
 
 def _sdf_polygon(px: np.ndarray, py: np.ndarray, poly) -> np.ndarray:
     """다각형까지의 부호 있는 거리(안쪽이 음수)."""
@@ -306,98 +309,26 @@ def _sdf_polygon(px: np.ndarray, py: np.ndarray, poly) -> np.ndarray:
     return np.where(inside, -d, d)
 
 
-def cursor_sdf(px: np.ndarray, py: np.ndarray) -> np.ndarray:
-    """커서 끝을 원점으로 둔 pt 좌표에서 둥근 화살표까지의 부호 있는 거리(pt)."""
-    return _sdf_polygon(px, py, _inset(_arrow_outline(), CURSOR_ROUND)) - CURSOR_ROUND
+def cursor(k: float = 1.0, scale: float = 1.0) -> np.ndarray:
+    """검은 화살표, 흰 테두리(2.6pt, 둥근 이음), 옅은 그림자. 끝은 (CURSOR_TIP*k, CURSOR_TIP*k).
 
-
-def cursor(k: float = 1.0) -> np.ndarray:
-    """아이콘과 같은 하얀 3D 클레이 커서. 면은 거의 흰색이고 가장자리에만 옅은 음영이 있다.
-    아이콘 파랑의 가는 바깥선과 파란 그림자로 흰 바탕에서도 보인다.
-
-    그림을 잘라 쓰지 않고 배율마다 거리장(SDF)에서 바로 그리므로 어느 배율에서도 윤곽이 매끈하다.
-    끝은 (CURSOR_TIP*k, CURSOR_TIP*k).
+    그림을 잘라 쓰지 않고 배율마다 거리장에서 바로 그리므로 어느 배율에서도 윤곽이 매끈하다.
+    scale 은 누를 때 줄어드는 비율이다(끝을 중심으로 줄어든다).
     """
     n = int(math.ceil(CURSOR_BOX * k))
     py, px = (np.mgrid[0:n, 0:n].astype(np.float32) + 0.5) / k - CURSOR_TIP
-    d = cursor_sdf(px, py)
-    aa = 0.5 / k  # 화소 반 개만큼 부드럽게
-    body = np.clip(0.5 - d / (2 * aa), 0, 1)
-    # 음영: 가장자리 2pt 안쪽에만. 오른쪽 아래를 향한 면은 옅게 어둡고 왼쪽 위는 밝다
-    e = 0.05
-    gx = (cursor_sdf(px + e, py) - cursor_sdf(px - e, py)) / (2 * e)
-    gy = (cursor_sdf(px, py + e) - cursor_sdf(px, py - e)) / (2 * e)
-    g = np.hypot(gx, gy) + 1e-6
-    lit = (gx * -0.6 + gy * -0.8) / g                     # 바깥 법선이 빛(왼쪽 위)을 향하면 +
-    rim = np.clip(1 + d / 2.2, 0, 1) ** 1.6               # 가장자리 1, 안쪽 2.2pt 부터 0
-    dark = rim * np.clip(-lit, 0, 1) * 0.16 + rim * 0.04
-    light = rim * np.clip(lit, 0, 1) * 0.02
-    face = np.clip(0.985 - dark + light, 0, 1)
-    tint = np.stack([face - dark * 0.35, face - dark * 0.2, face], axis=-1)  # 그늘은 아주 옅은 파랑
-    # 가는 바깥선(약 0.6pt)
-    ol = np.clip(0.5 - (np.abs(d - 0.3) - 0.3) / (2 * aa), 0, 1) * (1 - body) * 0.75
-    # 파란 그림자: 오른쪽 아래로 (0.9, 1.8)pt 비켜 흐리게
-    ds = cursor_sdf(px - 0.9, py - 1.8)
-    sh = 0.42 / (1 + np.exp(ds / 0.9)) * (1 - body) * (1 - ol)
-    rgb = tint * body[..., None] + _rgb(ICON_BLUE) * ol[..., None] + _rgb(SHADOW) * sh[..., None]
-    a = body + ol + sh
+    poly = [(x * scale, y * scale) for x, y in ARROW]
+    aa = 0.5 / k
+    d = _sdf_polygon(px, py, poly)
+    line = 1.3 * scale
+    fill = np.clip(0.5 - d / (2 * aa), 0, 1)
+    outer = np.clip(0.5 - (d - line) / (2 * aa), 0, 1)       # 테두리까지 포함한 모양
+    ds = _sdf_polygon(px, py - 1.5, poly) - line              # 그림자: 아래로 1.5pt, 흐림 약 2pt
+    sh = 0.28 / (1 + np.exp(ds / 1.1)) * (1 - outer)
+    white = outer - fill
+    rgb = np.ones(3, np.float32) * white[..., None]           # 검은 몸통은 색 0
+    a = outer + sh
     return clamp(np.concatenate([rgb, a[..., None]], axis=-1).astype(np.float32))
-
-
-def _blur(a: np.ndarray, sigma: float) -> np.ndarray:
-    from PIL import Image, ImageFilter
-    im = Image.fromarray(np.clip(a * 255, 0, 255).astype(np.uint8))
-    return np.asarray(im.filter(ImageFilter.GaussianBlur(sigma)), dtype=np.float32) / 255
-
-
-def motion_lines(k: float, dx: float, dy: float, strength: float, seed: int = 0) -> tuple[np.ndarray, float, float]:
-    """커서가 지나간 자리의 하얀 곡선 두세 줄(아이콘의 움직임 선). (그림, 커서 끝 기준 왼쪽 위 x, y).
-
-    (dx, dy) 는 움직이는 방향, strength 는 0~1(멈춘 뒤 옅어진다). 곡선은 커서 뒤쪽에 놓이고 살짝 휜다.
-    """
-    from PIL import Image, ImageDraw
-
-    box = 84.0
-    n = int(math.ceil(box * k))
-    ss = 3
-    big = n * ss
-    c = big / 2
-    L = math.hypot(dx, dy) or 1.0
-    ux, uy = dx / L, dy / L          # 움직이는 방향
-    px, py = -uy, ux                  # 옆 방향
-    rnd = random.Random(seed)
-    lines = [(-7.0, 12.0, 30.0), (0.0, 9.0, 34.0), (7.0, 13.0, 28.0)][: 3 if rnd.random() < 0.7 else 2]
-    stroke = Image.new("L", (big, big), 0)
-    shadow = Image.new("L", (big, big), 0)
-    w = max(1, int(round(2.4 * k * ss)))
-    for side, near, far in lines:
-        pts = []
-        for i in range(9):
-            q = i / 8
-            back = near + (far - near) * q
-            bend = side + 2.2 * math.sin(math.pi * q) * (1 if side >= 0 else -1)  # 바깥쪽으로 살짝 휜다
-            pts.append((c + (-ux * back + px * bend) * k * ss, c + (-uy * back + py * bend) * k * ss))
-        ImageDraw.Draw(stroke).line(pts, fill=255, width=w, joint="curve")
-        ImageDraw.Draw(shadow).line([(x + 0.8 * k * ss, y + 1.4 * k * ss) for x, y in pts], fill=255, width=w,
-                                    joint="curve")
-        for (x, y) in (pts[0], pts[-1]):  # 둥근 끝
-            r = w / 2
-            ImageDraw.Draw(stroke).ellipse((x - r, y - r, x + r, y + r), fill=255)
-            ImageDraw.Draw(shadow).ellipse((x - r + 0.8 * k * ss, y - r + 1.4 * k * ss, x + r + 0.8 * k * ss,
-                                            y + r + 1.4 * k * ss), fill=255)
-
-    def down(im, blur=0.0):
-        a = np.asarray(im, np.float32) / 255
-        if blur:
-            a = _blur(a, blur)
-        return np.asarray(Image.fromarray((a * 255).astype(np.uint8)).resize((n, n), Image.LANCZOS),
-                          dtype=np.float32) / 255
-
-    a_line = down(stroke) * 0.95 * strength
-    a_sh = down(shadow, 1.6 * k * ss) * 0.3 * strength * (1 - a_line)
-    rgb = _rgb(WHITE) * a_line[..., None] + _rgb(SHADOW) * a_sh[..., None]
-    img = clamp(np.concatenate([rgb, (a_line + a_sh)[..., None]], axis=-1).astype(np.float32))
-    return img, -n / 2, -n / 2
 
 
 def to_bgra8(img: np.ndarray) -> bytes:
@@ -415,3 +346,11 @@ def over(dst_rgb: np.ndarray, img: np.ndarray, x: int, y: int) -> None:
         return
     src = img[y0 - y:y1 - y, x0 - x:x1 - x]
     dst_rgb[y0:y1, x0:x1] = src[..., :3] + dst_rgb[y0:y1, x0:x1] * (1 - src[..., 3:4])
+
+
+def fill_rect(dst_rgb: np.ndarray, x0: int, y0: int, x1: int, y1: int, rgb, a: float) -> None:
+    """미리보기용: 한 색 채우기(표시 창의 fill 과 같다)."""
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(dst_rgb.shape[1], x1), min(dst_rgb.shape[0], y1)
+    if x1 > x0 and y1 > y0:
+        dst_rgb[y0:y1, x0:x1] = np.asarray(rgb, np.float32) * a + dst_rgb[y0:y1, x0:x1] * (1 - a)

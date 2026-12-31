@@ -45,8 +45,10 @@ class Surface:
         self.pos = (0, 0)
         self.shown = False
         self.closed = False
+        self.fill_px: int | None = None
 
     def _ensure(self, w: int, h: int) -> None:
+        self.fill_px = None
         if (w, h) == self.size and self.pixmap:
             return
         if self.pixmap:
@@ -76,10 +78,34 @@ class Surface:
         self.win.clear_area(0, 0, w, h)
         self.b.d.flush()
 
+    def fill(self, x: int, y: int, w: int, h: int, pixel: int) -> None:
+        """한 색(미리 곱한 ARGB 32비트)으로 채운 사각형. 그림을 보내지 않고 창 바탕색만 바꾼다."""
+        from Xlib import X
+
+        if self.closed:
+            return
+        if w <= 0 or h <= 0:
+            self.hide()
+            return
+        if self.pixmap:
+            self.pixmap.free()
+            self.pixmap = None
+            self.size = (0, 0)
+        if pixel != self.fill_px:
+            self.win.change_attributes(background_pixel=pixel)
+            self.fill_px = pixel
+        self.win.configure(x=x, y=y, width=w, height=h, stack_mode=X.Above)
+        self.pos = (x, y)
+        if not self.shown:
+            self.win.map()
+            self.shown = True
+        self.win.clear_area(0, 0, w, h)
+        self.b.d.flush()
+
     def move(self, x: int, y: int) -> None:
         from Xlib import X
 
-        if self.pixmap and (x, y) != self.pos and not self.closed:
+        if (self.pixmap or self.fill_px is not None) and (x, y) != self.pos and not self.closed:
             self.win.configure(x=x, y=y, stack_mode=X.Above)
             self.pos = (x, y)
             self.b.d.flush()

@@ -120,12 +120,16 @@ class Surface:
         self.dc = gdi32.CreateCompatibleDC(backend.screen)
         self.bitmap = None
         self.bits = ctypes.c_void_p()
-        self.size = (0, 0)
+        self.size = (0, 0)      # 그림 크기(창 크기)
+        self.cap = (0, 0)       # 비트맵 크기. fill 은 이보다 작은 창에 같은 비트맵을 쓴다
+        self.fill_px: int | None = None
         self.pos = (0, 0)
         self.shown = False
 
     def _ensure(self, w: int, h: int) -> None:
-        if (w, h) == self.size and self.bitmap:
+        self.fill_px = None
+        if (w, h) == self.cap and self.bitmap:
+            self.size = (w, h)
             return
         if self.bitmap:
             gdi32.DeleteObject(self.bitmap)
@@ -134,7 +138,7 @@ class Surface:
         if not self.bitmap:
             raise OSError(ctypes.get_last_error(), "CreateDIBSection 실패")
         gdi32.SelectObject(self.dc, self.bitmap)
-        self.size = (w, h)
+        self.size = self.cap = (w, h)
 
     def _push(self, x: int, y: int) -> None:
         w, h = self.size
@@ -152,6 +156,23 @@ class Surface:
             return
         self._ensure(w, h)
         ctypes.memmove(self.bits, bgra, w * h * 4)
+        self._push(x, y)
+
+    def fill(self, x: int, y: int, w: int, h: int, pixel: int) -> None:
+        """한 색(미리 곱한 BGRA 를 32비트 하나로)으로 채운 사각형. 크기가 바뀌어도 비트맵을 다시 만들지 않는다."""
+        if w <= 0 or h <= 0:
+            self.hide()
+            return
+        cw, ch = self.cap
+        if self.fill_px is None or w > cw or h > ch or not self.bitmap:
+            self._ensure(max(w, cw if self.fill_px is not None else 0), max(h, ch if self.fill_px is not None else 0))
+            self.fill_px = -1
+        if pixel != self.fill_px:
+            import numpy as np
+            cw, ch = self.cap
+            np.ctypeslib.as_array(ctypes.cast(self.bits, ctypes.POINTER(ctypes.c_uint32)), (cw * ch,))[:] = pixel
+            self.fill_px = pixel
+        self.size = (w, h)  # 비트맵 왼쪽 위 (w, h) 만 쓴다. 행 간격이 달라도 한 색이라 같다
         self._push(x, y)
 
     def move(self, x: int, y: int) -> None:

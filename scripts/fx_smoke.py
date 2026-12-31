@@ -11,6 +11,7 @@
 - Windows: 효과 창의 확장 스타일(클릭 통과·활성화 안 함·작업 표시줄 없음)과 캡처 제외(WDA_EXCLUDEFROMCAPTURE),
   화면 전체 캡처(BitBlt)에도 효과가 찍히지 않는다
 - Linux: 합성기가 없으면 도우미가 창을 만들지 않고 종료 코드 3 으로 끝난다. 있으면 효과 창의 입력 영역이 비어 있다
+- 켬·끔 시간: 클릭 경로(fx.move + fx.click)가 부르는 쪽에 더하는 시간. 켬은 실제 도우미가 그리는 중에 잰다
 """
 from __future__ import annotations
 
@@ -49,23 +50,52 @@ def start_window():
     raise SystemExit("시험 창을 찾지 못했습니다")
 
 
+def click_cost(on: bool, n: int = 200) -> dict:
+    """actions 의 클릭 경로와 같은 호출(fx.enabled → fx.move → fx.click)이 걸리는 시간(µs)."""
+    from fast_device_use import fx
+    os.environ["FAST_DEVICE_USE_FX"] = "1" if on else "0"
+    fx.stop()
+    fx.flush(2)
+    if on:
+        fx.move(50, 50, ms=0)
+        fx.flush(10)  # 도우미를 미리 띄운다
+        time.sleep(1.0)
+    ts = []
+    for i in range(n):
+        t = time.perf_counter()
+        if fx.enabled():
+            fx.move(200 + i % 50, 200, ms=220)
+            fx.click(200 + i % 50, 200)
+        ts.append((time.perf_counter() - t) * 1e6)
+        time.sleep(0.01)  # 도우미가 그리는 동안 이어서 부른다
+    fx.flush(5)
+    fx.stop()
+    ts.sort()
+    return {"median_us": round(ts[n // 2], 1), "p95_us": round(ts[int(n * 0.95)], 1), "max_us": round(ts[-1], 1)}
+
+
 def probe() -> tuple[int, dict]:
     p = subprocess.run([*HELPER, "--probe"], capture_output=True, text=True, encoding="utf-8", timeout=60)
     lines = p.stdout.strip().splitlines()
     return p.returncode, (json.loads(lines[-1]) if lines else {})
 
 
-def helper_windows_win(pid: int) -> list[int]:
+def helper_windows_win() -> list[int]:
+    """보이는 효과 창. 프로세스 번호로 찾지 않고 창 클래스 이름으로 찾는다.
+
+    venv 의 python.exe 는 실제 파이썬을 자식 프로세스로 띄우므로 Popen 의 pid 와 창 주인 pid 가 다르다.
+    """
     import ctypes
     from ctypes import wintypes as W
+    from fast_device_use.fx_win import CLASS_NAME
     user32 = ctypes.windll.user32
     out = []
     proc = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
 
     def visit(hwnd, _):
-        owner = W.DWORD()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if owner.value == pid and user32.IsWindowVisible(hwnd):
+        name = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, name, 64)
+        if name.value == CLASS_NAME and user32.IsWindowVisible(hwnd):
             out.append(int(hwnd))
         return True
 
@@ -152,7 +182,7 @@ def main() -> None:
         if sys.platform == "win32":
             screen_after = ImageGrab.grab(bbox=(int(b["x"]), int(b["y"]), int(b["x"] + b["width"]), int(b["y"] + b["height"])))
             report["screen_diff"] = round(diff(screen_before, screen_after), 3)
-            report.update(check_windows_styles(helper_windows_win(helper.pid)))
+            report.update(check_windows_styles(helper_windows_win()))
         else:
             report.update(check_input_shape_x11(helper.pid, wid))
         send({"k": "quit"})
@@ -162,8 +192,12 @@ def main() -> None:
         if helper and helper.poll() is None:
             helper.kill()
         app.kill()
+    report["click_cost_off"] = click_cost(False)
+    report["click_cost_on"] = click_cost(True)
     print("fx", json.dumps(report, ensure_ascii=False))
     fails = []
+    if report["click_cost_on"]["median_us"] > 2000:
+        fails.append(f"효과가 클릭 경로를 늦춥니다: {report['click_cost_on']}")
     if not report["helper_alive"]:
         fails.append("도우미가 죽었습니다")
     if report["capture_diff"] > 0.5:
