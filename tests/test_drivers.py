@@ -144,6 +144,17 @@ class MacWindowsAndAccessibility(unittest.TestCase):
         self.assertEqual(self.d.pid_at(5, 5), 3)
         self.assertIsNone(self.d.pid_at(900, 900))
 
+    def test_localized_app_is_found_by_its_bundle_name(self):
+        # 한국어 macOS 의 창 주인 이름은 "시스템 설정"이다. 영어 이름 "System Settings" 로도 찾혀야 한다.
+        info = [{**self.INFO[0], "kCGWindowOwnerName": "시스템 설정", "kCGWindowOwnerPID": 9, "kCGWindowName": ""}]
+        with mock.patch.object(self.d.Quartz, "CGWindowListCopyWindowInfo", return_value=info), \
+                mock.patch.object(self.d, "_app_alias", side_effect=lambda pid: "System Settings" if pid == 9 else ""):
+            wins = self.d.list_windows(app="System Settings", devices=False)
+            self.assertEqual([w["window_id"] for w in wins], [7])
+            self.assertEqual(wins[0]["app_alias"], "System Settings")
+            self.assertEqual(len(self.d.list_windows(app="시스템 설정", devices=False)), 1)
+            self.assertEqual(self.d.list_windows(app="Safari", devices=False), [])
+
     def test_full_screen_dock_window_does_not_cover_clicks(self):
         dock = {"kCGWindowOwnerName": "Dock", "kCGWindowOwnerPID": 50, "kCGWindowNumber": 76, "kCGWindowName": "Dock",
                 "kCGWindowLayer": 20, "kCGWindowBounds": {"X": 0, "Y": 0, "Width": 1512, "Height": 982}}

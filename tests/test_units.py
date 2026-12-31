@@ -83,6 +83,19 @@ class SmallWindows(Patched):
         self.assertEqual(actions.resolve_window(None)["window_id"], 7)
 
 
+class LocalizedAppNames(Patched):
+    """macOS 앱 이름은 시스템 언어로 바뀐다(System Settings → 시스템 설정). 영어 이름으로도 대상을 고른다."""
+    SETTINGS = {**WIN, "window_id": 71, "pid": 12, "app_name": "시스템 설정", "app_alias": "System Settings", "title": ""}
+
+    def test_english_name_resolves_localized_window(self):
+        self.list_windows.return_value = [self.SETTINGS]
+        self.patch(driver, "is_app_window", return_value=True)  # 제목 없는 창의 일반 앱 판정은 SmallWindows 가 본다
+        self.assertEqual(actions.resolve_window({"app": "System Settings"})["window_id"], 71)
+        self.assertEqual(actions.resolve_window({"app": "시스템 설정"})["window_id"], 71)
+        with self.assertRaises(actions.ActionError):
+            actions.resolve_window({"app": "Safari"})
+
+
 class EngineApi(Patched):
     def test_devices_name_kind_and_size(self):
         self.list_windows.return_value = [WIN, PHONE, {**WIN, "window_id": 8, "layer": 3}]

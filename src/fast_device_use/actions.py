@@ -51,7 +51,8 @@ def resolve_window(target: dict | None) -> dict:
     def matches(w: dict) -> bool:
         return (("window_id" not in target or w["window_id"] == target["window_id"])
                 and ("pid" not in target or w["pid"] == target["pid"])
-                and ("app" not in target or target["app"].lower() in w["app_name"].lower())
+                and ("app" not in target or target["app"].lower() in w["app_name"].lower()
+                     or target["app"].lower() in (w.get("app_alias") or "").lower())  # macOS 영어 이름(System Settings)
                 and ("title_contains" not in target or target["title_contains"] in (w.get("title") or "")))
 
     if "window_id" in target:  # 콕 집은 창: 없으면 다른 창으로 대신하지 않는다

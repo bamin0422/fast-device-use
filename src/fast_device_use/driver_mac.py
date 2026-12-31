@@ -58,10 +58,13 @@ def list_windows(app: str | None = None, pid: int | None = None, on_screen_only:
     out = []
     for w in Quartz.CGWindowListCopyWindowInfo(opt, Quartz.kCGNullWindowID) or []:
         owner, wpid = str(w.get("kCGWindowOwnerName") or ""), int(w.get("kCGWindowOwnerPID"))
-        if (pid and wpid != pid) or (app and app.lower() not in owner.lower()):
+        if pid and wpid != pid:
+            continue
+        alias = _app_alias(wpid)
+        if app and app.lower() not in owner.lower() and app.lower() not in alias.lower():
             continue
         b = w.get("kCGWindowBounds")
-        out.append({"window_id": int(w.get("kCGWindowNumber")), "pid": wpid, "app_name": owner,
+        out.append({"window_id": int(w.get("kCGWindowNumber")), "pid": wpid, "app_name": owner, "app_alias": alias,
                     "title": str(w.get("kCGWindowName") or ""), "layer": int(w.get("kCGWindowLayer")),
                     "alpha": float(w.get("kCGWindowAlpha", 1.0)),
                     "z_index": len(out),
@@ -318,6 +321,19 @@ def activate(pid: int, timeout: float = 1.0) -> bool:
 # 화면 전체를 덮는 투명 창을 늘 띄워 두는 시스템 프로세스. 이 창은 클릭을 가로채지 않는다.
 # macOS 27 에서는 Dock(layer 20)과 알림 센터(layer 23)가 주 화면 크기의 창을 띄운다.
 _PASS_THROUGH_BUNDLES = {"com.apple.dock", "com.apple.notificationcenterui"}
+
+
+_ALIASES: dict[int, str] = {}
+
+
+def _app_alias(pid: int) -> str:
+    """시스템 언어와 무관한 앱 이름(번들 파일 이름, 예: System Settings). 창 주인 이름은 "시스템 설정"처럼 번역된다."""
+    if pid not in _ALIASES:
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        url = app.bundleURL() if app is not None else None
+        name = str(url.lastPathComponent() or "") if url is not None else ""
+        _ALIASES[pid] = name[:-4] if name.endswith(".app") else ""
+    return _ALIASES[pid]
 
 
 def _bundle_id(pid: int) -> str:
