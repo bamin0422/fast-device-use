@@ -40,6 +40,10 @@ class Win:
     def get_wm_class(self):
         return None
 
+    def shape_get_rectangles(self, _kind):  # 입력 영역. 기본은 창 전체
+        rects = self.input_rects if hasattr(self, "input_rects") else [(0, 0, self.w, self.h)]
+        return types.SimpleNamespace(rectangles=[types.SimpleNamespace(x=a, y=b, width=c, height=e) for a, b, c, e in rects])
+
     def get_image(self, x, y, w, h, _fmt, _mask):
         # 합성 창 관리자처럼 자기 내용만 돌려준다(위에 뜬 메뉴는 찍히지 않는다)
         return types.SimpleNamespace(data=Image.new("RGB", (w, h), self.color).tobytes("raw", "BGRX"))
@@ -103,6 +107,9 @@ class Display:
     def intern_atom(self, name):
         return name
 
+    def has_extension(self, name):
+        return name == "SHAPE"
+
 
 def app_window(d, frame_id, client_id, x, y, w, h, pid, **props):
     """창 관리자 테두리 창(루트 바로 아래) 안에 프로그램 창을 둔다."""
@@ -117,6 +124,7 @@ class FakeX(unittest.TestCase):
         xlib.X, xlib.error = X, types.SimpleNamespace(XError=XError)
         xlib.display, xlib.protocol = types.SimpleNamespace(Display=Display), types.SimpleNamespace()
         ext = types.ModuleType("Xlib.ext")
+        ext.shape = types.SimpleNamespace(SK=types.SimpleNamespace(Input=2))
         ext.xtest = types.SimpleNamespace(
             fake_input=lambda d, kind, code: d.events.append((kind, code, d.keymap[code])))
         xlib.ext = ext
@@ -164,6 +172,14 @@ class X11Backend(FakeX):
         Gone(self.d, 25, 100, 100, 50, 50, parent=self.d.root, override=True)  # 읽는 사이에 닫힌 툴팁
         img, _ = self.x11.capture(11)
         self.assertEqual(img.getpixel((60, 60)), (10, 20, 200))
+
+    def test_click_through_overlay_of_other_tool_does_not_block(self):
+        # cua-driver 의 커서 표시 창: override-redirect, pid 없음, 입력 영역이 비어 클릭이 아래로 간다
+        cursor = Win(self.d, 40, 449, 356, 52, 58, parent=self.d.root, override=True)
+        cursor.input_rects = []
+        self.assertTrue(self.x11.is_top(11, 475, 381))
+        cursor.input_rects = [(0, 0, 52, 58)]  # 클릭을 받는 창이면 여전히 거절한다
+        self.assertFalse(self.x11.is_top(11, 475, 381))
 
     def test_popup_of_other_program_still_blocks(self):
         Win(self.d, 20, 70, 120, 200, 300, parent=self.d.root, override=True, props={"_NET_WM_PID": [200]})

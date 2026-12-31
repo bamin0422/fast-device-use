@@ -6,7 +6,7 @@ import time
 
 from PIL import Image
 from Xlib import X, display, error, protocol
-from Xlib.ext import xtest
+from Xlib.ext import shape, xtest
 
 _LOCK = threading.RLock()  # Display 하나를 여러 요청 스레드가 함께 쓴다
 _DISPLAY = None
@@ -244,11 +244,25 @@ def _companions(target) -> list:
     return out
 
 
+def _takes_click(win, g, x: float, y: float) -> bool:
+    """그 화면 좌표의 클릭을 이 창이 받는가. 입력 영역(SHAPE 확장의 Input)이 비어 클릭을 아래로 흘려보내는
+    겹침 창(다른 자동화 도구의 커서 표시 등)은 받지 않는다. SHAPE 를 쓸 수 없으면 받는다고 본다."""
+    if not _d().has_extension("SHAPE"):
+        return True
+    try:
+        rects = win.shape_get_rectangles(shape.SK.Input).rectangles
+    except error.XError:
+        return True
+    px, py = x - g.x - g.border_width, y - g.y - g.border_width
+    return any(r.x <= px < r.x + r.width and r.y <= py < r.y + r.height for r in rects)
+
+
 def is_top(window_id: int, x: float, y: float) -> bool:
     """그 좌표에서 맨 위에 있는 최상위 창이 이 창(또는 이 창의 테두리 창)인가. 메뉴·알림 창도 본다.
 
     같은 프로그램이 띄운 메뉴·팝업(override-redirect)과 이 창에 딸린 임시 창(WM_TRANSIENT_FOR)은 이 창의
     일부로 본다. 열린 메뉴의 항목을 누를 수 있어야 하기 때문이다. 다른 프로그램의 창이 가리면 거절한다.
+    입력 영역이 비어 클릭이 통과하는 겹침 창은 가림으로 보지 않는다(클릭은 그 아래 창이 받는다).
     """
     with _LOCK:
         root = _d().screen().root
@@ -261,6 +275,8 @@ def is_top(window_id: int, x: float, y: float) -> bool:
                     continue
                 g = child.get_geometry()
                 if g.x <= x < g.x + g.width + 2 * g.border_width and g.y <= y < g.y + g.height + 2 * g.border_width:
+                    if child.id != frame.id and not _takes_click(child, g, x, y):
+                        continue  # 클릭이 통과하는 겹침 창
                     return child.id == frame.id or _belongs(child, attrs, target, target_pid)
         except error.XError:
             return False
