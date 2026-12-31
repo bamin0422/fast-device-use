@@ -138,6 +138,17 @@ class MacWindowsAndAccessibility(unittest.TestCase):
         self.assertEqual(self.d.pid_at(5, 5), 3)
         self.assertIsNone(self.d.pid_at(900, 900))
 
+    def test_full_screen_dock_window_does_not_cover_clicks(self):
+        dock = {"kCGWindowOwnerName": "Dock", "kCGWindowOwnerPID": 50, "kCGWindowNumber": 76, "kCGWindowName": "Dock",
+                "kCGWindowLayer": 20, "kCGWindowBounds": {"X": 0, "Y": 0, "Width": 1512, "Height": 982}}
+        banner = {"kCGWindowOwnerName": "알림 센터", "kCGWindowOwnerPID": 51, "kCGWindowNumber": 80,
+                  "kCGWindowName": "", "kCGWindowLayer": 23, "kCGWindowBounds": {"X": 0, "Y": 0, "Width": 360, "Height": 90}}
+        bundles = {50: "com.apple.dock", 51: "com.apple.notificationcenterui"}
+        with mock.patch.object(self.d.Quartz, "CGWindowListCopyWindowInfo", return_value=[banner, dock] + self.INFO), \
+                mock.patch.object(self.d, "_bundle_id", side_effect=lambda pid: bundles.get(pid, "")):
+            self.assertEqual(self.d.pid_at(200, 200), 3)   # Dock 의 화면 크기 창은 건너뛴다
+            self.assertEqual(self.d.pid_at(5, 5), 51)      # 작은 알림 배너는 실제로 가린다
+
     def test_accessibility_tree_is_searched_breadth_first(self):
         tree = {"app": {"AXWindows": [], "AXRole": "AXApplication", "AXChildren": ["menu", "button"]},
                 "menu": {"AXRole": "AXMenuBar"}, "button": {"AXRole": "AXButton", "AXTitle": "저장"}}

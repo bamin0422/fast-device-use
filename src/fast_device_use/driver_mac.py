@@ -272,14 +272,32 @@ def frontmost_pid() -> int | None:
     return None
 
 
+# 화면 전체를 덮는 투명 창을 늘 띄워 두는 시스템 프로세스. 이 창은 클릭을 가로채지 않는다.
+# macOS 27 에서는 Dock(layer 20)과 알림 센터(layer 23)가 주 화면 크기의 창을 띄운다.
+_PASS_THROUGH_BUNDLES = {"com.apple.dock", "com.apple.notificationcenterui"}
+
+
+def _bundle_id(pid: int) -> str:
+    app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    return str(app.bundleIdentifier() or "") if app is not None else ""
+
+
+def _is_pass_through(w: dict) -> bool:
+    """Dock·알림 센터가 띄운 화면 크기 창. 배너처럼 작은 창은 실제로 가리므로 그대로 본다."""
+    b = w["bounds"]
+    return w["layer"] > 0 and b["width"] >= 800 and b["height"] >= 600 and _bundle_id(w["pid"]) in _PASS_THROUGH_BUNDLES
+
+
 def pid_at(x: float, y: float) -> int | None:
     """그 좌표에서 클릭을 받을 창의 pid. 시스템 권한 창처럼 위에 뜬 창(layer 1~24)도 본다.
 
-    layer 25 이상(메뉴 막대 항목, 배너 같은 통과 표시창)은 건너뛴다.
+    layer 25 이상(메뉴 막대 항목, 배너 같은 통과 표시창)과 Dock·알림 센터의 화면 크기 투명 창은 건너뛴다.
     """
     for w in list_windows(devices=False):
         b = w["bounds"]
         if 0 <= w["layer"] < 25 and b["x"] <= x < b["x"] + b["width"] and b["y"] <= y < b["y"] + b["height"]:
+            if _is_pass_through(w):
+                continue
             return w["pid"]
     return None
 
