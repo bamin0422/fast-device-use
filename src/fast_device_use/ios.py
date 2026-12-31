@@ -960,9 +960,10 @@ def stream_fps(udid: str, secs: float = 1.5) -> tuple[float, int]:
 
 # ---- 케이블 화면 영상(H.264, QuickTime 과 같은 CoreMediaIO·AVFoundation 경로) ----------------------
 # 도우미 앱(native/ios_screen, FastDeviceUseiPhoneScreen.app)이 UDID 가 같은 iPhone 화면 장치만 열어, 바뀐 프레임만
-# JPEG 으로 Unix 소켓에 보낸다. 카메라 권한이 이 앱에 있어야 한다. 실기에서 확인하기 전이라 기본값은 MJPEG 이다
-# (FAST_DEVICE_USE_IOS_SCREEN=h264 로 켠다). 켜지 못하면 H264_RETRY_S 동안 MJPEG 로 받는다.
-SCREEN = os.environ.get("FAST_DEVICE_USE_IOS_SCREEN", "mjpeg")
+# JPEG 으로 Unix 소켓에 보낸다. 카메라 권한이 이 앱에 있어야 한다. 기본값은 MJPEG 이다(WDA 만 있으면 되고 도우미 빌드와
+# 카메라 권한이 필요 없다). FAST_DEVICE_USE_IOS_SCREEN=h264 로 고르며, 켜지 못하면 H264_RETRY_S 동안 MJPEG 로 받는다.
+# relay 를 끄면(FAST_DEVICE_USE_RELAY=0) 조작마다 WDA 스크린샷 한 장을 찍는다. docs/IOS.md 「화면을 받는 방법」.
+SCREEN = os.environ.get("FAST_DEVICE_USE_IOS_SCREEN", "mjpeg").strip().lower()  # mjpeg(기본) | h264
 SCREEN_APP = Path(__file__).resolve().parents[2] / "native" / "bin" / "FastDeviceUseiPhoneScreen.app"
 # 기본 1(2026-12-31 실기 켬/끔: 멈춘 화면 판정 0/21 → 21/21, 시간 같음). 1 이면 도우미가 relay 크기(frame_size)로 바로 Lanczos 축소하고 색 변환을 하지 않는다. 0 이면 0.3.0 방식
 # (도우미가 1280 기준으로 줄여 sRGB 로 내보내고, 크기가 1화소 다르면 여기서 다시 줄여 JPEG 으로 다시 만든다).

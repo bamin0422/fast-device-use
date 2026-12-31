@@ -371,8 +371,12 @@ class Speed(Base):
             self.assertFalse(ios.prefetch_ok(UDID))
 
     def test_h264_is_used_only_when_asked_and_falls_back_to_mjpeg(self):
+        if "FAST_DEVICE_USE_IOS_SCREEN" not in os.environ:
+            self.assertEqual(ios.SCREEN, "mjpeg")  # 설정하지 않으면 MJPEG
         win = ios.list_devices(fresh=True)[0]
         self.assertEqual(ios.make_relay(win).source, "ios_mjpeg")  # 기본값
+        ios.write_registry({UDID: {"kind": "usb", "port": self.wda.port, "mjpeg": self.wda.mjpeg_port}})
+        self.assertEqual(ios.make_relay(win).source, "ios_mjpeg")  # 케이블 기기도 고르지 않으면 MJPEG
         ios.write_registry({UDID: {"kind": "usb", "port": self.wda.port, "mjpeg": self.wda.mjpeg_port}})
         # 도우미 앱(native/bin)은 빌드 산출물이라 저장소에 없다. 있는 것으로 두고 고르는 규칙만 본다.
         with mock.patch.object(ios, "SCREEN", "h264"), mock.patch.object(ios, "SCREEN_APP", Path(self.tmp.name)):
@@ -752,6 +756,22 @@ class Relay(Base):
         r, _ = relay.use(self.win)
         r.current(float("-inf"), timeout=5)
         self.wda.streaming = False
+        deadline = time.time() + 5
+        while r.alive and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(r.alive)
+        self.assertTrue(r.reason)
+        r2, why = relay.use(self.win)
+        self.assertIsNone(r2)
+        self.assertIn("relay 가 끊겨 단발 캡처로 바꿨습니다", why)
+
+    def test_unreachable_mjpeg_falls_back_to_single_capture_with_reason(self):
+        with socket.socket() as s:  # 닫힌 포트: MJPEG 서버에 처음부터 닿지 않는 경우
+            s.bind(("127.0.0.1", 0))
+            closed = s.getsockname()[1]
+        ios.write_registry({UDID: {"kind": "sim", "port": self.wda.port, "mjpeg": closed}})
+        r, why = relay.use(self.win)
+        self.assertIsNone(why)
         deadline = time.time() + 5
         while r.alive and time.time() < deadline:
             time.sleep(0.05)
