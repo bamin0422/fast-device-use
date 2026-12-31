@@ -407,5 +407,120 @@ class Settings(Base):
         self.assertEqual((legacy.kind, legacy.version_dir), ("managed", None))
 
 
+class Certificates(unittest.TestCase):
+    """HTTPS 는 운영체제가 믿는 인증서로 검증한다. 묶인 OpenSSL 의 빌드 기계 경로에 기대지 않는다."""
+
+    def setUp(self):
+        p = mock.patch.dict(os.environ)
+        p.start()
+        self.addCleanup(p.stop)
+        os.environ.pop("SSL_CERT_FILE", None)
+        os.environ.pop("SSL_CERT_DIR", None)
+
+    def test_uses_the_system_trust_store(self):
+        import ssl
+        import truststore
+        ctx = update.https_context()
+        self.assertIsInstance(ctx, truststore.SSLContext)
+        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(ctx.check_hostname)
+
+    def test_ssl_cert_file_is_respected(self):
+        import ssl
+        import certifi
+        import truststore
+        os.environ["SSL_CERT_FILE"] = certifi.where()
+        ctx = update.https_context()
+        self.assertNotIsInstance(ctx, truststore.SSLContext)
+        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(ctx.check_hostname)
+        self.assertGreater(ctx.cert_store_stats()["x509_ca"], 0)
+
+    def test_without_trust_store_falls_back_to_bundled_roots(self):
+        import ssl
+        empty = ssl.DefaultVerifyPaths(None, None, "SSL_CERT_FILE", "/nowhere/cert.pem", "SSL_CERT_DIR", "/nowhere")
+        with tempfile.TemporaryDirectory() as home, \
+                mock.patch.dict(os.environ, {"HOME": home}), \
+                mock.patch.dict(sys.modules, {"truststore": None}), \
+                mock.patch.object(ssl, "get_default_verify_paths", return_value=empty), \
+                mock.patch.object(ssl.SSLContext, "load_default_certs"):
+            ctx = update.https_context()
+        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+        self.assertGreater(ctx.cert_store_stats()["x509_ca"], 0)
+
+    def test_https_requests_carry_the_context(self):
+        import urllib.request
+        with mock.patch.object(update, "https_context", return_value="CTX") as made:
+            op = update._opener("https://api.github.com/x")
+        made.assert_called_once()
+        https = [h for h in op.handlers if isinstance(h, urllib.request.HTTPSHandler)]
+        self.assertEqual([h._context for h in https], ["CTX"])
+        with mock.patch.object(update, "https_context") as made:
+            update._opener("http://127.0.0.1:1/x")
+        made.assert_not_called()
+
+
+class FailureVisibility(Base):
+    def managed(self):
+        return mock.patch.object(update, "detect", return_value=update.Install(
+            "managed", app=self.app, version_dir=self.app / "versions/0.2.0"))
+
+    def run_auto(self):
+        p = self.home / ".fast-device-use/update-check.json"
+        d = update.read_check_state()
+        d["checked_at"] = 0
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(d))
+        err = io.StringIO()
+        with self.managed(), contextlib.redirect_stderr(err):
+            update._auto(delay=0)
+        return err.getvalue()
+
+    def test_repeated_failures_are_counted_and_shown(self):
+        self.install()
+        self.srv.close()
+        self.assertEqual(self.run_auto(), "")  # 첫 실패는 조용히 기록만
+        self.assertEqual(update.read_check_state()["failures"], 1)
+        self.assertIsNone(update.failure_notice())
+        self.run_auto()
+        st = update.read_check_state()
+        self.assertEqual(st["failures"], 2)
+        self.assertIn("URLError", st["error"])
+        notice = update.failure_notice()
+        self.assertIn("failed 2 times in a row", notice)
+        self.assertIn("fast-device-use update", notice)
+        self.assertIn("failed 2 times in a row", self.run_auto())  # 다음 시작 때 stderr 에 한 줄
+
+    def test_check_command_reports_failure_and_exits_nonzero(self):
+        self.install()
+        self.srv.close()
+        with self.managed(), mock.patch.object(sys, "argv", ["update", "--check"]), \
+                self.assertRaises(SystemExit) as cm:
+            update.main()
+        self.assertIn("update check failed", str(cm.exception.code))
+        self.assertEqual(update.read_check_state()["failures"], 1)
+
+    def test_certificate_failure_explains_what_to_do(self):
+        import ssl
+        import urllib.error
+        bad = urllib.error.URLError(ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] x"))
+        with self.managed(), mock.patch.object(update, "fetch_latest", side_effect=bad), \
+                mock.patch.object(sys, "argv", ["update", "--check"]), self.assertRaises(SystemExit) as cm:
+            update.main()
+        self.assertIn("SSL_CERT_FILE", str(cm.exception.code))
+
+    def test_success_clears_the_failure_count(self):
+        self.install()
+        update.record_check("URLError: x")
+        update.record_check("URLError: x")
+        self.srv.release("0.2.0")
+        out = io.StringIO()
+        with self.managed(), mock.patch.object(sys, "argv", ["update", "--check"]), contextlib.redirect_stdout(out):
+            update.main()
+        self.assertIn("previous 2 update checks had failed", out.getvalue())
+        self.assertEqual(update.read_check_state()["failures"], 0)
+        self.assertIsNone(update.failure_notice())
+
+
 if __name__ == "__main__":
     unittest.main()

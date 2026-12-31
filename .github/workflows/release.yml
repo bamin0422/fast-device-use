@@ -44,6 +44,23 @@ jobs:
         run: |
           FAST_DEVICE_USE_BASE_URL="file://$PWD/dist/release" sh install.sh
           xvfb-run -a sh -c 'openbox & sleep 2; uv run python scripts/check_install.py "$HOME/.local/bin/fast-device-use"'
+      - name: HTTPS certificates on other Linux distributions
+        # 배포판마다 인증서 묶음 위치가 다르다. 실행 파일이 그 위치를 찾아 GitHub 에 물을 수 있는지 본다.
+        # GitHub 에 실제로 묻는 시험이라 태그 빌드에서는 건너뛴다(망 문제로 공개가 막히지 않게).
+        if: runner.os == 'Linux' && github.ref_type != 'tag'
+        run: |
+          mkdir -p /tmp/fdu-x && tar -xzf dist/release/fast-device-use-linux-x64.tar.gz -C /tmp/fdu-x
+          for img in fedora:latest opensuse/leap:latest debian:stable; do
+            echo "== $img"
+            docker run --rm -v /tmp/fdu-x:/x:ro -e FAST_DEVICE_USE_AUTO_UPDATE=0 "$img" sh -c \
+              '(command -v update-ca-certificates >/dev/null || command -v update-ca-trust >/dev/null) || (apt-get update -qq && apt-get install -y -qq ca-certificates >/dev/null); /x/fast-device-use/fast-device-use update --check'
+          done
+          # 참고: 0.4.0 은 같은 자리에서 어떻게 되는지(실패해도 이 단계를 실패로 보지 않는다)
+          mkdir -p /tmp/fdu-old && curl -fsSL https://github.com/${{ github.repository }}/releases/download/v0.4.0/fast-device-use-linux-x64.tar.gz | tar -xz -C /tmp/fdu-old
+          for img in fedora:latest opensuse/leap:latest; do
+            echo "== 0.4.0 on $img"
+            docker run --rm -v /tmp/fdu-old:/x:ro -e FAST_DEVICE_USE_AUTO_UPDATE=0 "$img" /x/fast-device-use/fast-device-use update --check || true
+          done
       - name: Install with install.ps1 and check (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

@@ -13,6 +13,10 @@ serve·mcp 를 시작하면 백그라운드에서 하루 한 번 이 저장소�
 새 버전은 같은 릴리스의 .sha256 과 맞고 --version 이 그 버전을 말할 때만 쓰며, 다음 실행부터 적용된다.
 Homebrew·pip·uv·소스 실행은 바꾸지 않고 올리는 명령만 stderr 와 로그에 남긴다. stdout 에는 쓰지 않는다(MCP stdio).
 FAST_DEVICE_USE_AUTO_UPDATE=0 이면 자동 확인을 하지 않는다(update 명령은 그대로 동작).
+
+HTTPS 인증서는 운영체제가 믿는 것(macOS 키체인, Windows 인증서 저장소, Linux 배포판의 묶음)으로 검증한다.
+회사가 추가한 루트 인증서도 운영체제에 들어 있으면 그대로 통한다. SSL_CERT_FILE·SSL_CERT_DIR 를 주면 그것만 쓴다.
+자동 확인의 결과는 ~/.fast-device-use/update-check.json 에 남고, 연달아 실패하면 update --check 와 시작 때 stderr 에 보인다.
 """
 from __future__ import annotations
 
@@ -22,6 +26,7 @@ import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import threading
@@ -281,6 +286,30 @@ def endpoints() -> tuple[str, str]:
     return API_LATEST, DOWNLOAD
 
 
+def https_context() -> ssl.SSLContext:
+    """운영체제가 믿는 인증서로 검증하는 TLS 설정. 검증을 끄거나 느슨하게 하지 않는다.
+
+    묶인 실행 파일의 OpenSSL 은 빌드 기계의 인증서 경로(예: /Library/Frameworks/Python.framework/.../cert.pem)를
+    기본값으로 들고 있어, 그 경로가 없는 컴퓨터에서는 아무 인증서도 믿지 못한다(0.3.0·0.4.0 macOS 설치본).
+    """
+    if os.environ.get("SSL_CERT_FILE") or os.environ.get("SSL_CERT_DIR"):
+        return ssl.create_default_context()  # OpenSSL 이 두 변수를 읽는다: 사용자가 준 것만 쓴다
+    try:
+        import truststore
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    except Exception as e:  # noqa: BLE001 - 아래 기본 경로로 계속한다
+        _log(f"system trust store unavailable, using bundled defaults: {type(e).__name__}: {e}")
+    ctx = ssl.create_default_context()
+    paths = ssl.get_default_verify_paths()
+    if not paths.cafile and not paths.capath:
+        try:  # 마지막 수단: 함께 묶인 certifi 의 공개 루트 인증서
+            import certifi
+            ctx.load_verify_locations(cafile=certifi.where())
+        except Exception:  # noqa: BLE001
+            pass
+    return ctx
+
+
 def _opener(url: str):
     import urllib.error
     import urllib.request
@@ -293,7 +322,10 @@ def _opener(url: str):
             return super().redirect_request(req, fp, code, msg, headers, newurl)
 
     # 요청에는 프로그램 이름 하나만 싣는다(버전·기기·사용자 정보 없음)
-    op = urllib.request.build_opener(HttpsOnly)
+    handlers = [HttpsOnly]
+    if not loopback:
+        handlers.append(urllib.request.HTTPSHandler(context=https_context()))
+    op = urllib.request.build_opener(*handlers)
     op.addheaders = [("User-Agent", "fast-device-use-updater"), ("Accept", "application/vnd.github+json")]
     return op
 
@@ -538,23 +570,73 @@ def run_update(inst: Install, check_only: bool = False, auto: bool = False) -> d
         lock.release()
 
 
-def _due() -> bool:
-    p = state_dir() / "update-check.json"
+FAIL_NOTICE_AFTER = 2  # 자동 확인이 이만큼 연달아 실패하면 알린다(한 번은 일시적인 망 문제일 수 있다)
+
+
+def _check_file() -> Path:
+    return state_dir() / "update-check.json"
+
+
+def read_check_state() -> dict:
     try:
-        last = float(json.loads(p.read_text(encoding="utf-8")).get("checked_at", 0))
-    except (OSError, ValueError, AttributeError):
+        d = json.loads(_check_file().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_check_state(d: dict) -> bool:
+    p = _check_file()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(f".{p.name}.{os.getpid()}")
+        tmp.write_text(json.dumps(d), encoding="utf-8")
+        os.replace(tmp, p)
+        return True
+    except OSError:
+        return False
+
+
+def record_check(error: str | None) -> None:
+    """확인 결과를 남긴다. 실패는 연달아 몇 번인지와 마지막 오류를 센다."""
+    d = read_check_state()
+    now = time.time()
+    if error is None:
+        d.update(ok_at=now, failures=0)
+        d.pop("error", None)
+        d.pop("failing_since", None)
+    else:
+        n = int(d.get("failures", 0) or 0)
+        d.update(failures=n + 1, error=error[:300])
+        if not n:
+            d["failing_since"] = now
+    _write_check_state(d)
+
+
+def failure_notice(d: dict | None = None) -> str | None:
+    """자동 확인이 연달아 실패하고 있으면 한 줄 설명, 아니면 None."""
+    d = read_check_state() if d is None else d
+    n = int(d.get("failures", 0) or 0)
+    if n < FAIL_NOTICE_AFTER:
+        return None
+    since = d.get("failing_since")
+    when = time.strftime("%Y-%m-%d", time.localtime(float(since))) if since else "?"
+    return (f"automatic update checks have failed {n} times in a row since {when} "
+            f"(last error: {d.get('error', '?')}). Run: fast-device-use update")
+
+
+def _due() -> bool:
+    d = read_check_state()
+    try:
+        last = float(d.get("checked_at", 0))
+    except (TypeError, ValueError):
         last = 0.0
     now = time.time()
     if 0 <= now - last < CHECK_EVERY_S:
         return False
-    try:  # 실패해도 오늘은 다시 묻지 않는다(오프라인에서 시작할 때마다 기다리지 않게)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(f".{p.name}.{os.getpid()}")
-        tmp.write_text(json.dumps({"checked_at": now}), encoding="utf-8")
-        os.replace(tmp, p)
-    except OSError:
-        return False
-    return True
+    # 실패해도 오늘은 다시 묻지 않는다(오프라인에서 시작할 때마다 기다리지 않게)
+    d["checked_at"] = now
+    return _write_check_state(d)
 
 
 def _auto(delay: float = START_DELAY_S) -> None:
@@ -570,8 +652,16 @@ def _auto(delay: float = START_DELAY_S) -> None:
                         say(f"removed unused {', '.join(removed)}")
                 finally:
                     lock.release()
+        notice = failure_notice()
+        if notice:
+            say(notice)  # stderr 와 로그에만. 화면을 가리는 알림은 띄우지 않는다
         if _due():
-            run_update(inst, auto=True)
+            try:
+                run_update(inst, auto=True)
+            except Exception as e:  # noqa: BLE001
+                record_check(f"{type(e).__name__}: {e}")
+                raise
+            record_check(None)
     except Exception as e:  # noqa: BLE001 - 오프라인·느린 망·권한 문제: 동작은 그대로 두고 기록만
         _log(f"check failed: {type(e).__name__}: {e}")
 
@@ -654,10 +744,19 @@ def main() -> None:
         finally:
             lock.release()
         return
+    before = int(read_check_state().get("failures", 0) or 0)
     try:
         r = run_update(inst, check_only=a.check)
     except Exception as e:  # noqa: BLE001
-        raise SystemExit(f"update check failed: {type(e).__name__}: {e}")
+        record_check(f"{type(e).__name__}: {e}")
+        hint = ""
+        if isinstance(e, ssl.SSLError) or "CERTIFICATE_VERIFY_FAILED" in str(e):
+            hint = ("\nThe HTTPS certificate could not be verified. If this network uses its own root "
+                    "certificate, add it to the system's trusted certificates, or point SSL_CERT_FILE at a PEM bundle.")
+        raise SystemExit(f"update check failed: {type(e).__name__}: {e}{hint}")
+    record_check(None)
+    if before >= FAIL_NOTICE_AFTER:
+        print(f"Note: the previous {before} update checks had failed; this check worked.")
     if r["status"] == "up_to_date":
         print(f"fast-device-use {__version__} is the latest version.")
     elif r["status"] == "available":
