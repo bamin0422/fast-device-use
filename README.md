@@ -94,11 +94,6 @@ fast-device-use serve            # open the printed address in a browser
 
 fast-device-use was compared with other tools by giving each the same tasks on the same device and the same screens. Devices and tasks differ from platform to platform, so tools are compared only within one platform. AI model response time is left out of every number. Changes between versions and per-round numbers are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md#english).
 
-### Android
-
-<!-- compare-android: numbers measured again on a real phone go here, with the chart; they must match docs/motion/src/data.json -->
-Numbers measured again on a real phone will go here. The earlier run on an Android 15 emulator was taken while the Mac's load average was 25 to 136, so it is not shown here. Its numbers, its conditions and the items where fast-device-use lost are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md#english).
-
 ### macOS
 
 <!-- compare-macos: the table and diagram go here when the results arrive -->
@@ -121,7 +116,7 @@ To be measured.
 <!-- android-ocr-default: if the default changes, edit only this paragraph in all four READMEs -->
 0.3.0 adds an option for Android to find targets by text with OCR, which reads text from images, before anything else; it is off by default. With `FAST_DEVICE_USE_ANDROID_TEXT=ocr`, one text lookup took about 0.08 s on synthetic screens. It can, however, tap a button that is covered by a dialog or a translucent scrim.
 
-The method and the settings used for each tool are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md#english), and the measuring script is [scripts/compare_android.py](scripts/compare_android.py). The bottleneck analysis is in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). The time breakdown of one Android step is in [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md), and how the phone was measured is in [docs/TESTING.md](docs/TESTING.md).
+Per-round numbers and measurement conditions are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md#english). The bottleneck analysis is in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). The time breakdown of one Android step is in [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md), and how the phone was measured is in [docs/TESTING.md](docs/TESTING.md).
 
 ## Techniques
 

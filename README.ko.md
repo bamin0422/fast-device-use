@@ -94,11 +94,6 @@ fast-device-use serve            # 출력된 주소를 브라우저로 열기
 
 같은 기기와 같은 화면에서 같은 작업을 시켜 다른 도구와 비교했습니다. 플랫폼마다 기기와 작업이 다르므로 비교는 한 플랫폼 안의 도구끼리만 합니다. 모든 값에서 AI 모델의 응답 시간은 뺐습니다. 버전 사이의 변화와 회차별 값은 [docs/BENCHMARKS.md](docs/BENCHMARKS.md#한국어)에 있습니다.
 
-### Android
-
-<!-- compare-android: 실제 폰에서 다시 잰 값을 받으면 표와 도표를 넣습니다. docs/motion/src/data.json 과 같은 값이어야 합니다 -->
-실제 폰에서 다시 잰 값을 넣을 예정입니다. 앞서 Android 15 에뮬레이터에서 잰 값은 Mac 부하 평균이 25~136일 때 잰 것이라 여기에 싣지 않았습니다. 그 값과 측정 조건, fast-device-use가 진 항목은 [docs/BENCHMARKS.md](docs/BENCHMARKS.md#한국어)에 있습니다.
-
 ### macOS
 
 <!-- compare-macos: 측정 결과를 받으면 이 자리에 표와 도표를 넣습니다 -->
@@ -121,7 +116,7 @@ cua-driver, 단계마다 스크린샷을 찍는 computer use 방식과 비교하
 <!-- android-ocr-default: 기본값을 바꾸면 네 README에서 이 문단만 고칩니다 -->
 Android에서 이미지의 글자를 읽는 OCR로 대상을 먼저 찾는 기능은 0.3.0에 추가되었으며 기본으로 꺼져 있습니다. `FAST_DEVICE_USE_ANDROID_TEXT=ocr`로 켜면 합성 화면에서 글자 찾기 한 번이 약 0.08초였습니다. 다만 안내 창이나 반투명한 막에 가려진 버튼을 누를 수 있습니다.
 
-측정 방법과 도구별 설정은 [docs/BENCHMARKS.md](docs/BENCHMARKS.md#한국어)에, 측정 스크립트는 [scripts/compare_android.py](scripts/compare_android.py)에 있습니다. 병목 분석은 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)에서 다룹니다. Android 한 단계에 드는 시간을 분해한 결과는 [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)에, 실기 측정 방법은 [docs/TESTING.md](docs/TESTING.md)에 정리했습니다.
+회차별 값과 측정 조건은 [docs/BENCHMARKS.md](docs/BENCHMARKS.md#한국어)에 있습니다. 병목 분석은 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)에서 다룹니다. Android 한 단계의 시간 분해는 [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)에, 실기 측정 방법은 [docs/TESTING.md](docs/TESTING.md)에 정리했습니다.
 
 ## 적용 기술
 

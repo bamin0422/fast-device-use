@@ -94,11 +94,6 @@ fast-device-use serve            # 用浏览器打开输出的地址
 
 在同一台设备、同一画面上让各工具执行相同任务，与其他工具进行比较。各平台的设备和任务不同，因此只在同一平台内比较工具。所有数值都不含 AI 模型的响应时间。版本之间的变化和各轮数据见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md#简体中文)。
 
-### Android
-
-<!-- compare-android: 收到真机重新测得的数值后放入表格和图表，必须与 docs/motion/src/data.json 一致 -->
-这里将放入在真机上重新测得的数值。此前在 Android 15 模拟器上测得的数值是在 Mac 负载平均为 25～136 时取得的，因此不在此列出。这些数值、测量条件以及 fast-device-use 落后的项目见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md#简体中文)。
-
 ### macOS
 
 <!-- compare-macos: 收到结果后在此放入表格和图表 -->
@@ -121,7 +116,7 @@ fast-device-use serve            # 用浏览器打开输出的地址
 <!-- android-ocr-default: 默认值改变时，只改四个 README 中的这一段 -->
 0.3.0 为 Android 新增了先用 OCR（从图像中读取文字）按文字查找目标的功能，默认关闭。用 `FAST_DEVICE_USE_ANDROID_TEXT=ocr` 开启后，在合成画面上一次文字查找约 0.08 秒。不过，它可能会点到被对话框或半透明遮罩挡住的按钮。
 
-测量方法和各工具的设置见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md#简体中文)，测量脚本见 [scripts/compare_android.py](scripts/compare_android.py)。瓶颈分析见 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)。Android 一步操作的耗时拆分见 [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)，真机测量方法见 [docs/TESTING.md](docs/TESTING.md)。
+各轮数据和测量条件见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md#简体中文)。瓶颈分析见 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)。Android 一步操作的耗时拆分见 [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md)，真机测量方法见 [docs/TESTING.md](docs/TESTING.md)。
 
 ## 所用技术
 

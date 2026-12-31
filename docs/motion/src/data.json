@@ -9,10 +9,6 @@
   },
   "compare": {
     "_comment": "플랫폼마다 그 플랫폼 안의 도구끼리만 비교합니다. rows가 있는 플랫폼만 도표를 만듭니다.",
-    "android": {
-      "status": "pending",
-      "note": "real phone; the 2026-12-31 emulator run is in docs/BENCHMARKS.md"
-    },
     "macos": {
       "status": "pending"
     },

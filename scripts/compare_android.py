@@ -475,7 +475,13 @@ class Uiautomator2(PollingMixin):
     async def run_step(self, step, kind, arg, before):
         step.calls += 1
         if kind == "tap":
-            await asyncio.to_thread(lambda: self.d(text=arg).click(timeout=10))
+            # the library's documented selectors: text first, then content-desc (Samsung's search button has no text)
+            def click():
+                el = self.d(text=arg)
+                if not el.exists:
+                    el = self.d(description=arg)
+                el.click(timeout=10)
+            await asyncio.to_thread(click)
         elif kind == "type":
             await asyncio.to_thread(self.d.send_keys, arg)
         elif kind == "scroll":

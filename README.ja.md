@@ -94,11 +94,6 @@ fast-device-use serve            # 表示されたアドレスをブラウザー
 
 同じ機器と同じ画面で同じ作業をさせ、ほかのツールと比べました。プラットフォームごとに機器と作業が違うため、比較は同じプラットフォームのツール同士に限ります。どの値にも AI モデルの応答時間は含めていません。バージョン間の変化と回ごとの値は [docs/BENCHMARKS.md](docs/BENCHMARKS.md#日本語) にあります。
 
-### Android
-
-<!-- compare-android: 実機で測り直した値が届いたら表と図を入れる。docs/motion/src/data.json と同じ値にする -->
-実機で測り直した値をここに載せる予定です。先に Android 15 エミュレーターで測った値は、Mac の負荷平均が 25〜136 のときのものなので、ここには載せていません。その値と測定条件、fast-device-use が下回った項目は [docs/BENCHMARKS.md](docs/BENCHMARKS.md#日本語) にあります。
-
 ### macOS
 
 <!-- compare-macos: 結果が届いたらここに表と図を入れる -->
@@ -121,7 +116,7 @@ cua-driver と、手順ごとにスクリーンショットを撮る computer us
 <!-- android-ocr-default: 既定値を変えたら 4 つの README でこの段落だけを直す -->
 Android で画像の文字を読む OCR を使って対象を先に探す機能は 0.3.0 で追加され、既定では無効です。`FAST_DEVICE_USE_ANDROID_TEXT=ocr` で有効にすると、合成画面での文字探し 1 回は約 0.08 秒でした。ただし、ダイアログや半透明の幕に隠れたボタンを押すことがあります。
 
-測定方法とツールごとの設定は [docs/BENCHMARKS.md](docs/BENCHMARKS.md#日本語) に、測定スクリプトは [scripts/compare_android.py](scripts/compare_android.py) にあります。ボトルネックの分析は [docs/PERFORMANCE.md](docs/PERFORMANCE.md) にあります。Android の 1 手順の時間の内訳は [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md) に、実機での測り方は [docs/TESTING.md](docs/TESTING.md) にまとめました。
+回ごとの値と測定条件は [docs/BENCHMARKS.md](docs/BENCHMARKS.md#日本語) にあります。ボトルネックの分析は [docs/PERFORMANCE.md](docs/PERFORMANCE.md) にあります。Android の 1 手順の時間の内訳は [docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md) に、実機での測り方は [docs/TESTING.md](docs/TESTING.md) にまとめました。
 
 ## 適用技術
 
