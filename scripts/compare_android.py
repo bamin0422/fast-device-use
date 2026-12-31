@@ -129,6 +129,38 @@ def adb_texts():
     return [n for n, _, _ in dump_nodes(adb("exec-out", "uiautomator", "dump", "/dev/tty"))]
 
 
+def agent_texts():
+    """Screen text through the fast-device-use device agent, if one is running.
+
+    The agent holds the device's only UiAutomation connection, so `uiautomator dump` fails while it runs.
+    This sends one read-only dump over the agent's own socket instead. Outside the timed part of a step.
+    """
+    import socket
+    m = re.search(r"fdu-agent ready (\S+)", adb("shell", "cat /data/local/tmp/fdu-agent.log 2>/dev/null"))
+    if not m:
+        return adb_texts()
+    try:
+        port = int(adb("forward", "tcp:0", f"localabstract:{m.group(1)}").strip())
+    except ValueError:
+        return adb_texts()
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+            f = s.makefile("rwb")
+            f.write(b'{"op":"dump"}\n')
+            f.flush()
+            res = json.loads(f.readline() or b"{}")
+    except (OSError, ValueError):
+        res = {}  # stale log from an agent that has ended
+    finally:
+        adb("forward", "--remove", f"tcp:{port}")
+    out = []
+    for n in res.get("nodes") or []:
+        for t in (n.get("text"), n.get("desc")):
+            if t and t.strip():
+                out.append(t.strip())
+    return out or adb_texts()
+
+
 def gray(img: Image.Image) -> np.ndarray:
     g = img.convert("L").resize((270, round(270 * img.height / img.width)))
     a = np.asarray(g, dtype=np.int16)
@@ -299,7 +331,10 @@ class Fdu(McpTool):
         meta = json.loads(texts[-1]) if len(texts) > 1 else {}
         self._paste(meta, imgs)
         step.extra = {"relay": (meta.get("relay") or {}).get("state"), "changed": meta.get("changed"),
-                      "via": [d.get("via") for d in res.get("done", [])], "note": meta.get("note")}
+                      "via": [d.get("via") for d in res.get("done", [])], "note": meta.get("note"),
+                      "hint": (meta.get("relay") or {}).get("hint"),
+                      "hint_wait_ms": (meta.get("relay") or {}).get("hint_wait_ms"),
+                      "relay_info": meta.get("relay") if os.environ.get("FAST_DEVICE_USE_SETTLE_TRACE") else None}
         return self.full
 
     async def reference(self):
@@ -307,7 +342,17 @@ class Fdu(McpTool):
         return imgs[0].convert("RGB")
 
     async def texts(self):
-        return adb_texts()
+        return agent_texts()
+
+
+class FduBase(Fdu):
+    """The same tool built from another source tree (FDU_BIN_BASE), to compare two versions in the same session."""
+    name = "fast-device-use-base"
+
+    def __init__(self):
+        McpTool.__init__(self, os.environ["FDU_BIN_BASE"], ["mcp"], {"FAST_DEVICE_USE_AUTO_UPDATE": "0", **self.env})
+        self.wid = -1
+        self.full = None
 
 
 class FduOcr(Fdu):
@@ -548,7 +593,7 @@ class ScreencapEveryStep:
         return adb_texts()
 
 
-TOOLS = {"fast-device-use": Fdu, "fast-device-use-ocr": FduOcr, "mobile-mcp": MobileMcp, "appium-mcp": AppiumMcp,
+TOOLS = {"fast-device-use": Fdu, "fast-device-use-base": FduBase, "fast-device-use-ocr": FduOcr, "mobile-mcp": MobileMcp, "appium-mcp": AppiumMcp,
          "uiautomator2": Uiautomator2, "screencap-every-step": ScreencapEveryStep}
 
 
