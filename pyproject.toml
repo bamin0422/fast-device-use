@@ -11,6 +11,7 @@ dependencies = [
   "pillow>=10",
   "pynput>=1.7; sys_platform != 'darwin'",
   "comtypes>=1.4; sys_platform == 'win32'",
+  "jeepney>=0.8; sys_platform == 'linux'",
   "pyobjc-framework-Vision>=10; sys_platform == 'darwin'",
   "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
   "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",

@@ -1,7 +1,8 @@
 """Windows·Linux(X11) 눈·손. driver_mac 과 같은 함수를 낸다.
 
 창 목록·캡처·앞으로 가져오기·가림 확인은 _win32 / _x11 이, 입력은 pynput(Windows SendInput, X11 XTest)이 맡는다.
-접근성 트리와 OCR 은 아직 없다. Android(adb) 는 macOS 와 같다.
+Linux 접근성 트리와 조작 신호는 _atspi(AT-SPI2)가 맡는다. Windows 접근성 트리와 OCR 은 아직 없다.
+Android(adb) 는 macOS 와 같다.
 """
 from __future__ import annotations
 
@@ -111,10 +112,28 @@ def window_elements(pid: int, window_id: int, query: str | None = None, max_elem
         if sys.platform == "win32":
             from fast_device_use import _uia
             return "", _uia.elements(window_id, query, max_elements), {}
-        return "", [], {}
+        return "", _linux_elements(pid, window_id, query, max_elements), {}
     q = (query or "").replace(" ", "").lower()
     els = android.elements(serial_of(window_id))
     return "", [e for e in els if q in (e["label"] + e["description"]).replace(" ", "").lower()], {}
+
+
+def _linux_elements(pid: int, window_id: int, query: str | None, max_elements: int) -> list[dict]:
+    """AT-SPI 로 대상 창의 요소를 찾는다(_atspi). 좌표는 화면 픽셀이다."""
+    from fast_device_use import _atspi
+    w = next((w for w in backend.windows() if w["window_id"] == window_id), None)
+    if w is None:
+        return []
+    return _atspi.elements(pid or w["pid"], w["bounds"], w["title"], query, max_elements)
+
+
+def watch_changes(notify, wants=None) -> None:
+    """앱이 조작을 받았다는 신호를 notify(pid, 시각, 종류)로 알리게 한다. Linux 만(접근성 신호, 클립보드 주인 바뀜)."""
+    if sys.platform == "win32":
+        return
+    from fast_device_use import _atspi
+    _atspi.watch(notify, wants)
+    backend.watch_selection(notify)
 
 
 def window_state(pid: int, window_id: int, **_) -> dict:
