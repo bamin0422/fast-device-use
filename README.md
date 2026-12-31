@@ -15,7 +15,7 @@ Image tokens are the units a model counts when it reads an image. Larger images 
 ## Features
 
 - Shows a device's screen in the browser, where you can tap, type text and send keys.
-- Lets an AI agent read the screen and operate it. Buttons can be found by name or by the text on screen instead of coordinates (macOS, Android).
+- Lets an AI agent read the screen and operate it. Buttons can be found by name or by the text on screen instead of coordinates (macOS, Android, and by name on Windows).
 - Sends several actions in one call and returns the resulting screen from the same call.
 - Replays a sequence of actions written as a YAML scenario (macOS).
 - On macOS, Windows and Linux (X11), an AI cursor, colours flowing around the window border and a light that dims the window except around the cursor show what the AI is doing. They are on by default, and `FAST_DEVICE_USE_FX=0` turns them off. A separate helper process draws them, so actions do not wait for the effects (a click used to take 0.22 s longer on macOS). The effects do not appear in the screen the AI receives. On Wayland, and on X11 without a compositor, they stay off.
@@ -26,13 +26,13 @@ Image tokens are the units a model counts when it reads an image. Larger images 
 | Target | Requirements | How far it is verified |
 |---|---|---|
 | macOS | 15.0 or later, Apple Silicon or Intel | Verified on Apple Silicon hardware |
-| Windows | 10 or 11 (x64) | CI only |
+| Windows | 10 or 11 (x64) | Verified on one Windows 11 PC |
 | Linux | x86_64, glibc 2.35 or later, X11 session (no Wayland) | CI only |
 | Android | 5.0 or later, connected over adb | Verified on an Android 15 phone (macOS, USB) |
 | iPhone | iPhone Mirroring on a Mac | Not verified |
 | iPhone | USB cable (WebDriverAgent), macOS with Xcode | Real iPhone XS Max (iOS 18.7.13) ([docs/IOS.md](docs/IOS.md)) |
 
-Verified means it has been run on real hardware. CI only means it has been tested on GitHub Actions runners and nowhere else. Windows and Linux cannot find targets by name or text, so an agent has to tap by coordinates there. Feature-by-feature status and the reasons for each minimum version are in [docs/INSTALL.md](docs/INSTALL.md#english). On the cable-connected iPhone, tapping, typing Korean and English, scrolling, going back, opening apps from the home screen and Safari were checked. From a tap to the settled screen took a median of 2.4 s over 5 runs, measured on one device. The first setup needs Xcode on the Mac and your own Apple account, and building registers that iPhone as a development device on the account.
+Verified means it has been run on real hardware. CI only means it has been tested on GitHub Actions runners and nowhere else. On Windows, targets are found by name through UI Automation, which `FAST_DEVICE_USE_UIA=0` turns off. Linux cannot find targets by name or text, so an agent has to tap by coordinates there. Feature-by-feature status and the reasons for each minimum version are in [docs/INSTALL.md](docs/INSTALL.md#english). On the cable-connected iPhone, tapping, typing Korean and English, scrolling, going back, opening apps from the home screen and Safari were checked. From a tap to the settled screen took a median of 2.4 s over 5 runs, measured on one device. The first setup needs Xcode on the Mac and your own Apple account, and building registers that iPhone as a development device on the account.
 
 ## Installation
 
@@ -120,6 +120,21 @@ Measured on a Galaxy S22.
 
 How it was measured and the per-phase times are in [docs/ANDROID_BENCHMARK.md](docs/ANDROID_BENCHMARK.md) (Korean).
 
+### Speed compared with Claude computer use
+
+| OS | Task | fast-device-use | Succeeded | Claude computer use | Succeeded |
+|---|---|---:|---:|---:|---:|
+| Windows | Type text into the Settings search box | **8.1 s** | 5/5 | 11.2 s | 5/5 |
+| Windows | Switch Calculator to Scientific from its menu | **9.0 s** | 5/5 | 12.5 s | 5/5 |
+| Windows | Scroll the Settings list down 5 wheel notches | 8.1 s | 5/5 | 8.1 s | 5/5 |
+| Windows | Calculator 7 + 8 = | **6.0 s** | 5/5 | 16.1 s | 5/5 |
+| macOS | Calculator 128 × 37 | **5.3 s** | 5/5 | 6.1 s | 5/5 |
+| macOS | Type text into the System Settings search box | **6.4 s** | 5/5 | 8.7 s | 5/5 |
+| macOS | Search in Safari | **9.2 s** | 5/5 | 16.1 s | 5/5 |
+| macOS | Open the Downloads folder in Finder | **5.7 s** | 5/5 | 6.1 s | 5/5 |
+
+Times are medians of 5 runs per task. A run is timed from when the tools are connected until the model finishes its answer, so model response time is included. Both sides used the same model, claude-sonnet-5-6 with effort medium, and the same task prompts. No coordinates were given. The Claude computer use numbers were not measured in the Claude app. They come from an executor built to Anthropic's published computer use tool spec, with the wait and downscaling values of its reference implementation, driven by the same model. Windows was measured on a real Windows 11 x64 PC. macOS was measured in a macOS 26 virtual machine on a Mac, with a 1024×768 screen. The fast-device-use commits measured were dc5b116 on Windows and 5b1781f on macOS. On Windows, the Claude computer use numbers were measured on the same PC on the same day, before the fast-device-use numbers. Windows scrolling differs by less than 0.1 s, so the two are about the same. These results cover only the eight tasks above; they do not mean fast-device-use is faster at every task.
+
 ## Techniques
 
 ![A time axis showing when the screen counts as still after an action. After the tap, new frames arrive; once 0.3 s (0.35 s on Android) pass after the last frame with no new one, the screen counts as still and that frame is returned. On Android, frames that arrive within 0.25 s of the tap are not counted as the result. After 2 s it stops waiting. The time axis is to scale; the frame times are an example.](docs/media/en/settle.gif)
@@ -136,7 +151,7 @@ What each technique saves, where it lives in the code, and the full diagram are 
 
 ### Unverified environments and limitations
 
-- Windows and Linux have not been checked on real desktops. Scrolling, the action indicator, stopping with Esc, voice and iPhone Mirroring have not been checked on real hardware either.
+- Linux has not been checked on a real desktop, and Windows has been checked on one PC with the tasks in the speed comparison above. The action indicator, stopping with Esc, voice and iPhone Mirroring have not been checked on real hardware either.
 - Android 14 and earlier have not been checked.
 - On a cable-connected iPhone, if the screen stays still for more than 0.2 s after typing, the returned screen may not be fully drawn yet. Details are in [docs/IOS.md](docs/IOS.md).
 - While the Android agent runs, other tools that use uiautomator on the same device (Appium, phone-harness and others) do not work, because a device allows only one UiAutomation connection. The agent stops when fast-device-use exits.

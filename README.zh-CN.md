@@ -15,7 +15,7 @@ fast-device-use 是一个远程操作手机和电脑的工具。你可以在浏�
 ## 主要功能
 
 - 在浏览器中查看设备画面，并进行点击、输入文字和发送按键。
-- 让 AI 代理读取画面并操作。按钮可以按名称或画面上的文字查找，不必指定坐标（macOS、Android）。
+- 让 AI 代理读取画面并操作。按钮可以按名称或画面上的文字查找，不必指定坐标（macOS、Android）。Windows 上可按名称查找。
 - 一次调用发送多个操作，并在同一次调用中拿到结果画面。
 - 把操作步骤写成 YAML 场景，之后可以重复执行（macOS）。
 - 在 macOS、Windows 和 Linux（X11）上，AI 操作时会显示 AI 光标、沿窗口边缘流动的颜色，以及只让光标周围保持明亮、把窗口其余部分略微调暗的照明，让人看清它在做什么。默认开启，设置 `FAST_DEVICE_USE_FX=0` 即可关闭。效果由单独的辅助进程绘制，操作不等待效果（以前在 macOS 上每次点击多花 0.22 秒）。这些效果不会出现在 AI 收到的画面中。在 Wayland 和没有合成器的 X11 上不开启。
@@ -26,13 +26,13 @@ fast-device-use 是一个远程操作手机和电脑的工具。你可以在浏�
 | 对象 | 环境要求 | 验证程度 |
 |---|---|---|
 | macOS | 15.0 及以上，Apple Silicon 或 Intel | 已在 Apple Silicon 真机上验证 |
-| Windows | 10、11（x64） | 仅 CI |
+| Windows | 10、11（x64） | 已在一台 Windows 11 实体机上验证 |
 | Linux | x86_64，glibc 2.35 及以上，X11 会话（不支持 Wayland） | 仅 CI |
 | Android | 5.0 及以上，通过 adb 连接 | 已在 Android 15 真机上验证（macOS，USB） |
 | iPhone | Mac 上的 iPhone 镜像 | 未验证 |
 | iPhone | 数据线连接（WebDriverAgent），装有 Xcode 的 macOS | 已在 iPhone XS Max（iOS 18.7.13）真机上验证 ([docs/IOS.md](docs/IOS.md)) |
 
-“已验证”表示在真实设备上运行过；“仅 CI”表示只在 GitHub Actions 运行器上测试过。Windows 和 Linux 不能按名称或文字查找目标，代理需要指定坐标点击。各功能的验证情况和最低版本的依据见 [docs/INSTALL.md](docs/INSTALL.md#简体中文)。在数据线连接的 iPhone 上，已验证点击、韩文和英文输入、滚动、返回、从主屏幕打开应用以及 Safari。在真机上从点击到拿到停稳的画面，5 次中位数为 2.4 秒，这是在一台设备上测得的值。首次准备需要 Mac 上的 Xcode 和你自己的 Apple 账户，构建时这台 iPhone 会登记为该账户的开发设备。
+“已验证”表示在真实设备上运行过；“仅 CI”表示只在 GitHub Actions 运行器上测试过。Windows 通过 UI Automation 按名称查找目标（`FAST_DEVICE_USE_UIA=0` 可关闭）。Linux 不能按名称或文字查找目标，代理需要指定坐标点击。各功能的验证情况和最低版本的依据见 [docs/INSTALL.md](docs/INSTALL.md#简体中文)。在数据线连接的 iPhone 上，已验证点击、韩文和英文输入、滚动、返回、从主屏幕打开应用以及 Safari。在真机上从点击到拿到停稳的画面，5 次中位数为 2.4 秒，这是在一台设备上测得的值。首次准备需要 Mac 上的 Xcode 和你自己的 Apple 账户，构建时这台 iPhone 会登记为该账户的开发设备。
 
 ## 安装
 
@@ -120,6 +120,21 @@ macOS 的 4 项于 2026-12-28 在 Apple M1 上打开一个测试窗口测得。�
 
 测量方法和各阶段耗时见 [docs/ANDROID_BENCHMARK.md](docs/ANDROID_BENCHMARK.md)（韩文）。
 
+### 与 Claude computer use 的速度对比
+
+| 系统 | 任务 | fast-device-use | 成功 | Claude computer use | 成功 |
+|---|---|---:|---:|---:|---:|
+| Windows | 在设置的搜索框中输入文字 | **8.1 秒** | 5/5 | 11.2 秒 | 5/5 |
+| Windows | 从计算器菜单切换到科学型 | **9.0 秒** | 5/5 | 12.5 秒 | 5/5 |
+| Windows | 用滚轮将设置列表向下滚动 5 格 | 8.1 秒 | 5/5 | 8.1 秒 | 5/5 |
+| Windows | 计算器 7 + 8 = | **6.0 秒** | 5/5 | 16.1 秒 | 5/5 |
+| macOS | 计算器 128 × 37 | **5.3 秒** | 5/5 | 6.1 秒 | 5/5 |
+| macOS | 在系统设置的搜索框中输入文字 | **6.4 秒** | 5/5 | 8.7 秒 | 5/5 |
+| macOS | 在 Safari 中搜索 | **9.2 秒** | 5/5 | 16.1 秒 | 5/5 |
+| macOS | 在访达中打开下载文件夹 | **5.7 秒** | 5/5 | 6.1 秒 | 5/5 |
+
+时间为每个任务运行 5 次的作业时间中位数。作业时间从工具连接后算起，到模型给出回答为止，包含模型响应时间。两边使用同一模型 claude-sonnet-5-6（effort medium）和同样的任务描述，均未提供坐标。Claude computer use 的数值不是在 Claude 应用中测得的，而是用按 Anthropic 公开的 computer use 工具规范和参考实现的等待、缩放参数编写的执行器，接入同一模型测得。Windows 在一台 Windows 11 x64 实体 PC 上测量，macOS 在 Mac 上的 macOS 26 虚拟机（屏幕 1024×768）中测量。所测的 fast-device-use 提交在 Windows 上为 dc5b116，在 macOS 上为 5b1781f。Windows 的 Claude computer use 数值是在同一天、同一台 PC 上，先于 fast-device-use 测得的。Windows 滚动的差距不到 0.1 秒，两者基本相同。以上结果仅针对这八项任务，并不表示在所有作业中都更快。
+
 ## 所用技术
 
 ![一条时间轴，说明操作后何时认定画面已静止。点击后新帧陆续到来，最后一帧之后 0.3 秒（Android 为 0.35 秒）内没有新帧，就认定画面已静止并返回该画面。在 Android 上，点击后 0.25 秒内到达的帧不计为结果。超过 2 秒就不再等待。时间轴按实际比例绘制，帧到达时间为示例。](docs/media/zh-CN/settle.gif)
@@ -136,7 +151,7 @@ macOS 的 4 项于 2026-12-28 在 Apple M1 上打开一个测试窗口测得。�
 
 ### 未验证环境与限制事项
 
-- Windows 和 Linux 尚未在真实桌面上验证。滚动、操作提示窗、按 Esc 停止、语音和 iPhone 镜像也没有在真实设备上验证。
+- Linux 尚未在真实桌面上验证，Windows 仅在一台 PC 上用上面速度对比中的任务验证过。操作提示窗、按 Esc 停止、语音和 iPhone 镜像也没有在真实设备上验证。
 - Android 14 及以下尚未验证。
 - 在数据线连接的 iPhone 上，输入文字后画面停顿超过 0.2 秒时，可能拿到尚未画完的画面。详见 [docs/IOS.md](docs/IOS.md)。
 - Android 代理运行期间，同一设备上使用 uiautomator 的其他工具（Appium、phone-harness 等）无法工作，因为设备只允许一个 UiAutomation 连接。退出 fast-device-use 时代理也会一起退出。
