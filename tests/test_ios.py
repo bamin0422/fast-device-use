@@ -292,6 +292,25 @@ class Speed(Base):
             ios.elements(UDID)
             self.assertEqual(len([c for c in self.wda.calls if c[1].startswith("/source")]), n + 1)
 
+    def test_prefetch_skips_app_info_only_below_ios_27(self):
+        asked = []
+
+        def app_info(self):
+            asked.append(1)
+            return "com.apple.Preferences"
+        for major, flag, want in ((18, True, 0), (27, True, 1), (0, True, 1), (18, False, 1)):
+            asked.clear()
+            ios._EL_CACHE.clear()
+            with mock.patch.object(ios, "_relay_state", lambda u: (1, 0.0)), \
+                    mock.patch.object(ios.Wda, "app_info", app_info), \
+                    mock.patch.object(ios.Wda, "os_major", lambda self: major), \
+                    mock.patch.object(ios, "PREFETCH_NO_APPINFO", flag):
+                n = len([c for c in self.wda.calls if c[1].startswith("/source")])
+                ios.prefetch_elements(UDID)
+                ios._PREFETCHING[UDID].join(5)
+                self.assertEqual(len(asked), want, (major, flag))
+                self.assertEqual(len([c for c in self.wda.calls if c[1].startswith("/source")]), n + 1)
+
     def test_no_prefetch_on_home_screen(self):
         with mock.patch.object(ios, "_relay_state", lambda u: (1, 0.0)), \
                 mock.patch.object(ios.Wda, "app_info", lambda self: "com.apple.springboard"):

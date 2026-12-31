@@ -486,6 +486,10 @@ def parse_source(tree: dict) -> list[dict]:
 # 홈 화면과 iOS 27 이상 실기에서는 미리 읽지 않는다(홈 화면에서 /source 를 부르면 WDA 가 끝나는 문제, WDA #1266).
 PREFETCH = os.environ.get("FAST_DEVICE_USE_IOS_PREFETCH", "1") != "0"
 HOME_BUNDLES = {"com.apple.springboard"}
+# 미리 읽기 전에 앞 앱을 묻는 호출(/wda/activeAppInfo, 약 0.2초)은 홈 화면에서 /source 를 부르지 않으려고 둔 것이다.
+# 그 문제(WDA #1266)는 iOS 27 이상에서만 보고되었고, iOS 18.7 실기는 홈 화면에서 /source 로 앱을 열었다(docs/IOS.md).
+# 켜면 iOS 판을 알고 27 미만일 때만 그 호출을 건너뛴다. 판을 모르면(0) 건너뛰지 않는다. 기본은 끔.
+PREFETCH_NO_APPINFO = os.environ.get("FAST_DEVICE_USE_IOS_PREFETCH_NO_APPINFO", "0") != "0"
 _EL_CACHE: dict[str, dict] = {}     # udid → {"els", "seq", "at"}
 _LAST_ROOT: dict[str, str] = {}     # udid → 마지막으로 읽은 트리의 앱 이름(홈 화면 판정)
 _PREFETCHING: dict[str, threading.Thread] = {}
@@ -641,7 +645,9 @@ def prefetch_elements(udid: str) -> None:
 
     def run():
         try:
-            info = client(udid).app_info()
+            c = client(udid)
+            skip = PREFETCH_NO_APPINFO and 0 < c.os_major() < 27
+            info = "" if skip else c.app_info()
             if info in HOME_BUNDLES:
                 _LAST_ROOT[udid] = "SpringBoard"
                 return
