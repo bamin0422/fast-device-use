@@ -281,3 +281,72 @@ def is_top(window_id: int, x: float, y: float) -> bool:
         except error.XError:
             return False
         return False
+
+
+# ---- 클립보드 주인 바뀜(조작 신호) ------------------------------------------------
+# Ctrl+C 처럼 화면이 바뀌지 않는 조작도 앱이 받았는지 알 수 있다. XFixes 의 SetSelectionOwnerNotify 를 받는다.
+
+_SEL_THREAD: threading.Thread | None = None
+
+
+def selection_pid(dpy, owner) -> int | None:
+    """클립보드 주인 창의 프로그램. X-Resource 확장으로 그 창을 만든 클라이언트의 pid 를 묻고, 없으면 주인 창이나
+    WM_CLIENT_LEADER 의 _NET_WM_PID 를 읽는다. 모르면 None(부르는 쪽이 신호를 버린다)."""
+    try:
+        if dpy.has_extension("X-Resource"):
+            from Xlib.ext import res
+            ids = dpy.res_query_client_ids([{"client": owner.id, "mask": res.LocalClientPIDMask}]).ids
+            for i in ids:
+                if i.spec.mask & res.LocalClientPIDMask and len(i.value):
+                    return int(i.value[0])
+        pid_atom = dpy.intern_atom("_NET_WM_PID")
+        p = owner.get_full_property(pid_atom, X.AnyPropertyType)
+        if p is None or not len(p.value):
+            lead = owner.get_full_property(dpy.intern_atom("WM_CLIENT_LEADER"), X.AnyPropertyType)
+            if not lead or not len(lead.value):
+                return None
+            p = dpy.create_resource_object("window", int(lead.value[0])).get_full_property(pid_atom, X.AnyPropertyType)
+        return int(p.value[0]) if p is not None and len(p.value) else None
+    except error.XError:
+        return None
+
+
+_SEL_FAILED = [float("-inf")]  # 듣기를 띄우지 못한 시각. RETRY 동안 다시 띄우지 않는다
+
+
+def watch_selection(notify) -> threading.Thread:
+    """클립보드 주인이 바뀌면 notify(pid 또는 None, 시각, "clipboard"). 한 번만 띄운다."""
+    global _SEL_THREAD
+
+    def run():
+        dpy = None
+        try:
+            dpy = display.Display()  # 요청 스레드와 따로 쓰는 연결(next_event 가 막고 기다린다)
+            if not dpy.has_extension("XFIXES"):
+                _SEL_FAILED[0] = time.monotonic()
+                return
+            from Xlib.ext import xfixes
+            dpy.xfixes_query_version()
+            root = dpy.screen().root
+            dpy.xfixes_select_selection_input(root, dpy.intern_atom("CLIPBOARD"),
+                                              xfixes.XFixesSetSelectionOwnerNotifyMask)
+            while True:
+                ev = dpy.next_event()
+                at = time.perf_counter()
+                if isinstance(ev, xfixes.SetSelectionOwnerNotify):
+                    owner = ev.owner  # 주인이 없어졌으면 id 0
+                    notify(selection_pid(dpy, owner) if getattr(owner, "id", owner) else None, at, "clipboard")
+        except Exception:  # noqa: BLE001 - 신호가 없으면 2초 상한으로 기다리는 예전 동작이 된다
+            _SEL_FAILED[0] = time.monotonic()
+        finally:
+            if dpy is not None:
+                try:
+                    dpy.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    with _LOCK:
+        if (_SEL_THREAD is None or not _SEL_THREAD.is_alive()) and time.monotonic() - _SEL_FAILED[0] > 60:
+            _SEL_THREAD = threading.Thread(target=run, name="fdu-x11-selection", daemon=True)
+            _SEL_THREAD.start()
+        return _SEL_THREAD

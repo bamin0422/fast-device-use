@@ -40,6 +40,20 @@ QUIET_S = 0.3          # 스트림: 마지막 프레임 뒤 이만큼 새 프레
 # 조작 묶음 시작부터 마지막 단계 뒤 SETTLE_MAX_S + 0.5초까지의 변화는 조작의 결과일 수 있어 세지 않는다.
 # 조작을 쉬지 않고 이어 가면 조작 밖 프레임이 드물어지므로, 한 번 본 시계는 넉넉히 30초 기억한다.
 BUSY_S = float(os.environ.get("FAST_DEVICE_USE_BUSY_S", "30"))
+# 앱이 조작을 받았다는 플랫폼 신호(Linux: 입력란 글자 바뀜·커서 이동·포커스, 클립보드 주인 바뀜). 화면이 거의 바뀌지
+# 않는 조작은 이 신호가 오면 EVENT_QUIET_S 동안 화면이 더 바뀌지 않는지만 보고 끝낸다(2초 상한까지 기다리지 않는다).
+# 그 사이 화면이 바뀌면 보통 판정으로 넘어간다. 끄기: FAST_DEVICE_USE_ACTION_EVENTS=0.
+# 신호 종류마다 조용히 볼 시간이 다르다. 클립보드(Ctrl+C)는 화면이 원래 바뀌지 않는다. 입력란 포커스·글자·커서 뒤에는
+# 자동완성처럼 조금 늦게 뜨는 화면이 있을 수 있어 더 본다. 1.2초는 조작 뒤 1초 늦게 바뀌는 화면까지 잡는 값이다
+# (0.6초로 두면 그런 화면을 놓쳤다). 조작 끝에서 EVENT_WINDOW_S 안에 온 신호만 센다.
+ACTION_EVENTS = os.environ.get("FAST_DEVICE_USE_ACTION_EVENTS", "1") != "0"
+EVENT_QUIET_S = float(os.environ.get("FAST_DEVICE_USE_EVENT_QUIET_S", "1.2"))
+EVENT_QUIET_CLIPBOARD_S = float(os.environ.get("FAST_DEVICE_USE_EVENT_QUIET_CLIPBOARD_S", "0.3"))
+EVENT_WINDOW_S = float(os.environ.get("FAST_DEVICE_USE_EVENT_WINDOW_S", "0.5"))
+
+
+def event_quiet(kind: str) -> float:
+    return EVENT_QUIET_CLIPBOARD_S if kind == "clipboard" else EVENT_QUIET_S
 STREAM_LAG_S = 0.15    # 스트림: 기준 시각 뒤 이만큼 지나도록 프레임이 없으면 그 사이 바뀐 것이 없다고 본다
 ANDROID_STREAM = os.environ.get("FAST_DEVICE_USE_ANDROID_STREAM", "1") != "0"
 ANDROID_LAG_S = 0.25   # Android 연속 화면: 기기 인코딩·USB·디코딩 지연을 넉넉히 잡은 값
@@ -148,6 +162,8 @@ class Relay:
         self._last_gray = None           # Android 연속 화면: 직전에 받은 프레임의 축소 흑백(프레임 사이 움직임)
         self.motions: deque[settle.Motion] = deque(maxlen=600)  # Android 연속 화면: 프레임마다의 움직임(멈춤 판정)
         self.settle_info: dict = {}      # 마지막 settled 판정의 근거(Q, 계속 움직이는 영역)
+        self.event_at = float("-inf")    # 앱이 조작을 받았다는 플랫폼 신호의 마지막 시각(note_app_change)
+        self.event_kind = ""
         self.restarts = 0                # Android 연속 화면: 끊겨서 다시 띄운 횟수
         self.last_break: str | None = None  # 마지막으로 끊긴 이유(디코더·adb 종료 코드와 메시지)
         self._breaks: deque[float] = deque()
@@ -243,6 +259,12 @@ class Relay:
         if not (start - 0.05 <= checked_at <= end + SETTLE_MAX_S + 0.5):
             self._tile_seen[hot] = checked_at
         return bool((hot & ~busy).any())
+
+    def note_event(self, at: float, kind: str) -> None:
+        with self._cond:
+            if at > self.event_at:
+                self.event_at, self.event_kind = at, kind
+                self._cond.notify_all()
 
     def busy_tiles(self) -> np.ndarray | None:
         with self._cond:
@@ -536,6 +558,9 @@ class Relay:
                 after_end = f is not None and (f.mono >= end or self._stream_quiet_since(end, now))
                 changed = self.changed_at >= start
                 wake = 0.05  # 새 프레임이 오면 그 전에 깨어난다(notify)
+                ev_done = float("inf")  # 플랫폼 신호를 받았으면, 화면 변화 없이 끝낼 수 있는 시각
+                if ACTION_EVENTS and start > float("-inf") and start <= self.event_at <= end + EVENT_WINDOW_S:
+                    ev_done = max(self.event_at, end) + event_quiet(self.event_kind)
                 if changed and not after_end and self.mode != "poll":
                     wake = min(wake, end + self.lag - now)
                 if changed and after_end:
@@ -560,11 +585,18 @@ class Relay:
                         self.checked > max(self.first_at, self.changed_at) if self.mode == "poll"
                         else now - self.latest_at >= QUIET_S):
                     return f, "no_baseline"
+                elif after_end and now >= ev_done and (
+                        self.checked >= ev_done if self.mode == "poll" else now - self.latest_at >= QUIET_S):
+                    # 화면은 (거의) 그대로이고 앱이 조작을 받았다. 신호 뒤 조용히 볼 시간이 지나 시작한 캡처까지 바뀌지 않았다
+                    self.settle_info = {"event": self.event_kind}
+                    return f, "changed_event"
                 elif now >= deadline:
                     if after_end:
                         return f, "unchanged"
                     if now >= deadline + FIRST_S:  # 조작 뒤 캡처가 하나도 끝나지 않음(느린 adb 등)
                         return None, "조작 뒤 relay 프레임을 받지 못했습니다"
+                if ev_done > now:
+                    wake = min(wake, ev_done - now)
                 # 멈춤 판정은 Q가 끝나는 그 시각에 다시 본다(0.05초마다 보면 평균 25ms 늦다). docs/PERFORMANCE_RESEARCH.md 6.1절
                 self._cond.wait(max(0.001, wake if now >= deadline else min(wake, deadline - now)))
 
@@ -639,7 +671,11 @@ def use(win: dict) -> tuple[Relay | None, str | None]:
             r = Relay(win, mode=mode)
             r.note = note
         _RELAYS[k] = r.start()
-        return r, None
+    if not win.get("serial") and win.get("platform") != "ios":
+        watch = getattr(driver, "watch_changes", None)  # Linux: 앱이 조작을 받았다는 신호(_atspi, _x11)
+        if watch is not None:
+            watch(note_app_change, watched_pid)
+    return r, None
 
 
 def breaks(key: tuple) -> int:
@@ -694,6 +730,24 @@ def note_action(win: dict) -> float:
         r.touch()
         r.kick(t)
     return t
+
+
+def note_app_change(pid: int | None, at: float, kind: str) -> None:
+    """앱(pid)이 조작을 받았다는 플랫폼 신호. 그 앱 창의 relay 가 조작 결과를 기다리는 중이면 기다림을 줄인다.
+    pid 를 모르는 신호는 버린다(다른 프로그램의 클립보드 관리자 등을 조작 결과로 세지 않도록).
+    조작 묶음 밖에서 온 신호는 settled 가 쓰지 않는다."""
+    if not ACTION_EVENTS or pid is None:
+        return
+    with _LOCK:
+        targets = [r for r in _RELAYS.values() if not r.win.get("serial") and r.win.get("pid") == pid]
+    for r in targets:
+        r.note_event(at, kind)
+
+
+def watched_pid(pid: int | None) -> bool:
+    """그 pid 의 데스크톱 relay 가 돌고 있는가. 신호를 듣는 쪽이 상관없는 앱의 신호를 일찍 버리는 데 쓴다."""
+    with _LOCK:
+        return any(r.win.get("pid") == pid and not r.win.get("serial") for r in _RELAYS.values())
 
 
 def busy_tiles(win: dict) -> np.ndarray | None:

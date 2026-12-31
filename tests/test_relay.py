@@ -72,6 +72,7 @@ class Base(unittest.TestCase):
         self.patch(driver, "window_title", return_value="doc")
         self.patch(driver, "list_windows", return_value=[WIN, WIN2])
         self.patch(safety, "overlay_start")
+        self.patch(driver, "watch_changes", create=True, new=None)  # 진짜 접근성 버스·X 서버를 듣지 않는다
         self.addCleanup(relay.stop_all)
         observe.OBSERVER.reported = observe.OBSERVER.latest = None
 
@@ -261,6 +262,132 @@ class SmallChange(Base):
         self.assertEqual(len(out), 3)  # 결과 JSON, 관찰 JSON, 바뀐 곳 이미지
         x0, y0, x1, y1 = head["changed_bbox"]
         self.assertTrue(x0 <= 400 and y0 <= 400 and x1 >= 416 and y1 >= 416 and x1 - x0 <= 64, head["changed_bbox"])
+
+
+class ActionEvents(Base):
+    """앱이 조작을 받았다는 신호(relay.note_app_change)가 오면, 화면이 거의 그대로인 조작도 2초 상한까지 기다리지 않는다.
+    신호 뒤에도 화면이 바뀌면 그 화면을 결과로 돌려준다(늦은 변화를 놓치지 않는다)."""
+
+    def ready(self):
+        r, _ = relay.use(WIN)
+        r.current(float("-inf"))
+        return r
+
+    def test_signal_ends_the_wait_for_a_caret_only_action(self):
+        r = self.ready()
+        start = relay.begin_action(WIN)
+        end = relay.note_action(WIN)
+        relay.note_app_change(WIN["pid"], time.perf_counter(), "caret")
+        _, state = r.settled(start, end, 2.0)
+        took = time.perf_counter() - end
+        self.assertEqual(state, "changed_event")
+        self.assertEqual(r.settle_info, {"event": "caret"})
+        self.assertGreaterEqual(took, relay.EVENT_QUIET_S)
+        self.assertLess(took, relay.EVENT_QUIET_S + 0.4)
+        self.assertLess(took, 1.5)  # 2초 상한까지 기다리지 않는다
+
+    def test_change_soon_after_the_signal_is_returned(self):
+        r = self.ready()
+        start = relay.begin_action(WIN)
+        end = relay.note_action(WIN)
+        relay.note_app_change(WIN["pid"], time.perf_counter(), "focus")
+        self.screen.change(7, "red", delay=relay.EVENT_QUIET_S / 2)  # 신호 뒤 늦게 그려지는 화면
+        f, state = r.settled(start, end, 2.0)
+        self.assertEqual(state, "changed")
+        self.assertEqual(color_of(f), (255, 0, 0))
+
+    def test_change_a_second_after_a_focus_signal_is_returned(self):
+        r = self.ready()
+        start = relay.begin_action(WIN)
+        end = relay.note_action(WIN)
+        relay.note_app_change(WIN["pid"], time.perf_counter(), "focus")
+        self.screen.change(7, "red", delay=1.0)  # 입력란을 누르고 1초 뒤에 바뀌는 화면
+        f, state = r.settled(start, end, 2.0)
+        self.assertEqual(state, "changed")
+        self.assertEqual(color_of(f), (255, 0, 0))
+
+    def test_late_change_without_a_signal_is_still_caught(self):
+        r = self.ready()
+        start = relay.begin_action(WIN)
+        end = relay.note_action(WIN)
+        self.screen.change(7, "red", delay=0.9)
+        f, state = r.settled(start, end, 2.0)
+        self.assertEqual(state, "changed")
+        self.assertEqual(color_of(f), (255, 0, 0))
+
+    def test_signals_from_before_the_action_or_other_apps_are_ignored(self):
+        r = self.ready()
+        relay.note_app_change(WIN["pid"], time.perf_counter(), "caret")  # 조작 전
+        time.sleep(0.01)
+        start = relay.begin_action(WIN)
+        end = relay.note_action(WIN)
+        relay.note_app_change(WIN["pid"] + 1, time.perf_counter(), "caret")  # 다른 앱(예: 패널 시계)
+        _, state = r.settled(start, end, 0.7)
+        self.assertEqual(state, "unchanged")
+
+    def test_unknown_owner_is_ignored(self):
+        r = self.ready()
+        start = relay.begin_action(WIN)
+        end = relay.note_action(WIN)
+        relay.note_app_change(None, time.perf_counter(), "clipboard")  # 다른 프로그램(클립보드 관리자 등)일 수 있다
+        _, state = r.settled(start, end, 0.7)
+        self.assertEqual(state, "unchanged")
+
+    def test_clipboard_signal_ends_sooner(self):
+        r = self.ready()
+        start = relay.begin_action(WIN)
+        end = relay.note_action(WIN)
+        relay.note_app_change(WIN["pid"], time.perf_counter(), "clipboard")
+        _, state = r.settled(start, end, 2.0)
+        self.assertEqual(state, "changed_event")
+        self.assertLess(time.perf_counter() - end, relay.EVENT_QUIET_CLIPBOARD_S + 0.3)
+
+    def test_signal_long_after_the_action_is_ignored(self):
+        r = self.ready()
+        start = relay.begin_action(WIN)
+        end = relay.note_action(WIN)
+        threading.Timer(relay.EVENT_WINDOW_S + 0.2,
+                        lambda: relay.note_app_change(WIN["pid"], time.perf_counter(), "text")).start()
+        _, state = r.settled(start, end, 1.2)  # 앱이 스스로 입력란을 바꾼 것(자동 저장 등)은 조작 결과가 아니다
+        self.assertEqual(state, "unchanged")
+
+    def test_debounced_popup_after_typing_is_caught(self):
+        r = self.ready()
+        start = relay.begin_action(WIN)
+        end = relay.note_action(WIN)
+        relay.note_app_change(WIN["pid"], time.perf_counter(), "text")
+        self.screen.change(7, "red", delay=0.4)  # 0.3~0.5초 디바운스 뒤에 뜨는 자동완성 목록
+        f, state = r.settled(start, end, 2.0)
+        self.assertEqual(state, "changed")
+        self.assertEqual(color_of(f), (255, 0, 0))
+
+    def test_switch_turns_it_off(self):
+        r = self.ready()
+        with mock.patch.object(relay, "ACTION_EVENTS", False):
+            start = relay.begin_action(WIN)
+            end = relay.note_action(WIN)
+            relay.note_app_change(WIN["pid"], time.perf_counter(), "caret")
+            _, state = r.settled(start, end, 0.7)
+        self.assertEqual(state, "unchanged")
+
+    def test_act_reports_the_signal(self):
+        server.observe(window_id=7)
+        threading.Timer(0.05, lambda: relay.note_app_change(WIN["pid"], time.perf_counter(), "text")).start()
+        t = time.perf_counter()
+        out = server.act([{"wait": 0}], window_id=7, observe=True, settle_timeout=2)
+        head = json.loads(out[1])
+        self.assertTrue(head["changed_after_action"])
+        self.assertEqual(head["relay"]["state"], "changed_event")
+        self.assertIn("신호", head["note"])
+        self.assertLess(time.perf_counter() - t, 1.5)
+
+    def test_use_starts_the_platform_watcher(self):
+        seen = []
+        with mock.patch.object(driver, "watch_changes", create=True, new=lambda *a: seen.append(a)):
+            relay.use(WIN)
+        self.assertEqual(seen, [(relay.note_app_change, relay.watched_pid)])
+        self.assertTrue(relay.watched_pid(WIN["pid"]))
+        self.assertFalse(relay.watched_pid(WIN["pid"] + 1))
 
 
 class Fallback(Base):

@@ -25,7 +25,8 @@ OUT = ROOT / "dist" / "release"
 FX = ["fast_device_use.fx_host", "fast_device_use.fx_paint", "numpy.ctypeslib"]
 BACKENDS = {
     "linux": ["pynput.keyboard._xorg", "pynput.mouse._xorg", "pynput._util.xorg", "pynput._util.xorg_keysyms",
-              "Xlib.ext.xtest", "Xlib.ext.shape", *FX, "fast_device_use.fx_x11"],
+              "Xlib.ext.xtest", "Xlib.ext.shape", "Xlib.ext.xfixes", "Xlib.ext.res", "jeepney.io.blocking",  # xfixes·jeepney: 조작 신호와 AT-SPI
+              *FX, "fast_device_use.fx_x11"],
     "win32": ["pynput.keyboard._win32", "pynput.mouse._win32", "pynput._util.win32", "pynput._util.win32_vks",
               *FX, "fast_device_use.fx_win"],
     "darwin": [],  # macOS 는 pynput 을 쓰지 않고 Quartz·AppKit 을 정적으로 import 한다
