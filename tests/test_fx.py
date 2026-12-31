@@ -340,6 +340,17 @@ class Host(unittest.TestCase):
             self.assertTrue(self.h.handle(m))
             self.h.tick()
 
+    def test_huge_or_odd_window_numbers_are_clipped(self):
+        # 틀린 좌표로 큰 그림을 만들어 메모리를 다 쓰지 않는다. 32비트 밖 창 번호는 쓰지 않는다
+        self.h.handle({"k": "frame", "wid": 2**70, "x0": -1e12, "y0": 0, "x1": 1e12, "y1": 1e9})
+        self.assertEqual(self.h.wid, 0)
+        x, y, w, h = self.h.rect
+        self.assertEqual((x, y), (-fx_host.MAX_COORD, 0))
+        self.assertLessEqual(max(w, h), fx_host.MAX_SIDE)
+        self.h.handle({"k": "frame", "wid": -5, "x0": 10, "y0": 10, "x1": 5, "y1": 50})  # 뒤집힌 사각형은 버린다
+        self.assertEqual(self.h.wid, 0)
+        self.assertEqual(self.h.rect, (x, y, w, h))
+
     def test_mac_only_commands_are_ignored_and_quit_stops(self):
         for m in ({"k": "focus", "x0": 0, "y0": 0, "x1": 5, "y1": 5}, {"k": "unfocus"}, {"k": "step", "text": "a"}):
             self.assertTrue(self.h.handle(m))
@@ -412,7 +423,9 @@ class Sender(unittest.TestCase):
             self.assertIsNone(fx._command())
         with mock.patch.object(fx.sys, "platform", "linux"), \
                 mock.patch.dict(os.environ, {**env, "DISPLAY": ":0"}, clear=True):
-            self.assertEqual(fx._command()[-1], "fx")
+            cmd = fx._command()
+            self.assertEqual(cmd[-1], "fx")
+            self.assertIn("-P", cmd[:cmd.index("-m")])  # 현재 폴더의 같은 이름 패키지가 대신 실행되지 않게
 
     def test_helper_entry_answers_probe(self):
         # 그릴 수 있든 없든 --probe 는 JSON 한 줄로 답한다(macOS 는 scu_fx 가 그리므로 못 한다고 답한다)

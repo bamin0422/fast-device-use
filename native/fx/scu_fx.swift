@@ -568,9 +568,14 @@ final class FX {
             frameWid = CGWindowID((m["wid"] as? NSNumber)?.uint32Value ?? 0)
             unframeAt = nil
             frameAt = Date()
-            let g = (frameWid != 0 ? windowBounds(frameWid) : nil)
+            // 틀린 좌표로 큰 층을 만들지 않게 화면 좌표 상한(±32768, 한 변 16384) 안으로 자른다(fx_host 와 같다)
+            let g0 = (frameWid != 0 ? windowBounds(frameWid) : nil)
                 ?? CGRect(x: d("x0"), y: d("y0"), width: d("x1") - d("x0"), height: d("y1") - d("y0"))
-            if g.width > 1 && g.height > 1 { placeFrame(g) }
+            if g0.width > 1 && g0.height > 1 {  // 너비·높이가 음수인 사각형은 뒤집지 않고 버린다
+                var g = g0.intersection(CGRect(x: -32768, y: -32768, width: 65536, height: 65536))
+                g.size = CGSize(width: min(g.width, 16384), height: min(g.height, 16384))
+                if !g.isNull && g.width > 1 && g.height > 1 { placeFrame(g) }
+            }
         case "unframe":
             let after = (m["after"] as? Double) ?? 0
             if after <= 0 { clearFrame() } else { unframeAt = Date().addingTimeInterval(after) }
