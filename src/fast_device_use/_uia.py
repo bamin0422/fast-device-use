@@ -45,9 +45,16 @@ _failed: list[str] = []
 
 def _serve() -> None:
     try:
+        import sys
+        if "comtypes" not in sys.modules:
+            sys.coinit_flags = 0  # comtypes 는 가져오는 스레드를 초기화한다. 이 스레드를 MTA 로 둔다
         import comtypes
         import comtypes.client
-        comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+        try:
+            comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)  # 다른 곳에서 comtypes 를 먼저 가져온 경우
+        except OSError as e:
+            if e.winerror != -2147417850:  # RPC_E_CHANGED_MODE: 이미 초기화된 스레드
+                raise
         comtypes.client.GetModule("UIAutomationCore.dll")
         from comtypes.gen import UIAutomationClient as U
         uia = comtypes.client.CreateObject(U.CUIAutomation, interface=U.IUIAutomation)
