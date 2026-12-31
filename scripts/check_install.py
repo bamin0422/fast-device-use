@@ -9,6 +9,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 
 def main() -> None:
@@ -16,6 +17,9 @@ def main() -> None:
     run = lambda *a: subprocess.run([exe, *a], capture_output=True, text=True, encoding="utf-8", timeout=120, check=True)
     print("version", run("--version").stdout.strip())
     print("devices", len(json.loads(run("devices").stdout)))
+    dex = list(Path(exe).resolve().parent.rglob("fdu_paste.dex"))  # Android 비 ASCII 입력 도우미
+    assert dex and dex[0].read_bytes()[:4] == b"dex\n", "fdu_paste.dex 가 설치본에 없습니다"
+    print("android paste helper", dex[0].stat().st_size)
 
     server = subprocess.Popen([exe, "serve"], stdout=subprocess.PIPE, text=True, encoding="utf-8")
     try:

@@ -30,6 +30,8 @@ def main() -> None:
             "--specpath", str(ROOT / "dist" / "build"), "--paths", str(ROOT / "src"),
             "--collect-submodules", "fast_device_use",
             "--add-data", f"{ROOT / 'src' / 'fast_device_use' / 'viewer.html'}{os.pathsep}fast_device_use",
+            # Android 비 ASCII 입력 도우미. dex 는 OS 와 무관한 파일이라 네 배포본에 같은 것이 들어간다.
+            "--add-data", f"{ROOT / 'src' / 'fast_device_use' / 'fdu_paste.dex'}{os.pathsep}fast_device_use",
             "--add-data", f"{ROOT / 'LICENSE'}{os.pathsep}.",
             "--add-data", f"{ROOT / 'docs' / 'THIRD_PARTY.md'}{os.pathsep}."]
     if sys.platform == "darwin":
