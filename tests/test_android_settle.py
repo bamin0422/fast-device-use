@@ -44,6 +44,7 @@ class Pending(unittest.TestCase):
 class Follow(unittest.TestCase):
     def test_settled_answer_is_kept_without_a_pending_click(self):
         r = mock.Mock()
+        r.content_at = float("inf")  # 전환 이벤트 뒤 화면이 이미 relay 에 있다
         out = android_settle.follow("S1", r, "frame", "changed", events=lambda s: {"since_ms": 900, "events": [[CLICK, 5], [WIN_STATE, 50]]})
         self.assertEqual(out, ("frame", "changed", {}))
         r.settled.assert_not_called()
@@ -93,11 +94,44 @@ class LateTransition(tr.AndroidStream):
             ev = [[CLICK, 300]]
             if time.perf_counter() >= t_next:
                 ev.append([WIN_STATE, 1000])
-            return {"ok": True, "since_ms": min(since, 900), "events": ev}  # 클릭 뒤 0.7초 안에 전환이 시작된다
+            return {"ok": True, "since_ms": since, "events": ev}  # 클릭 뒤 0.7초 안에 전환이 시작된다
 
         f, state = r.settled(start, end, 2.0)
         f, state, info = android_settle.follow("S1", r, f, state, events=events)
         self.assertEqual((state, info["hint"]), ("changed", "transition"))
+        self.assertEqual(tr.color_of(f), (255, 255, 255))
+
+    def test_transition_event_before_the_pixels_still_waits_for_them(self):
+        """실기 15:48: 첫 확인 때 창 전환 이벤트가 이미 와 있었으나 화면은 전환 전이었다(1.5초 뒤와 48% 다름)."""
+        r, start, end = self.setup_timeline()
+
+        def events(serial):
+            since = round((time.perf_counter() - start) * 1000)
+            return {"ok": True, "since_ms": since, "events": [[CLICK, 300], [WIN_STATE, 600]] if since >= 600 else [[CLICK, 300]]}
+
+        f, state = r.settled(start, end, 2.0)
+        while time.perf_counter() - start < 0.65:  # 첫 답이 전환 이벤트 뒤에 나온 경우를 만든다
+            time.sleep(0.01)
+        f, state, info = android_settle.follow("S1", r, f, state, events=events)
+        self.assertEqual(info["hint"], "transition")
+        self.assertEqual(tr.color_of(f), (255, 255, 255))
+
+    def test_scroll_that_pauses_is_followed_to_the_end(self):
+        (self.dir / "s1").write_bytes(tr.raw_frame("gray", 2))
+        (self.dir / "s2").write_bytes(tr.raw_frame("white", 3))
+        self.decoder(f"cat '{self.dir / 'f1'}'\nsleep 0.2\ncat '{self.dir / 's1'}'\nsleep 0.5\n"
+                     f"cat '{self.dir / 's2'}'\nwhile read -r line; do :; done\n")
+        r, _ = relay.use(tr.AWIN)
+        r.current(float("-inf"))
+        start = relay.begin_action(tr.AWIN)
+        end = relay.note_action(tr.AWIN)
+
+        def events(serial):
+            since = round((time.perf_counter() - start) * 1000)
+            return {"ok": True, "since_ms": since, "events": [[0x1000, t] for t in range(100, min(since, 750), 100)]}
+
+        f, state = r.settled(start, end, 2.0)
+        f, state, info = android_settle.follow("S1", r, f, state, events=events)
         self.assertEqual(tr.color_of(f), (255, 255, 255))
 
     def test_observe_reports_the_hint(self):
