@@ -18,7 +18,7 @@ Image tokens are the units a model counts when it reads an image. Larger images 
 - Lets an AI agent read the screen and operate it. Buttons can be found by name or by the text on screen instead of coordinates (macOS, Android).
 - Sends several actions in one call and returns the resulting screen from the same call.
 - Replays a sequence of actions written as a YAML scenario (macOS).
-- On macOS, an AI cursor, click ripples and a glow around the window show what the AI is doing. They are on by default, and `FAST_DEVICE_USE_FX=0` turns them off. Each click takes 0.22 s longer, and the effects do not appear in the screen the AI receives.
+- On macOS, Windows and Linux (X11), an AI cursor, click ripples and a glow around the window show what the AI is doing. They are on by default, and `FAST_DEVICE_USE_FX=0` turns them off. A separate helper process draws them, so actions do not wait for the effects (a click used to take 0.22 s longer on macOS). The effects do not appear in the screen the AI receives. On Wayland, and on X11 without a compositor, they stay off.
 - Can be used directly from Python. See [docs/USAGE.md](docs/USAGE.md#english).
 
 ## Supported platforms
