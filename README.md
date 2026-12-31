@@ -96,20 +96,8 @@ fast-device-use was compared with other tools by giving each the same tasks on t
 
 ### Android
 
-![Bar chart comparing five ways of driving four tasks in the Settings app on an Android emulator. Time for all four tasks: fast-device-use 30.3 s, mobile-mcp 23.5 s, appium-mcp 24.0 s, uiautomator2 23.8 s, and a screencap after every step 22.1 s. Successes out of 20: 9, 16, 18, 15 and 14. Estimated image tokens sent to the model: 5,197, 30,240, 66,465, 107,821 and 11,816. Bars are to scale.](docs/media/en/compare-android.gif)
-
-<!-- compare-android: must match docs/motion/src/data.json -->
-| Tool | Time for all four tasks | Successes out of 20 | Tool calls | Image tokens sent (estimate) |
-|---|---|---|---|---|
-| fast-device-use 0.3.0 | 30.3 s | 9 | 8 | 5,197 |
-| mobile-mcp 1.0.25 | 23.5 s | 16 | 60 | 30,240 |
-| appium-mcp 3.27.0 | 24.0 s | 18 | 58 | 66,465 |
-| uiautomator2 3.17.0 | 23.8 s | 15 | 81 | 107,821 |
-| `adb screencap` after every step | 22.1 s | 14 | 16 | 11,816 |
-
-Measured on 2026-12-31 on an Android 15 emulator, not on a real phone; real phone numbers will be measured again and listed separately. Each tool ran four tasks in the Settings app five times, alternating with the others: typing a search, opening a menu, scrolling a list and a four-step walk through menus. The load average of the Mac was 25 to 136 during the runs. A step ends when the settled screen after the action has been received. Tools that do not wait for the result were polled with their own screenshot call until the screen had not changed for 0.35 s, and every one of those calls and images is counted. The screenshot-after-every-step baseline follows Anthropic's computer use example: wait 2 s after the action, then take one screenshot. A run fails when a returned screen differs from the screen 1.5 s later by more than 2% or the expected screen was not reached.
-
-Under these conditions fast-device-use made the fewest calls and sent the fewest image tokens, but it was the slowest and failed most often. Most failures were screens returned while still changing, because the continuous screen did not settle within 2 s after the tap. Finding a target by text took about 2 s per step, and typing the search took 7 to 9 s. If the other tools sent only the last screenshot of each step to the model, mobile-mcp would send 5,040 tokens, fewer than fast-device-use.
+<!-- compare-android: numbers measured again on a real phone go here, with the chart; they must match docs/motion/src/data.json -->
+Numbers measured again on a real phone will go here. The earlier run on an Android 15 emulator was taken while the Mac's load average was 25 to 136, so it is not shown here. Its numbers, its conditions and the items where fast-device-use lost are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md#english).
 
 ### macOS
 

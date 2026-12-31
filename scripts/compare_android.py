@@ -30,6 +30,23 @@ or more (--summary also prints the count at 0.4%; parts that load late, such as 
 0.6-1.1% of the screen on every tool). Times are medians over runs that completed every step, successful or not.
 Model response time is not included anywhere. The load average of the host is recorded with every run.
 
+fast-device-use runs twice: with its defaults ("fast-device-use") and with FAST_DEVICE_USE_ANDROID_TEXT=ocr
+("fast-device-use-ocr"). When one of its steps hands back a wrong screen, --summary splits the cause in two:
+  reported moving   the tool answered changed_unsettled, i.e. it said the screen was still changing
+  claimed settled   the tool answered changed, changed_moving, unchanged or no_baseline for a wrong screen
+
+Before every task the runner waits while the host's 1-minute load average is above --max-load (default: twice
+the CPU count), checking every 15 s for up to --max-wait seconds (default 300). A task that still starts above
+the limit is recorded with "load_gate": "timeout" so it can be told apart. If the device shows its lock screen
+the runner waits for a person to unlock it (it never unlocks the device itself) and stops after --max-wait.
+The installed package list is compared before and after the measurement; a new package stops the run.
+
+--profile FILE replaces the Settings task list for a device whose labels differ from a Pixel in English:
+  {"settings": "com.android.settings/.Settings", "reset_pkgs": [...], "swipe": [x0, y0, x1, y1],
+   "tasks": {"search": [["tap", "Search", ["..."]], ["type", "wifi", ["Wi-Fi"]]], ...}}
+--check runs every task once with the screenshot baseline and prints what it saw, without recording.
+--resume skips (round, tool) pairs that already have all their tasks in --out.
+
 Tool locations come from environment variables so nothing here depends on one machine:
   FDU_BIN          fast-device-use executable (release build)
   MOBILE_MCP_JS    @mobilenext/mobile-mcp lib/index.js
@@ -75,6 +92,8 @@ SWIPE = (540, 1800, 540, 900)  # the same 900 px upward drag for every tool that
 SETTLE_POLL_TIMEOUT = 10.0
 QUIET_S = 0.35  # a polled screen counts as settled once it has not changed for this long (fast-device-use's Android value)
 CU_DELAY = 2.0  # anthropic-quickstarts computer-use-demo: _screenshot_delay = 2.0
+MAX_LOAD = 2.0 * (os.cpu_count() or 4)
+MAX_WAIT = 300.0
 
 
 def adb(*args, binary=False, timeout=30):
@@ -132,6 +151,36 @@ def api_tokens(w: int, h: int) -> int:
 
 def load_avg() -> float:
     return round(os.getloadavg()[0], 1)
+
+
+def wait_for_load() -> dict:
+    """Wait while the 1-minute load average is above MAX_LOAD, up to MAX_WAIT seconds."""
+    t0 = time.monotonic()
+    while os.getloadavg()[0] > MAX_LOAD and time.monotonic() - t0 < MAX_WAIT:
+        time.sleep(15)
+    gate = "timeout" if os.getloadavg()[0] > MAX_LOAD else "ok"
+    return {"load_gate": gate, "load_wait_s": round(time.monotonic() - t0), "max_load": MAX_LOAD}
+
+
+def locked() -> bool:
+    out = adb("shell", "dumpsys window")
+    return bool(re.search(r"(mDreamingLockscreen=true|isKeyguardShowing=true|mShowingLockscreen=true|"
+                          r"KeyguardShowing=true)", out))
+
+
+def wait_unlocked():
+    """Wake the screen and wait for a person to unlock it. The device is never unlocked from here."""
+    adb("shell", "input keyevent 224")  # KEYCODE_WAKEUP: turns the screen on, does not unlock
+    t0 = time.monotonic()
+    while locked():
+        if time.monotonic() - t0 > MAX_WAIT:
+            raise SystemExit("device is locked; unlock it and run again with --resume")
+        print("device is locked: waiting for a person to unlock it", file=sys.stderr, flush=True)
+        time.sleep(15)
+
+
+def packages() -> set[str]:
+    return set(re.findall(r"package:(\S+)", adb("shell", "pm list packages")))
 
 
 class Step:
@@ -204,9 +253,10 @@ class PollingMixin:
 
 class Fdu(McpTool):
     name = "fast-device-use"
+    env: dict = {}
 
     def __init__(self):
-        super().__init__(os.environ["FDU_BIN"], ["mcp"], {"FAST_DEVICE_USE_AUTO_UPDATE": "0"})
+        super().__init__(os.environ["FDU_BIN"], ["mcp"], {"FAST_DEVICE_USE_AUTO_UPDATE": "0", **self.env})
         self.wid = -1
         self.full = None  # the full frame the agent holds; cropped results are pasted onto it
 
@@ -249,7 +299,7 @@ class Fdu(McpTool):
         meta = json.loads(texts[-1]) if len(texts) > 1 else {}
         self._paste(meta, imgs)
         step.extra = {"relay": (meta.get("relay") or {}).get("state"), "changed": meta.get("changed"),
-                      "via": [d.get("via") for d in res.get("done", [])]}
+                      "via": [d.get("via") for d in res.get("done", [])], "note": meta.get("note")}
         return self.full
 
     async def reference(self):
@@ -258,6 +308,11 @@ class Fdu(McpTool):
 
     async def texts(self):
         return adb_texts()
+
+
+class FduOcr(Fdu):
+    name = "fast-device-use-ocr"
+    env = {"FAST_DEVICE_USE_ANDROID_TEXT": "ocr"}
 
 
 class MobileMcp(McpTool, PollingMixin):
@@ -487,13 +542,15 @@ class ScreencapEveryStep:
         return adb_texts()
 
 
-TOOLS = {"fast-device-use": Fdu, "mobile-mcp": MobileMcp, "appium-mcp": AppiumMcp,
+TOOLS = {"fast-device-use": Fdu, "fast-device-use-ocr": FduOcr, "mobile-mcp": MobileMcp, "appium-mcp": AppiumMcp,
          "uiautomator2": Uiautomator2, "screencap-every-step": ScreencapEveryStep}
 
 
 # ---------------------------------------------------------------- runner
 
 async def run_task(tool, task, rnd):
+    gate = wait_for_load()
+    wait_unlocked()
     reset_settings()
     screen = await tool.first_screen()
     rows, ok, why = [], True, None
@@ -526,7 +583,7 @@ async def run_task(tool, task, rnd):
     return {"round": rnd, "tool": tool.name, "task": task, "ok": ok, "why": why, "total_s": round(t_task, 3),
             "calls": sum(r["calls"] for r in rows), "images": sum(r.get("images", 0) for r in rows),
             "image_tokens": sum(r.get("image_tokens", 0) for r in rows),
-            "last_image_tokens": sum(r.get("last_image_tokens", 0) for r in rows), "load": load_avg(),
+            "last_image_tokens": sum(r.get("last_image_tokens", 0) for r in rows), "load": load_avg(), **gate,
             "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "steps": rows}
 
 
@@ -537,11 +594,30 @@ def emit(path, rec):
         f.write(line + "\n")
 
 
+def done_pairs(path) -> set[tuple[int, str]]:
+    if not os.path.exists(path):
+        return set()
+    seen: dict[tuple[int, str], set[str]] = {}
+    for line in open(path):
+        if line.strip():
+            r = json.loads(line)
+            if "task" in r:
+                seen.setdefault((r["round"], r["tool"]), set()).add(r["task"])
+    return {k for k, v in seen.items() if set(TASKS) <= v}
+
+
 async def run(args):
     names = args.tools.split(",")
+    skip = done_pairs(args.out) if args.resume else set()
+    before = packages()
     for rnd in range(1, args.rounds + 1):
         k = (rnd - 1) % len(names)
         for name in names[k:] + names[:k]:
+            if (rnd, name) in skip:
+                continue
+            added = packages() - before
+            if added:
+                raise SystemExit(f"new packages on the device: {sorted(added)}; stopping")
             tool = TOOLS[name]()
             t0 = time.perf_counter()
             try:
@@ -557,6 +633,30 @@ async def run(args):
                 while isinstance(e, BaseExceptionGroup) and e.exceptions:
                     e = e.exceptions[0]
                 emit(args.out, {"round": rnd, "tool": name, "error": f"session: {str(e)[:500]}", "load": load_avg()})
+    added = packages() - before
+    if added:
+        raise SystemExit(f"new packages on the device: {sorted(added)}")
+
+
+async def check():
+    """Run every task once with the screenshot baseline and print what was on screen. Nothing is recorded."""
+    tool = ScreencapEveryStep()
+    for task, steps in TASKS.items():
+        wait_unlocked()
+        reset_settings()
+        print(f"[{task}] start screen: {adb_texts()[:30]}")
+        screen = await tool.first_screen()
+        for kind, arg, expect in steps:
+            try:
+                screen = await tool.run_step(Step(), kind, arg, screen)
+            except Exception as e:  # noqa: BLE001
+                print(f"  {kind} {arg!r}: FAILED {e}")
+                break
+            names = adb_texts()
+            hit = [e for e in expect if e in names]
+            print(f"  {kind} {arg!r}: {'ok ' + str(hit) if hit else 'MISSING ' + str(expect)}; saw {names[:30]}")
+            if not hit:
+                break
 
 
 def summary(path, late=0.02):
@@ -591,24 +691,60 @@ def summary(path, late=0.02):
                   f"{med([r['total_s'] for r in done])} | {med(steps)} | {med([r['calls'] for r in done])} | "
                   f"{med([r['images'] for r in done])} | {med([r['image_tokens'] for r in done])} / "
                   f"{med([r.get('last_image_tokens', 0) for r in done])} | {min(loads)}–{max(loads)} |")
+    print()
+    print("| tool | wrong screens | reported moving (changed_unsettled) | claimed settled | "
+          "changed_unsettled on a right screen | runs started above the load limit |")
+    print("|---|---|---|---|---|---|")
+    for t in dict.fromkeys(r["tool"] for r in recs):
+        rs = [r for r in recs if r["tool"] == t]
+        steps = [x for r in rs for x in r["steps"] if "error" not in x]
+        wrong = [x for x in steps if not x.get("arrived") or x.get("vs_1_5s_later", 1) >= late]
+        if t.startswith("fast-device-use"):
+            moving = sum(x.get("relay") == "changed_unsettled" for x in wrong)
+            right = sum(x.get("relay") == "changed_unsettled" for x in steps if x not in wrong)
+            cols = f"{moving} | {len(wrong) - moving} | {right}"
+        else:
+            cols = "- | - | -"
+        gated = [r for r in rs if "load_gate" in r]
+        high = f"{sum(r['load_gate'] == 'timeout' for r in gated)} of {len(gated)}" if gated else "- (no gate)"
+        print(f"| {t} | {len(wrong)} of {len(steps)} steps | {cols} | {high} |")
     for e in errors:
         print("error:", e["tool"], e.get("round"), e["error"][:200])
 
 
+def load_profile(path):
+    global SETTINGS, RESET_PKGS, SWIPE, TASKS
+    prof = json.load(open(path))
+    SETTINGS = prof.get("settings", SETTINGS)
+    RESET_PKGS = prof.get("reset_pkgs", RESET_PKGS)
+    SWIPE = tuple(prof.get("swipe", SWIPE))
+    TASKS = {k: [(kind, arg, list(expect)) for kind, arg, expect in v] for k, v in prof["tasks"].items()}
+
+
 def main():
-    global SERIAL, TASKS
+    global SERIAL, TASKS, MAX_LOAD, MAX_WAIT
     p = argparse.ArgumentParser()
     p.add_argument("--serial", default=SERIAL)
     p.add_argument("--rounds", type=int, default=5)
     p.add_argument("--tools", default=",".join(TOOLS))
-    p.add_argument("--tasks", default=",".join(TASKS))
+    p.add_argument("--tasks", help="comma-separated task names (default: all)")
     p.add_argument("--out", default="compare-android.jsonl")
     p.add_argument("--summary")
+    p.add_argument("--profile")
+    p.add_argument("--check", action="store_true")
+    p.add_argument("--resume", action="store_true")
+    p.add_argument("--max-load", type=float, default=MAX_LOAD)
+    p.add_argument("--max-wait", type=float, default=MAX_WAIT)
     a = p.parse_args()
+    if a.profile:
+        load_profile(a.profile)
     if a.summary:
         return summary(a.summary)
-    SERIAL = a.serial
-    TASKS = {k: v for k, v in TASKS.items() if k in a.tasks.split(",")}
+    SERIAL, MAX_LOAD, MAX_WAIT = a.serial, a.max_load, a.max_wait
+    if a.tasks:
+        TASKS = {k: v for k, v in TASKS.items() if k in a.tasks.split(",")}
+    if a.check:
+        return asyncio.run(check())
     asyncio.run(run(a))
 
 

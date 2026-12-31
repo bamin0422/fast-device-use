@@ -8,7 +8,7 @@
 
 ### Comparison with other tools (2026-12-31)
 
-The comparison table in the README comes from this section. The script is [scripts/compare_android.py](../scripts/compare_android.py); anyone can measure again with these commands.
+These emulator numbers are not used as the README's headline numbers, because they were taken on an emulator while the Mac's load average was 25 to 136; the Android table in the README will be filled with numbers measured again on a real phone. The script is [scripts/compare_android.py](../scripts/compare_android.py); anyone can measure again with these commands.
 
 ```bash
 python scripts/compare_android.py --serial emulator-5554 --rounds 5 --out compare-android.jsonl
@@ -17,7 +17,7 @@ python scripts/compare_android.py --summary compare-android.jsonl
 
 #### Method
 
-- Device: Android 15 emulator (Pixel 7 image, 1080×2400, English UI). These are not real phone numbers. On a real phone only the tools that need no app install will be measured again and listed separately.
+- Device: Android 15 emulator (Pixel 7 image, 1080×2400, English UI, started with `-gpu auto` and no window). These are not real phone numbers. On a real phone only the tools that need no app install will be measured again and listed separately.
 - Host: an Apple Silicon Mac. Other work ran at the same time, and the load average was 25.1 to 136.1. The load average is stored with every run, and runs under high load were kept.
 - Tasks, in the Settings app only. Settings is force-stopped and opened again before every task (not timed).
   - Search: tap "Search settings" and type `battery`. appium-mcp's key tool has no Android Enter key, so no tool pressed Enter. Results appear while typing.
@@ -85,9 +85,11 @@ Median by kind of step (s):
 
 fast-device-use was ahead on tool calls, image tokens received and scroll time. It was behind on successes, tap time and typing time; with 9 successes out of 20 it had the fewest. Most failed steps returned a screen that was still changing because the continuous screen did not settle within 2 s after the tap (`changed_unsettled`), and in some the screen had changed but was reported as unchanged (`unchanged`). Every lookup by text spent about 2 s in `uiautomator dump`, and typing took 8.4 s. On the same emulator the continuous screen also broke and restarted (`frame split across reads`), or fell back to polling when no first frame came within 5 s. If the other tools sent only the last screenshot of each step to the model, mobile-mcp (5,040) would send fewer tokens than fast-device-use (5,197). On a real phone on 2026-12-30 (version records below), 0 of 56 steps returned a screen that was still changing, so whether the emulator and the high load caused these results can only be decided by measuring on a real phone again.
 
+`--summary` also splits fast-device-use's wrong screens by what the tool said. At the 2% threshold 14 of its 36 completed steps returned a wrong screen. In 6 of them it answered `changed_unsettled`, saying the screen was still changing. In the other 8 it answered `changed`, `unchanged` or `no_baseline`, saying the screen had settled. In 3 more steps it answered `changed_unsettled` although the screen it returned was right. The real-phone run measures fast-device-use twice, with its defaults and with `FAST_DEVICE_USE_ANDROID_TEXT=ocr`.
+
 #### Defects found in fast-device-use
 
-- At a load average of 76.6, `act` ended with `substring not found` in one run of the several-step task. `raw.index("<?xml")` in `src/fast_device_use/android.py` raises `ValueError` when the `uiautomator dump` output has no XML, with no retry and no readable message.
+- At a load average of 76.6, `act` ended with `substring not found` in one run of the several-step task. `raw.index("<?xml")` in `src/fast_device_use/android.py` raises `ValueError` when the `uiautomator dump` output has no XML, with no retry and no readable message. Since this branch it raises `AdbError` with the dump output instead (with a regression test).
 - On the emulator, a screen that had changed after a tap was reported as unchanged (no image in the menu task).
 
 #### Other platforms
@@ -141,7 +143,7 @@ On an idle computer the two versions run at about the same speed; the gain is st
 
 ### 다른 도구와 비교 (2026-12-31)
 
-README의 비교 표는 이 절에서 만든 값입니다. 측정 스크립트는 [scripts/compare_android.py](../scripts/compare_android.py)입니다. 아래 명령으로 누구나 다시 잴 수 있습니다.
+이 절의 에뮬레이터 값은 README 대표값으로 쓰지 않습니다. 에뮬레이터에서 Mac 부하 평균이 25~136일 때 잰 값이기 때문입니다. README의 Android 표는 실제 폰에서 다시 잰 값으로 채웁니다. 측정 스크립트는 [scripts/compare_android.py](../scripts/compare_android.py)입니다. 아래 명령으로 누구나 다시 잴 수 있습니다.
 
 ```bash
 python scripts/compare_android.py --serial emulator-5554 --rounds 5 --out compare-android.jsonl
@@ -150,7 +152,7 @@ python scripts/compare_android.py --summary compare-android.jsonl
 
 #### 측정 방법
 
-- 기기: Android 15 에뮬레이터(Pixel 7 이미지, 1080×2400, 영어 화면). 실제 폰 값이 아닙니다. 실제 폰은 앱을 설치하지 않아도 되는 도구만 다시 재서 따로 적습니다.
+- 기기: Android 15 에뮬레이터(Pixel 7 이미지, 1080×2400, 영어 화면, `-gpu auto`로 창 없이 실행). 실제 폰 값이 아닙니다. 실제 폰은 앱을 설치하지 않아도 되는 도구만 다시 재서 따로 적습니다.
 - 호스트: Apple Silicon Mac. 측정하는 동안 다른 작업이 함께 돌아 부하 평균이 25.1~136.1이었습니다. 회차마다 부하 평균을 결과 파일에 적었습니다. 부하가 높았던 회차도 빼지 않았습니다.
 - 작업: 설정 앱만 씁니다. 매 작업 전에 설정 앱을 강제로 끝내고 다시 엽니다(시간 밖).
   - 검색: 「Search settings」를 누르고 `battery`를 입력합니다. appium-mcp의 키 도구에는 Android Enter 키가 없어서 모든 도구에서 Enter를 누르지 않았습니다. 결과는 입력하는 동안 나타납니다.
@@ -218,9 +220,11 @@ python scripts/compare_android.py --summary compare-android.jsonl
 
 fast-device-use가 앞선 항목은 도구 호출 수, 받은 이미지 토큰, 스크롤 시간입니다. 뒤진 항목은 성공 수와 누르기, 입력 시간입니다. 성공은 20회 중 9회로 가장 적었습니다. 실패한 단계는 대부분 누른 뒤 2초 안에 연속 화면이 멈추지 않아(`changed_unsettled`) 바뀌는 중인 화면을 돌려준 경우였고 결과 화면이 바뀌었는데도 바뀌지 않았다고 답한 경우(`unchanged`)도 있었습니다. 글자로 대상을 찾을 때마다 `uiautomator dump`에 2초쯤 걸렸고 입력에는 8.4초가 걸렸습니다. 같은 에뮬레이터에서 연속 화면 흐름이 끊겨 다시 띄우거나(`frame split across reads`) 5초 안에 첫 화면이 오지 않아 폴링으로 돌아간 경우도 보였습니다. 다른 도구가 단계마다 마지막 스크린샷만 모델에 보낸다고 치면 mobile-mcp(5,040)가 fast-device-use(5,197)보다 적습니다. 2026-12-30 실제 폰 측정(아래 버전 간 기록)에서는 56단계 가운데 바뀌는 중인 화면을 돌려준 단계가 0개였으므로, 에뮬레이터와 높은 부하가 결과에 영향을 주었는지는 실제 폰에서 다시 재야 판정할 수 있습니다.
 
+`--summary`는 fast-device-use가 틀린 화면을 돌려준 단계를 도구가 한 대답에 따라 나누어 셉니다. 2% 기준으로 모든 단계를 마친 36단계 가운데 14단계가 틀린 화면이었습니다. 그중 6단계에서는 `changed_unsettled`로 화면이 아직 바뀌는 중이라고 알렸습니다. 나머지 8단계에서는 `changed`, `unchanged`, `no_baseline`으로 화면이 멈췄다고 답했습니다. `changed_unsettled`라고 답했지만 돌려준 화면이 맞았던 단계도 3개 있었습니다. 실제 폰 측정에서는 fast-device-use를 기본값과 `FAST_DEVICE_USE_ANDROID_TEXT=ocr` 두 가지로 잽니다.
+
 #### fast-device-use에서 찾은 결함
 
-- 부하 평균이 76.6일 때 여러 단계 작업 한 번에서 `act`가 `substring not found`로 끝났습니다. `src/fast_device_use/android.py`의 `raw.index("<?xml")`가 `uiautomator dump` 출력에 XML이 없을 때 그대로 `ValueError`를 냅니다. 재시도나 알아볼 수 있는 오류 문구가 없습니다.
+- 부하 평균이 76.6일 때 여러 단계 작업 한 번에서 `act`가 `substring not found`로 끝났습니다. `src/fast_device_use/android.py`의 `raw.index("<?xml")`가 `uiautomator dump` 출력에 XML이 없을 때 그대로 `ValueError`를 냅니다. 재시도나 알아볼 수 있는 오류 문구가 없습니다. 이 브랜치에서 덤프 출력을 담은 `AdbError`를 내도록 고쳤고 재현 시험을 넣었습니다.
 - 에뮬레이터에서 누른 뒤 바뀐 화면을 「바뀌지 않음」으로 돌려준 경우가 있었습니다(메뉴 작업에서 이미지 0장).
 
 #### 다른 플랫폼
@@ -274,7 +278,7 @@ macOS, Windows, Linux는 측정 중이며 결과가 나오면 이 절에 같은 
 
 ### ほかのツールとの比較 (2026-12-31)
 
-README の比較表はこの節の値です。測定スクリプトは [scripts/compare_android.py](../scripts/compare_android.py) で、次のコマンドで誰でも測り直せます。
+この節のエミュレーターの値は README の代表値には使いません。Mac の負荷平均が 25〜136 のときにエミュレーターで測った値だからです。README の Android の表は実機で測り直した値で埋めます。測定スクリプトは [scripts/compare_android.py](../scripts/compare_android.py) で、次のコマンドで誰でも測り直せます。
 
 ```bash
 python scripts/compare_android.py --serial emulator-5554 --rounds 5 --out compare-android.jsonl
@@ -283,7 +287,7 @@ python scripts/compare_android.py --summary compare-android.jsonl
 
 #### 測定方法
 
-- 機器: Android 15 エミュレーター (Pixel 7 イメージ、1080×2400、英語表示)。実機の値ではありません。実機ではアプリのインストールが要らないツールだけを測り直し、別に載せます。
+- 機器: Android 15 エミュレーター (Pixel 7 イメージ、1080×2400、英語表示、`-gpu auto` でウィンドウなしで起動)。実機の値ではありません。実機ではアプリのインストールが要らないツールだけを測り直し、別に載せます。
 - ホスト: Apple Silicon の Mac。測定中はほかの作業も動いており、負荷平均は 25.1〜136.1 でした。回ごとの負荷平均を結果ファイルに記録し、負荷の高かった回も除いていません。
 - 作業は設定アプリだけで行います。作業の前に毎回設定アプリを強制終了して開き直します (時間外)。
   - 検索: 「Search settings」をタップし、`battery` を入力します。appium-mcp のキー操作ツールには Android の Enter キーがないため、どのツールでも Enter は押していません。結果は入力中に表示されます。
@@ -351,9 +355,11 @@ python scripts/compare_android.py --summary compare-android.jsonl
 
 fast-device-use が上回ったのは、ツール呼び出し数、受け取った画像トークン、スクロール時間です。下回ったのは成功数、タップと入力の時間で、成功は 20 回中 9 回と最も少なくなりました。失敗した手順の多くは、タップのあと 2 秒以内に連続画面が止まらず (`changed_unsettled`)、変化中の画面を返したものです。画面が変わったのに変わっていないと答えたもの (`unchanged`) もありました。文字で対象を探すたびに `uiautomator dump` に約 2 秒かかり、入力には 8.4 秒かかりました。同じエミュレーターでは、連続画面が切れて起動し直したもの (`frame split across reads`) や、5 秒以内に最初の画面が来ずポーリングに戻ったものも見られました。ほかのツールが手順ごとに最後のスクリーンショットだけをモデルに送るとすれば、mobile-mcp (5,040) は fast-device-use (5,197) より少なくなります。2026-12-30 の実機測定 (下のバージョン間の記録) では 56 手順のうち変化中の画面を返した手順は 0 でした。エミュレーターと高い負荷が結果に影響したかどうかは、実機で測り直して判断します。
 
+`--summary` は、fast-device-use が誤った画面を返した手順を、ツールの答えによって分けて数えます。2% 基準では、すべての手順を終えた 36 手順のうち 14 手順が誤った画面でした。そのうち 6 手順では `changed_unsettled` で画面がまだ変化中だと知らせました。残りの 8 手順では `changed`、`unchanged`、`no_baseline` で画面が止まったと答えました。`changed_unsettled` と答えたのに返した画面が正しかった手順も 3 つありました。実機の測定では fast-device-use を既定値と `FAST_DEVICE_USE_ANDROID_TEXT=ocr` の 2 通りで測ります。
+
 #### fast-device-use で見つかった欠陥
 
-- 負荷平均 76.6 のとき、複数手順の作業 1 回で `act` が `substring not found` で終わりました。`src/fast_device_use/android.py` の `raw.index("<?xml")` が、`uiautomator dump` の出力に XML がないとそのまま `ValueError` を出します。再試行も、わかりやすいエラー文もありません。
+- 負荷平均 76.6 のとき、複数手順の作業 1 回で `act` が `substring not found` で終わりました。`src/fast_device_use/android.py` の `raw.index("<?xml")` が、`uiautomator dump` の出力に XML がないとそのまま `ValueError` を出します。再試行も、わかりやすいエラー文もありません。このブランチでダンプの出力を含む `AdbError` を出すように直し、再現テストを加えました。
 - エミュレーターで、タップのあと変わった画面を「変化なし」と返したことがありました (メニュー作業で画像 0 枚)。
 
 #### ほかのプラットフォーム
@@ -407,7 +413,7 @@ macOS、Windows、Linux は測定中で、結果が出たらこの節に同じ�
 
 ### 与其他工具的对比 (2026-12-31)
 
-README 中的对比表来自本节。测量脚本是 [scripts/compare_android.py](../scripts/compare_android.py)，任何人都可以用下面的命令重新测量。
+本节的模拟器数值不作为 README 的代表值，因为它们是在 Mac 负载平均为 25～136 时于模拟器上测得的。README 的 Android 表将填入在真机上重新测得的数值。测量脚本是 [scripts/compare_android.py](../scripts/compare_android.py)，任何人都可以用下面的命令重新测量。
 
 ```bash
 python scripts/compare_android.py --serial emulator-5554 --rounds 5 --out compare-android.jsonl
@@ -416,7 +422,7 @@ python scripts/compare_android.py --summary compare-android.jsonl
 
 #### 测量方法
 
-- 设备：Android 15 模拟器（Pixel 7 镜像，1080×2400，英文界面）。不是真机数值。真机上只重新测量无需安装应用的工具，并另行列出。
+- 设备：Android 15 模拟器（Pixel 7 镜像，1080×2400，英文界面，以 `-gpu auto` 无窗口启动）。不是真机数值。真机上只重新测量无需安装应用的工具，并另行列出。
 - 主机：Apple Silicon Mac。测量期间还有其他任务在运行，负载平均为 25.1～136.1。每轮的负载平均都记录在结果文件中，负载高的轮次也没有剔除。
 - 任务只在设置应用中进行。每个任务前都强制停止并重新打开设置应用（不计时）。
   - 搜索：点击「Search settings」，输入 `battery`。appium-mcp 的按键工具没有 Android 的 Enter 键，因此所有工具都不按 Enter。输入过程中结果就会出现。
@@ -484,9 +490,11 @@ python scripts/compare_android.py --summary compare-android.jsonl
 
 fast-device-use 领先的项目是工具调用次数、收到的图像 token 和滚动时间。落后的项目是成功次数以及点击和输入时间，成功 20 次中只有 9 次，为最少。失败的步骤大多是点击后 2 秒内连续画面没有静止（`changed_unsettled`），返回了仍在变化的画面；也有画面已经变化却回答没有变化的情况（`unchanged`）。每次按文字查找目标，`uiautomator dump` 都要约 2 秒，输入需要 8.4 秒。在同一模拟器上还出现了连续画面中断后重启（`frame split across reads`），以及 5 秒内没有收到第一帧而退回轮询的情况。如果其他工具每步只把最后一张截图发给模型，mobile-mcp（5,040）会少于 fast-device-use（5,197）。在 2026-12-30 的真机测量（见下方版本间记录）中，56 步里返回变化中画面的步骤为 0，因此模拟器和高负载是否影响了这些结果，只有在真机上重新测量才能判断。
 
+`--summary` 会按工具的回答把 fast-device-use 返回错误画面的步骤分开统计。按 2% 标准，在完成全部步骤的 36 步中有 14 步返回了错误画面。其中 6 步回答 `changed_unsettled`，表示画面仍在变化；其余 8 步回答 `changed`、`unchanged` 或 `no_baseline`，表示画面已经静止。另有 3 步回答了 `changed_unsettled`，但返回的画面是正确的。真机测量时 fast-device-use 将以默认值和 `FAST_DEVICE_USE_ANDROID_TEXT=ocr` 两种方式各测一次。
+
 #### 在 fast-device-use 中发现的缺陷
 
-- 负载平均 76.6 时，多步任务中有一次 `act` 以 `substring not found` 结束。`src/fast_device_use/android.py` 中的 `raw.index("<?xml")` 在 `uiautomator dump` 输出里没有 XML 时直接抛出 `ValueError`，既没有重试，也没有易懂的错误信息。
+- 负载平均 76.6 时，多步任务中有一次 `act` 以 `substring not found` 结束。`src/fast_device_use/android.py` 中的 `raw.index("<?xml")` 在 `uiautomator dump` 输出里没有 XML 时直接抛出 `ValueError`，既没有重试，也没有易懂的错误信息。本分支已改为抛出带有 dump 输出的 `AdbError`，并加入了回归测试。
 - 在模拟器上，点击后已经变化的画面曾被报告为“无变化”（菜单任务中图像为 0 张）。
 
 #### 其他平台
