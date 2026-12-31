@@ -4,6 +4,7 @@ import io
 import json
 import os
 import plistlib
+import re
 import socket
 import socketserver
 import struct
@@ -35,6 +36,22 @@ def jpeg(color, size=(204, 408)) -> bytes:
     return out.getvalue()
 
 
+_ATOM = re.compile(r'(label|name|value|type) (MATCHES|==) "([^"]*)"')
+
+
+def eval_predicate(pred: str, node: dict) -> bool:
+    """ios.find_predicate 가 만드는 모양(MATCHES/==, AND/OR, 괄호)만 푸는 NSPredicate 흉내. ICU 정규식은 re 로 본다."""
+    atoms = []
+
+    def sub(m):
+        attr, op, arg = m.groups()
+        v = node.get(attr)
+        atoms.append(v is not None and (re.fullmatch(arg, str(v)) is not None if op == "MATCHES" else str(v) == arg))
+        return f" _a[{len(atoms) - 1}] "
+    expr = _ATOM.sub(sub, pred).replace(" AND ", " and ").replace(" OR ", " or ")
+    return bool(eval(expr, {"_a": atoms}))  # noqa: S307 - 시험이 만든 문자열만 푼다
+
+
 class FakeWda:
     """WDA 가 쓰는 경로만 흉내 낸다. 받은 요청은 calls 에 남는다."""
 
@@ -44,6 +61,7 @@ class FakeWda:
         self.color = "white"
         self.sessions = 0
         self.drop_session_once = False
+        self.settings: dict = {}
         self.source = {"type": "XCUIElementTypeApplication", "label": "설정",
                        "rect": {"x": 0, "y": 0, "width": 100, "height": 200},
                        "children": [
@@ -99,10 +117,15 @@ class FakeWda:
                     wda.drop_session_once = False
                     return self._reply({"error": "invalid session id", "message": "gone"})
                 rest = "/" + rest
+                if rest == "/appium/settings":
+                    wda.settings.update(body["settings"])
+                elif rest == "/elements" and body["using"] == "predicate string":
+                    return self._reply([wda.element_reply(n) for n in wda.walk() if eval_predicate(body["value"], n)])
                 if rest == "/wda/keys":
                     wda.field["value"] += "".join(body["value"])
                 elif rest == "/element/active":
-                    return self._reply({"ELEMENT": "E1"})
+                    return self._reply(wda.element_reply({"type": wda.field["type"], "value": wda.field["value"]},
+                                                         "E1"))
                 elif rest == "/element/E1/attribute/type":
                     return self._reply(wda.field["type"])
                 elif rest == "/element/E1/attribute/value":
@@ -157,6 +180,29 @@ class FakeWda:
         self.http.shutdown()
         self.http.server_close()
         self.mjpeg.close()
+
+    def walk(self):
+        stack = [self.source]
+        while stack:
+            n = stack.pop()
+            yield n
+            stack.extend(reversed(n.get("children") or []))
+
+    def element_reply(self, n, eid=None):
+        """WDA FBDictionaryResponseWithElement: compact 가 꺼져 있으면 elementResponseAttributes 의 필드를 싣는다."""
+        out = {"ELEMENT": eid or f"E{id(n)}"}
+        if self.settings.get("shouldUseCompactResponses", True):
+            return out
+        for f in self.settings.get("elementResponseAttributes", "type,label").split(","):
+            if f in ("type", "name"):
+                out[f] = n.get("type")
+            elif f == "rect":
+                out[f] = n.get("rect")
+            elif f == "label":
+                out[f] = n.get("label")
+            elif f.startswith("attribute/"):
+                out[f] = n.get(f.removeprefix("attribute/"))
+        return out
 
     def posted(self, suffix):
         return [b for m, p, b in self.calls if m == "POST" and p.endswith(suffix)]
@@ -276,6 +322,103 @@ class Elements(Base):
     def test_source_failure_returns_empty_for_ocr_fallback(self):
         self.wda.close()
         self.assertEqual(ios.elements(UDID), [])
+
+
+class Find(Base):
+    """FAST_DEVICE_USE_IOS_FIND: 찾는 요소만 묻는다. 지금 방식(/source)과 같은 요소를 고르고, 다를 수 있으면 /source 로."""
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (("FIND", "1"), ("RICH", True)):
+            p = mock.patch.object(ios, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def sources(self):
+        return len([c for c in self.wda.calls if c[1].startswith("/source")])
+
+    def find(self, name, role=None):
+        from fast_device_use import actions
+        els = [e for e in ios.elements(UDID, query=name)
+               if name.replace(" ", "").lower() in (e["label"] + e["description"]).replace(" ", "").lower()]
+        return actions.match_element(els, name, role)
+
+    def reference(self, name, role=None):
+        from fast_device_use import actions
+        els = [e for e in ios.parse_source(self.wda.source)
+               if name.replace(" ", "").lower() in (e["label"] + e["description"]).replace(" ", "").lower()]
+        return actions.match_element(els, name, role)
+
+    def test_settings_ask_for_attributes(self):
+        ios.elements(UDID, query="일반")
+        self.assertIs(self.wda.settings["shouldUseCompactResponses"], False)
+        self.assertIn("rect", self.wda.settings["elementResponseAttributes"])
+
+    def test_one_call_instead_of_source_and_same_pick(self):
+        for name, role in (("일반", None), ("일반", "Button"), ("Apple 계정", None), ("apple계정", None)):
+            self.assertEqual(self.find(name, role), self.reference(name, role), name)
+        self.assertEqual(self.sources(), 0)
+        self.assertEqual(len(self.wda.posted("/elements")), 4)
+
+    def test_secret_values_are_not_returned(self):
+        els = ios.elements(UDID, query="암호")
+        self.assertEqual([e["label"] for e in els], ["암호"])
+        self.assertNotIn("value", els[0])
+        self.assertEqual(self.sources(), 0)
+
+    def test_tie_falls_back_to_source(self):
+        kids = self.wda.source["children"]
+        kids.append({"type": "XCUIElementTypeButton", "label": "일반", "rect": {"x": 10, "y": 150, "width": 80, "height": 20}})
+        kids[0]["name"] = None  # 첫 '일반' 의 이름을 지워 두 후보의 길이를 같게 만든다
+        self.assertEqual(self.find("일반"), self.reference("일반"))
+        self.assertEqual(self.sources(), 1)
+
+    def test_shortest_name_wins_like_source(self):
+        self.wda.source["children"].insert(0, {"type": "XCUIElementTypeCell", "label": "일반 설정 더 보기",
+                                               "rect": {"x": 0, "y": 30, "width": 100, "height": 20}})
+        # 지금 방식은 label·value·description 을 이은 길이로 고른다(Button 은 이름이 길어 Cell 이 뽑힌다)
+        self.assertEqual(self.find("일반"), self.reference("일반"))
+        self.assertEqual(self.find("일반", "Button"), self.reference("일반", "Button"))
+        self.assertEqual(self.sources(), 0)
+
+    def test_label_and_name_boundary_match(self):
+        self.wda.source["children"].append({"type": "XCUIElementTypeButton", "label": "배터리", "name": "상태",
+                                            "rect": {"x": 0, "y": 170, "width": 100, "height": 20}})
+        self.assertEqual(self.find("리상"), self.reference("리상"))
+        self.assertIsNotNone(self.find("리상"))
+
+    def test_unusual_text_and_missing_use_source(self):
+        self.assertIsNone(ios.find_predicate('a"b'))
+        self.assertIsNone(ios.find_predicate("x" * 40))
+        self.assertEqual(ios.elements(UDID, query="없는것"), ios.parse_source(self.wda.source))  # 0개면 /source
+        self.assertEqual(self.sources(), 1)
+        self.wda.source["children"].append({"type": "XCUIElementTypeButton", "label": "a.b (1)",
+                                            "rect": {"x": 0, "y": 170, "width": 100, "height": 20}})
+        self.assertEqual(self.find("a.b(1)")["label"], "a.b (1)")
+        self.assertEqual(self.sources(), 1)
+
+    def test_compact_reply_uses_source(self):
+        with mock.patch.object(ios, "RICH", False):
+            ios.elements(UDID, query="일반")
+        self.assertEqual(self.sources(), 1)
+
+    def test_check_mode_reads_both_and_logs_difference(self):
+        with mock.patch.object(ios, "FIND", "check"):
+            ios.elements(UDID, query="일반")
+            self.assertEqual(self.sources(), 1)
+            self.assertEqual(ios.FIND_LOG.get(UDID), None)
+            self.wda.source["children"].append({"type": "XCUIElementTypeButton", "label": "일", "name": "반x",
+                                                "rect": {"x": 0, "y": 170, "width": 100, "height": 20}})
+            with mock.patch.object(ios, "find_query", return_value=[ios.parse_source(self.wda.source)[0]]):
+                ios.elements(UDID, query="일반")
+            self.assertEqual(len(ios.FIND_LOG[UDID]), 1)
+        ios.FIND_LOG.clear()
+
+    def test_off_by_default(self):
+        with mock.patch.object(ios, "FIND", "0"):
+            ios.elements(UDID, query="일반")
+        self.assertEqual(self.sources(), 1)
+        self.assertEqual(self.wda.posted("/elements"), [])
 
 
 class Input(Base):

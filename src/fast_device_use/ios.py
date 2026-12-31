@@ -43,6 +43,14 @@ KEYS = {"return": "\n", "enter": "\n", "tab": "\t", "delete": "\b", "backspace":
 BUTTONS = {"home": "home", "volumeup": "volumeUp", "volumedown": "volumeDown"}
 SECURE = "XCUIElementTypeSecureTextField"
 
+# 찾는 요소만 WDA 에 묻는다(predicate string). 0: 끔(전체 /source), 1: 켬, check: 두 방식을 모두 읽어 다르면 /source 를 쓰고
+# FIND_LOG 에 남긴다. 실기 측정 전이라 기본은 끔.
+FIND = os.environ.get("FAST_DEVICE_USE_IOS_FIND", "0").strip().lower()
+# 입력 확인을 /element/active 한 번으로 줄인다(type_text). 실기 측정 전이라 기본은 끔.
+TYPE_FAST = os.environ.get("FAST_DEVICE_USE_IOS_TYPE_FAST", "0") != "0"
+RICH = FIND not in ("", "0") or TYPE_FAST
+RICH_ATTRS = "type,label,rect,attribute/name,attribute/value"
+
 
 class IosError(RuntimeError):
     pass
@@ -262,6 +270,11 @@ class Wda:
                 "waitForIdleTimeout": 0, "animationCoolOffTimeout": 0,
                 "mjpegServerFramerate": MJPEG_FPS, "mjpegServerScreenshotQuality": MJPEG_QUALITY,
                 "mjpegScalingFactor": mjpeg_scale(self.screen_info())}}, CALL_TIMEOUT_S)
+            if RICH:
+                # 요소를 돌려주는 응답(찾기, /element/active)에 속성을 함께 싣는다. 속성마다 따로 묻지 않아도 된다.
+                # WebDriverAgentLib/Routing/FBResponsePayload.m FBDictionaryResponseWithElement
+                self._raw("POST", f"/session/{sid}/appium/settings", {"settings": {
+                    "shouldUseCompactResponses": False, "elementResponseAttributes": RICH_ATTRS}}, CALL_TIMEOUT_S)
             return sid
 
     def os_major(self) -> int:
@@ -488,7 +501,82 @@ def _relay_state(udid: str) -> tuple[int, float] | None:
     return r.seq, relay.action_times(win)[1]
 
 
-def elements(udid: str) -> list[dict]:
+# ---- 찾는 요소만 묻기 -----------------------------------------------------------------
+# /source 는 화면 전체를 JSON 으로 만들어 보낸다. 누를 요소 하나를 찾을 때는 이름이 맞는 요소만 묻는다.
+# 술어는 지금 방식(driver_mac.window_elements: label+description 에서 공백을 빼고 소문자로 비교)이 고르는 요소를
+# 모두 담도록 넓게 만들고(공백 무시, 대소문자 무시, label 과 name 경계를 넘는 일치 포함), 받은 뒤 같은 규칙으로 다시 거른다.
+# 가장 짧은 이름이 둘 이상이면 WDA 가 준 순서와 /source 순서가 같다는 보장이 없으므로 /source 로 돌아간다.
+FIND_LOG: dict[str, list] = {}   # udid → check 모드에서 두 방식이 달랐던 경우(측정용)
+_FIND_MAX = 24                  # 이보다 긴 이름은 술어가 길어지므로 /source 로 찾는다
+_WS = "[ \u00a0]*"
+_UNSAFE = set('"\\[]^\n\r\t')   # 술어 문자열이나 정규식 문자 집합 안에서 그대로 쓸 수 없는 글자
+
+
+def _rx(text: str) -> str:
+    """글자 사이 공백을 무시하는 ICU 정규식 조각. 영문·숫자·한글은 그대로, 나머지는 [c] 로 감싼다."""
+    return _WS.join(c if c.isalnum() else f"[{c}]" for c in text)
+
+
+def find_predicate(query: str) -> str | None:
+    """query 를 담은 요소를 찾는 술어. 술어로 나타낼 수 없으면 None(부른 쪽이 /source 로 찾는다)."""
+    q = query.replace("\xa0", " ").replace(" ", "")
+    if not q or len(q) > _FIND_MAX or any(c in _UNSAFE for c in q):
+        return None
+    whole = f'"(?is).*{_rx(q)}.*"'
+    parts = [f"label MATCHES {whole}", f"name MATCHES {whole}"]
+    for k in range(1, len(q)):  # label 끝과 name 앞에 걸친 일치("label+description" 로 이어 붙여 비교하므로)
+        parts.append(f'(label MATCHES "(?is).*{_rx(q[:k])}{_WS}" AND name MATCHES "(?is){_WS}{_rx(q[k:])}.*")')
+    return " OR ".join(parts)
+
+
+def _hay(el: dict) -> str:
+    return (el["label"] + el["description"]).replace(" ", "").lower()
+
+
+def _rank_key(el: dict) -> int:
+    """actions.match_element 가 쓰는 길이(label, value, description 을 이어 공백을 뺀 것)."""
+    return len((el["label"] + (el.get("value") or "") + el["description"]).replace(" ", "").lower())
+
+
+def _order_safe(els: list[dict]) -> bool:
+    """역할을 주든 안 주든 가장 짧은 후보가 하나뿐인지. 둘 이상이면 고르는 요소가 순서에 달려 있다."""
+    groups: dict = {None: els}
+    for e in els:
+        groups.setdefault(e["role"], []).append(e)
+    for g in groups.values():
+        m = min(_rank_key(e) for e in g)
+        if sum(1 for e in g if _rank_key(e) == m) > 1:
+            return False
+    return True
+
+
+def find_query(udid: str, query: str) -> list[dict] | None:
+    """query 를 담은 요소만 WDA 에 물어 /source 와 같은 모양으로 돌려준다. 지금 방식과 다를 수 있으면 None."""
+    pred = find_predicate(query)
+    if pred is None:
+        return None
+    found = client(udid).call("POST", "/elements", {"using": "predicate string", "value": pred}, session=True, timeout=20)
+    if not isinstance(found, list):
+        return None
+    kids = []
+    for d in found:
+        if not isinstance(d, dict) or "rect" not in d or "type" not in d:
+            return None  # 속성이 실리지 않았다(compact 응답). 요소마다 다시 묻지 않고 /source 로 찾는다
+        kids.append({"type": d.get("type"), "label": d.get("label"), "name": d.get("attribute/name"),
+                     "value": d.get("attribute/value"), "rect": d.get("rect") or {}})
+    q = query.replace(" ", "").lower()
+    els = [e for e in parse_source({"type": "XCUIElementTypeOther", "children": kids}) if q in _hay(e)]
+    if not els or not _order_safe(els):
+        return None
+    return els
+
+
+def _same(a: list[dict], b: list[dict]) -> bool:
+    key = lambda e: json.dumps(e, sort_keys=True, ensure_ascii=False)  # noqa: E731
+    return sorted(map(key, a)) == sorted(map(key, b))
+
+
+def elements(udid: str, query: str | None = None) -> list[dict]:
     """화면 요소. iOS 27 실기의 홈 화면처럼 WDA 가 트리를 읽다 멈추면 빈 목록(부른 쪽이 OCR 로 찾는다).
 
     미리 읽어 둔 요소가 있고 그 뒤 화면이 바뀌지 않았으면 그것을 준다(prefetch_elements).
@@ -501,6 +589,23 @@ def elements(udid: str) -> list[dict]:
     if hit and st and st[0] == hit["seq"] and st[1] < hit["at"]:
         return copy.deepcopy(hit["els"])
     _EL_CACHE.pop(udid, None)
+    if query and FIND not in ("", "0"):
+        try:
+            got = find_query(udid, query)
+        except IosError:
+            got = None
+        if got is not None and FIND != "check":
+            return got
+        if got is not None:  # check: 지금 방식으로도 읽어 비교하고, 다르면 지금 방식 결과를 쓴다
+            try:
+                full = _read_elements(udid)
+            except IosError:
+                return []
+            q = query.replace(" ", "").lower()
+            ref = [e for e in full if q in _hay(e)]
+            if not _same(got, ref):
+                FIND_LOG.setdefault(udid, []).append({"query_len": len(q), "find": len(got), "source": len(ref)})
+            return full
     try:
         return _read_elements(udid)
     except IosError:
