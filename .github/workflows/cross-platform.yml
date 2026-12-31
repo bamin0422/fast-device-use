@@ -34,13 +34,22 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb openbox zenity
+          sudo apt-get install -y xvfb openbox zenity xcompmgr
       - run: uv sync
       - run: uv run python -m unittest discover -s tests
       - run: uv run python -c "import fast_device_use.server, fast_device_use.cli"
       - name: Smoke test (Windows desktop)
         if: runner.os == 'Windows'
         run: uv run python scripts/smoke.py
+      - name: Effects stay out of capture (Windows desktop)
+        if: runner.os == 'Windows'
+        run: uv run python scripts/fx_smoke.py
       - name: Smoke test (X11 under Xvfb)
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1280x900x24" sh -c 'openbox & sleep 2; uv run python scripts/smoke.py && uv run python scripts/smoke_gtk.py'
+      - name: Effects off without a compositor (X11 under Xvfb)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1280x900x24" sh -c 'openbox & sleep 2; uv run python scripts/fx_smoke.py'
+      - name: Effects stay out of capture (X11 with a compositor)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1280x900x24" sh -c 'openbox & xcompmgr & sleep 2; uv run python scripts/fx_smoke.py'
