@@ -12,6 +12,21 @@ fast-device-use는 폰과 컴퓨터를 원격으로 조작하는 도구입니다
 
 이미지 토큰은 모델이 이미지를 읽을 때 세는 단위입니다. 이미지가 클수록 많아지며 요금도 이 수로 계산됩니다. 도표의 값은 Anthropic 문서의 계산식으로 낸 추정값입니다.
 
+## 실제 동작
+
+fast-device-use가 각 플랫폼을 조작하는 화면을 녹화한 것입니다. macOS, Windows, Android, iOS 영상에서는 Claude 모델이 MCP 도구를 직접 불러 조작했으며, 좌표는 주지 않았습니다. 화면이 움직이는 동안은 원래 속도로 재생합니다. 모델의 응답을 기다리느라 화면이 멈춰 있는 구간은 1초 안팎으로 줄였고, 첫 조작 전과 마지막 조작 뒤의 빈 시간도 잘라 냈습니다. 마지막 화면은 1.8초 보여 준 뒤 처음부터 다시 재생합니다. 실제 장비가 아니라 가상 머신, 가상 환경, 에뮬레이터, 시뮬레이터에서 찍었습니다. 영상 길이는 성능 수치가 아닙니다.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/demo/mac-calc.gif" alt="macOS 계산기 창입니다. 숫자와 연산 키가 차례로 눌려 화면에 128×37과 4,736이 나타나며, AI가 조작하는 동안 창 둘레가 빛납니다."><br>macOS 계산기: 128 × 37 (macOS 가상 머신)</td>
+<td width="50%" valign="top"><img src="docs/media/demo/windows-settings-nav.gif" alt="한국어 Windows 11 설정 창입니다. AI가 왼쪽 메뉴의 개인 설정을 누르고, 한 번 더 누른 뒤 색 화면을 엽니다. 화면에 보이는 컴퓨터 이름은 DEMO-PC입니다."><br>Windows 11 설정: 개인 설정을 거쳐 색 화면 열기 (가상 머신)</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/demo/linux-mousepad-menu.gif" alt="두 줄이 적힌 Mousepad 편집기입니다. View 메뉴가 열리고 Line Numbers를 고르자 왼쪽에 줄 번호 1과 2가 나타납니다."><br>Mousepad: View 메뉴에서 Line Numbers 켜기 (가상 환경의 X11 데스크톱)</td>
+<td width="50%" valign="top"><img src="docs/media/demo/android-multi.gif" width="48%" alt="에뮬레이터의 한국어 Android 설정입니다. 검색 상자를 누르고 '화면 자동'을 입력한 뒤 결과를 눌러 화면 자동 잠금 시간 화면이 나타납니다. 위쪽 띠에 실제 기기가 아닌 에뮬레이터에서 찍었다고 적혀 있습니다."> <img src="docs/media/demo/ios-settings-menu.gif" width="48%" alt="시뮬레이터의 한국어 iOS 설정입니다. 일반을 누르고, 이어서 키보드 화면이 나타납니다."><br>왼쪽: Android 설정에서 검색해 화면 자동 잠금 시간 화면 열기 (Android 에뮬레이터). 오른쪽: iOS 설정에서 일반을 거쳐 키보드 화면 열기 (iOS 시뮬레이터)</td>
+</tr>
+</table>
+
 ## 주요 기능
 
 - 브라우저에서 기기 화면을 보며 누르고, 글자를 입력하고, 키를 보냅니다.

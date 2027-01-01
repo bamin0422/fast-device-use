@@ -12,6 +12,21 @@ It does not take a full screenshot after every action. It sends only the part of
 
 Image tokens are the units a model counts when it reads an image. Larger images use more of them, and usage is billed by that count. The numbers in the diagram are estimates from the formula in Anthropic's documentation.
 
+## Real runs
+
+Screen recordings of fast-device-use operating each platform. In the macOS, Windows, Android and iOS clips, a Claude model calls the MCP tools itself; it was given no coordinates. While the screen is changing, the clips play at the original speed. Stretches where the screen stays still while waiting for the model's response were shortened to about 1 second, and the idle time before the first action and after the last one was trimmed. The last screen is shown for 1.8 seconds before the clip repeats. They were recorded in virtual machines, a virtual environment, an emulator and a simulator, not on real devices. The clip lengths are not performance figures.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/demo/mac-calc.gif" alt="The macOS Calculator window. The keys are pressed in turn, the display shows 128×37 and then 4,736, and the window border glows while the AI works."><br>macOS calculator: 128 × 37 (macOS virtual machine)</td>
+<td width="50%" valign="top"><img src="docs/media/demo/windows-settings-nav.gif" alt="Windows 11 Settings in Korean. The AI clicks Personalization in the left menu, clicks it once more, and then opens the Colors page. The computer name shown is DEMO-PC."><br>Windows 11 Settings: Personalization, then Colors (virtual machine)</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/demo/linux-mousepad-menu.gif" alt="A Mousepad text editor with two lines of text. The View menu opens, Line Numbers is chosen, and line numbers 1 and 2 appear on the left."><br>Mousepad: turning on Line Numbers from the View menu (X11 desktop in a virtual environment)</td>
+<td width="50%" valign="top"><img src="docs/media/demo/android-multi.gif" width="48%" alt="Android Settings in Korean on an emulator. The search box is tapped, a Korean search term is typed, a result is opened, and the screen timeout page appears. A banner at the top says it was recorded on an emulator, not a real device."> <img src="docs/media/demo/ios-settings-menu.gif" width="48%" alt="iOS Settings in Korean on a simulator. General is opened, and then the Keyboard page appears."><br>Left: Android Settings, searching for a setting and opening the screen timeout page (Android emulator). Right: iOS Settings, opening General and then Keyboard (iOS simulator)</td>
+</tr>
+</table>
+
 ## Features
 
 - Shows a device's screen in the browser, where you can tap, type text and send keys.

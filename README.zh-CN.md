@@ -12,6 +12,21 @@ fast-device-use 是一个远程操作手机和电脑的工具。你可以在浏�
 
 图像 token 是模型读取图像时计数的单位。图像越大，token 越多，费用也按这个数量计算。图中的数值是按 Anthropic 文档中的公式算出的估算值。
 
+## 实际运行
+
+这些是 fast-device-use 操作各个平台时录下的画面。在 macOS、Windows、Android 和 iOS 的视频中，由 Claude 模型自己调用 MCP 工具完成操作，没有给它坐标。画面变化时按原速播放。等待模型响应、画面静止不动的部分缩短到 1 秒左右，第一次操作之前和最后一次操作之后的空闲时间也已剪掉。最后一个画面停留 1.8 秒后从头循环播放。它们是在虚拟机、虚拟环境、Android 模拟器和 iOS 模拟器中录制的，不是在真实设备上。视频长度不是性能数据。
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/demo/mac-calc.gif" alt="macOS 计算器窗口。数字键和运算键依次被按下，显示屏先后出现 128×37 和 4,736，AI 操作期间窗口边缘发光。"><br>macOS 计算器：128 × 37（macOS 虚拟机）</td>
+<td width="50%" valign="top"><img src="docs/media/demo/windows-settings-nav.gif" alt="韩文版 Windows 11 设置窗口。AI 点击左侧菜单中的“个性化”，又点了一次，然后打开“颜色”页面。画面中的计算机名是 DEMO-PC。"><br>Windows 11 设置：经“个性化”打开“颜色”页面（虚拟机）</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/demo/linux-mousepad-menu.gif" alt="写有两行文字的 Mousepad 编辑器。View 菜单打开，选中 Line Numbers 后，左侧出现行号 1 和 2。"><br>Mousepad：从 View 菜单打开 Line Numbers（虚拟环境中的 X11 桌面）</td>
+<td width="50%" valign="top"><img src="docs/media/demo/android-multi.gif" width="48%" alt="模拟器上的韩文版 Android 设置。点击搜索框，输入韩文搜索词，点开结果后出现屏幕自动锁定时间页面。顶部横条写明这是在模拟器而不是真实设备上录制的。"> <img src="docs/media/demo/ios-settings-menu.gif" width="48%" alt="模拟器上的韩文版 iOS 设置。点击“通用”，随后出现“键盘”页面。"><br>左：在 Android 设置中搜索并打开屏幕自动锁定时间页面（Android 模拟器）。右：在 iOS 设置中经“通用”打开“键盘”页面（iOS 模拟器）</td>
+</tr>
+</table>
+
 ## 主要功能
 
 - 在浏览器中查看设备画面，并进行点击、输入文字和发送按键。
