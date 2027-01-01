@@ -15,7 +15,7 @@ Image tokens are the units a model counts when it reads an image. Larger images 
 ## Features
 
 - Shows a device's screen in the browser, where you can tap, type text and send keys.
-- Lets an AI agent read the screen and operate it. Buttons can be found by name or by the text on screen instead of coordinates (macOS, Android, and by name on Windows).
+- Lets an AI agent read the screen and operate it. Buttons can be found by name or by the text on screen instead of coordinates (macOS, Android), and by name only on Windows and Linux.
 - Sends several actions in one call and returns the resulting screen from the same call.
 - Replays a sequence of actions written as a YAML scenario (macOS).
 - On macOS, Windows and Linux (X11), an AI cursor, colours flowing around the window border and a light that dims the window except around the cursor show what the AI is doing. They are on by default, and `FAST_DEVICE_USE_FX=0` turns them off. A separate helper process draws them, so actions do not wait for the effects (a click used to take 0.22 s longer on macOS). The effects do not appear in the screen the AI receives. On Wayland, and on X11 without a compositor, they stay off.
@@ -27,12 +27,12 @@ Image tokens are the units a model counts when it reads an image. Larger images 
 |---|---|---|
 | macOS | 15.0 or later, Apple Silicon or Intel | Verified on Apple Silicon hardware |
 | Windows | 10 or 11 (x64) | Verified on one Windows 11 PC |
-| Linux | x86_64, glibc 2.35 or later, X11 session (no Wayland) | CI only |
+| Linux | x86_64, glibc 2.35 or later, X11 session (no Wayland) | Tested only in virtual x86_64 environments (GitHub Actions, Ubuntu 22.04 under Xvfb) |
 | Android | 5.0 or later, connected over adb | Verified on an Android 15 phone (macOS, USB) |
 | iPhone | iPhone Mirroring on a Mac | Not verified |
 | iPhone | USB cable (WebDriverAgent), macOS with Xcode | Real iPhone XS Max (iOS 18.7.13) ([docs/IOS.md](docs/IOS.md)) |
 
-Verified means it has been run on real hardware. CI only means it has been tested on GitHub Actions runners and nowhere else. On Windows, targets are found by name through UI Automation, which `FAST_DEVICE_USE_UIA=0` turns off. Linux cannot find targets by name or text, so an agent has to tap by coordinates there. Feature-by-feature status and the reasons for each minimum version are in [docs/INSTALL.md](docs/INSTALL.md#english). On the cable-connected iPhone, tapping, typing Korean and English, scrolling, going back, opening apps from the home screen and Safari were checked. From a tap to the settled screen took a median of 2.4 s over 5 runs, measured on one device. The first setup needs Xcode on the Mac and your own Apple account, and building registers that iPhone as a development device on the account.
+Verified means it has been run on real hardware. Linux has been tested only in virtual environments, not on a real desktop. On Windows, targets are found by name through UI Automation, which `FAST_DEVICE_USE_UIA=0` turns off. On Linux, targets are found by name through AT-SPI, the Linux accessibility interface, which `FAST_DEVICE_USE_ATSPI_FIND=0` turns off. This has been tested only against a simulated accessibility bus and has not been run with real apps. Finding targets by the text in a screenshot (OCR) works only on macOS. Feature-by-feature status and the reasons for each minimum version are in [docs/INSTALL.md](docs/INSTALL.md#english). On the cable-connected iPhone, tapping, typing Korean and English, scrolling, going back, opening apps from the home screen and Safari were checked. From a tap to the settled screen took a median of 2.4 s over 5 runs, measured on one device. The first setup needs Xcode on the Mac and your own Apple account, and building registers that iPhone as a development device on the account.
 
 ## Installation
 
@@ -75,7 +75,7 @@ Then try asking your agent something like the following. Both requests only read
 - "Which windows and devices can you control right now?" The agent calls `list_targets`.
 - "What is on the Chess screen?" The agent calls `observe(app="Chess")` and gets the window details and a screenshot.
 
-For `app`, use the app name shown in the list. macOS shows app names in the system language, so it is "Chess" on an English system and "체스" on a Korean one. Windows 300 pixels wide or narrower are left out of the list; the Calculator window is one of them. Both tools were called directly on macOS 27.2 on 2026-12-30 to confirm this. Taps and typing go through `act`; the full tool list and what each tool does are in [docs/USAGE.md](docs/USAGE.md#english).
+For `app`, use the app name shown in the list. macOS shows app names in the system language, so it is "Chess" on an English system and "체스" on a Korean one. Windows narrower than 100 or shorter than 60 (points on macOS, pixels on Windows and Linux), such as tooltips and small popups, are left out of the list. The default macOS Calculator window, 230 points wide, is included. Taps and typing go through `act`; the full tool list and what each tool does are in [docs/USAGE.md](docs/USAGE.md#english).
 
 By default `observe` returns a screenshot and the changed region, without the accessibility tree. If you also need the accessibility tree, the list of buttons and text that screen readers use, call `observe(include_ax=true)`. If you are upgrading from 0.1.2, see "Changes in 0.2.0" in [docs/USAGE.md](docs/USAGE.md#english).
 
@@ -141,9 +141,9 @@ Times are medians of 5 runs per task. A run is timed from when the tools are con
 
 - **relay**: a background thread, one per target, that keeps receiving the screen. Tools don't start a new capture each time they are called. A relay that nobody uses stops after 60 seconds.
 - **A screen stream that carries only changes**: macOS windows come through a ScreenCaptureKit stream. On Android, the H.264 video from the `screenrecord` tool already on the device is decoded on the Mac with VideoToolbox. Nothing is installed on the phone. Devices without this stream, and Windows and Linux, capture at fixed intervals.
-- **Deciding the screen is still**: as in the diagram, the screen counts as still when no new frame arrives for 0.3 s (0.35 s on Android). This keeps half-drawn screens from being returned.
+- **Deciding the screen is still**: as in the diagram, the screen counts as still when no new frame arrives for 0.3 s (0.35 s on Android). This keeps half-drawn screens from being returned. On Android, the time counts from the last change to the content, so the status bar is ignored. If the on-device agent has seen a tap but no screen transition yet, it waits up to 0.7 s for the transition.
 - **Sending only the changed region**: if less than 0.4% of the pixels changed, it returns "no change" with no image. Otherwise it crops and sends only the box that changed.
-- **Finding targets without an image**: on macOS, names come from the accessibility tree and text comes from Vision OCR. On Android, an agent started on the device finds targets in the accessibility tree and taps them on the device. The agent is copied to `/data/local/tmp` and run with `app_process`; it is not installed as an app. One tree read takes about 10 ms.
+- **Finding targets without an image**: on macOS, names come from the accessibility tree and text comes from Vision OCR. On Android, an agent started on the device finds targets in the accessibility tree and taps them on the device. The agent is copied to `/data/local/tmp` and run with `app_process`; it is not installed as an app. One tree read takes about 10 ms. On Windows, names come from UI Automation, and on Linux from AT-SPI.
 
 What each technique saves, where it lives in the code, and the full diagram are in [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md#english). The design is in [docs/DESIGN.md](docs/DESIGN.md), and the research on models and streaming is in [docs/RESEARCH.md](docs/RESEARCH.md).
 

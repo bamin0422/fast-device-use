@@ -15,7 +15,7 @@ fast-device-use 是一个远程操作手机和电脑的工具。你可以在浏�
 ## 主要功能
 
 - 在浏览器中查看设备画面，并进行点击、输入文字和发送按键。
-- 让 AI 代理读取画面并操作。按钮可以按名称或画面上的文字查找，不必指定坐标（macOS、Android）。Windows 上可按名称查找。
+- 让 AI 代理读取画面并操作。按钮可以按名称或画面上的文字查找，不必指定坐标（macOS、Android）。Windows 和 Linux 上只能按名称查找。
 - 一次调用发送多个操作，并在同一次调用中拿到结果画面。
 - 把操作步骤写成 YAML 场景，之后可以重复执行（macOS）。
 - 在 macOS、Windows 和 Linux（X11）上，AI 操作时会显示 AI 光标、沿窗口边缘流动的颜色，以及只让光标周围保持明亮、把窗口其余部分略微调暗的照明，让人看清它在做什么。默认开启，设置 `FAST_DEVICE_USE_FX=0` 即可关闭。效果由单独的辅助进程绘制，操作不等待效果（以前在 macOS 上每次点击多花 0.22 秒）。这些效果不会出现在 AI 收到的画面中。在 Wayland 和没有合成器的 X11 上不开启。
@@ -27,12 +27,12 @@ fast-device-use 是一个远程操作手机和电脑的工具。你可以在浏�
 |---|---|---|
 | macOS | 15.0 及以上，Apple Silicon 或 Intel | 已在 Apple Silicon 真机上验证 |
 | Windows | 10、11（x64） | 已在一台 Windows 11 实体机上验证 |
-| Linux | x86_64，glibc 2.35 及以上，X11 会话（不支持 Wayland） | 仅 CI |
+| Linux | x86_64，glibc 2.35 及以上，X11 会话（不支持 Wayland） | 仅在虚拟 x86_64 环境中测试（GitHub Actions，Ubuntu 22.04，Xvfb） |
 | Android | 5.0 及以上，通过 adb 连接 | 已在 Android 15 真机上验证（macOS，USB） |
 | iPhone | Mac 上的 iPhone 镜像 | 未验证 |
 | iPhone | 数据线连接（WebDriverAgent），装有 Xcode 的 macOS | 已在 iPhone XS Max（iOS 18.7.13）真机上验证 ([docs/IOS.md](docs/IOS.md)) |
 
-“已验证”表示在真实设备上运行过；“仅 CI”表示只在 GitHub Actions 运行器上测试过。Windows 通过 UI Automation 按名称查找目标（`FAST_DEVICE_USE_UIA=0` 可关闭）。Linux 不能按名称或文字查找目标，代理需要指定坐标点击。各功能的验证情况和最低版本的依据见 [docs/INSTALL.md](docs/INSTALL.md#简体中文)。在数据线连接的 iPhone 上，已验证点击、韩文和英文输入、滚动、返回、从主屏幕打开应用以及 Safari。在真机上从点击到拿到停稳的画面，5 次中位数为 2.4 秒，这是在一台设备上测得的值。首次准备需要 Mac 上的 Xcode 和你自己的 Apple 账户，构建时这台 iPhone 会登记为该账户的开发设备。
+“已验证”表示在真实设备上运行过；Linux 只在虚拟环境中测试过，没有在真实桌面上验证。Windows 通过 UI Automation 按名称查找目标（`FAST_DEVICE_USE_UIA=0` 可关闭）。Linux 通过 Linux 无障碍接口 AT-SPI 按名称查找目标（`FAST_DEVICE_USE_ATSPI_FIND=0` 可关闭）。这项功能只用模拟的无障碍总线测试过，没有在真实应用上运行过。按截图中的文字（OCR）查找目标只在 macOS 上可用。各功能的验证情况和最低版本的依据见 [docs/INSTALL.md](docs/INSTALL.md#简体中文)。在数据线连接的 iPhone 上，已验证点击、韩文和英文输入、滚动、返回、从主屏幕打开应用以及 Safari。在真机上从点击到拿到停稳的画面，5 次中位数为 2.4 秒，这是在一台设备上测得的值。首次准备需要 Mac 上的 Xcode 和你自己的 Apple 账户，构建时这台 iPhone 会登记为该账户的开发设备。
 
 ## 安装
 
@@ -75,7 +75,7 @@ claude mcp add fast-device-use -- fast-device-use mcp
 - 问“现在能操作哪些窗口和设备？”，代理会调用 `list_targets`。
 - 问“国际象棋窗口里显示了什么？”，代理会调用 `observe(app="国际象棋")`，拿到窗口信息和画面图像。
 
-`app` 填列表中显示的应用名。macOS 用系统语言显示应用名，所以简体中文系统上是“国际象棋”，英文系统上是 "Chess"。宽度不超过 300 像素的小窗口不会出现在列表中，计算器窗口就是这样。这两个工具已于 2026-12-30 在 macOS 27.2 上直接调用确认。点击和输入通过 `act` 完成，工具列表和各工具的行为见 [docs/USAGE.md](docs/USAGE.md#简体中文)。
+`app` 填列表中显示的应用名。macOS 用系统语言显示应用名，所以简体中文系统上是“国际象棋”，英文系统上是 "Chess"。宽度小于 100 或高度小于 60 的窗口（macOS 上单位为点，Windows 和 Linux 上为像素）会被视为工具提示或小弹窗，不出现在列表中。宽 230 点的 macOS 默认计算器窗口会出现在列表中。点击和输入通过 `act` 完成，工具列表和各工具的行为见 [docs/USAGE.md](docs/USAGE.md#简体中文)。
 
 `observe` 默认返回画面图像和变化区域的信息，不附带无障碍树。无障碍树是读屏软件读取的按钮和文字列表；如果也需要它，请调用 `observe(include_ax=true)`。从 0.1.2 升级时的变化见 [docs/USAGE.md](docs/USAGE.md#简体中文) 中的“0.2.0 变更”。
 
@@ -141,9 +141,9 @@ macOS 的 4 项于 2026-12-28 在 Apple M1 上打开一个测试窗口测得。�
 
 - **relay**：每个操作对象各一个后台线程，持续接收画面。调用工具时不必每次重新开始截图。没人使用的 relay 会在 60 秒后停止。
 - **只传变化的画面流**：macOS 窗口通过 ScreenCaptureKit 流接收。Android 上，由 Mac 用 VideoToolbox 解码设备自带的 `screenrecord` 输出的 H.264 视频，手机上不安装任何东西。无法使用这种画面流的设备，以及 Windows 和 Linux，按固定间隔截图。
-- **静止判定**：如图所示，0.3 秒（Android 为 0.35 秒）内没有新帧就认定画面已静止，以免返回没画完的画面。
+- **静止判定**：如图所示，0.3 秒（Android 为 0.35 秒）内没有新帧就认定画面已静止，以免返回没画完的画面。在 Android 上，从内容最后一次变化开始计时，因此不计状态栏的变化。如果设备上的代理已看到点击、但还没看到画面切换，最多再等 0.7 秒。
 - **只发送变化区域**：变化的像素不到 0.4% 时，不带图像，只返回“无变化”；否则只裁出变化的框发送。
-- **不用图片查找目标**：在 macOS 上，名称从无障碍树中找，文字用 Vision OCR 找；在 Android 上，由在设备上启动的代理从无障碍树中查找目标，并直接在设备内点击。代理复制到 `/data/local/tmp` 并用 `app_process` 运行，不作为应用安装。读取一次无障碍树约需 10ms。
+- **不用图片查找目标**：在 macOS 上，名称从无障碍树中找，文字用 Vision OCR 找；在 Android 上，由在设备上启动的代理从无障碍树中查找目标，并直接在设备内点击。代理复制到 `/data/local/tmp` 并用 `app_process` 运行，不作为应用安装。读取一次无障碍树约需 10ms。在 Windows 上，名称来自 UI Automation；在 Linux 上，来自 AT-SPI。
 
 各技术节省的时间、代码位置和完整结构图见 [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md#简体中文)。设计见 [docs/DESIGN.md](docs/DESIGN.md)，模型与流式传输的调研见 [docs/RESEARCH.md](docs/RESEARCH.md)。
 
